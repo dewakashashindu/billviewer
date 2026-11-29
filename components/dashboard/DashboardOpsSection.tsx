@@ -166,6 +166,8 @@ export default function DashboardOpsSection({
   const [runId, setRunId] = useState(1);
   /* Ongoing (open) tables — Today (Live) ekadi witharak */
   const [openTables, setOpenTables] = useState<OpenTablesData | null>(null);
+  /* Which single table the modal is focused on (null = show them all) */
+  const [tablesFocus, setTablesFocus] = useState<{ locCode: string; code: string } | null>(null);
   const [showTables, setShowTables] = useState(false);
   const paneRef = useRef<HTMLDivElement | null>(null);
   const locationInitialized = useRef(false);
@@ -214,7 +216,7 @@ export default function DashboardOpsSection({
 
   /* Ongoing tables fetch — Today ekadi witharak. Permission nathnam card eka pennanne na. */
   useEffect(() => {
-    if (preset !== "today") { setOpenTables(null); setShowTables(false); return; }
+    if (preset !== "today") { setOpenTables(null); setShowTables(false); setTablesFocus(null); return; }
     if (demoOnly) {
       setOpenTables(DEMO_OPEN_TABLES);
       return;
@@ -403,8 +405,8 @@ export default function DashboardOpsSection({
                 role="button"
                 tabIndex={0}
                 title="View ongoing table details"
-                onClick={() => setShowTables(true)}
-                onKeyDown={(e) => { if (e.key === "Enter") setShowTables(true); }}
+                onClick={() => { setTablesFocus(null); setShowTables(true); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { setTablesFocus(null); setShowTables(true); } }}
                 style={{
                   background: "#fff",
                   border: `1px solid ${DASH.border}`,
@@ -441,9 +443,17 @@ export default function DashboardOpsSection({
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
                   {openTables.sections.map((sec) => (
-                    <span key={`${sec.locCode}-${sec.code}`} style={{ fontSize: 10.5, fontWeight: 700, color: DASH.accent, background: DASH.band, border: `1px solid ${DASH.border}`, borderRadius: 999, padding: "3px 10px" }}>
+                    <button
+                      key={`${sec.locCode}-${sec.code}`}
+                      type="button"
+                      title={`Show only table ${sec.code}`}
+                      onClick={(e) => { e.stopPropagation(); setTablesFocus({ locCode: sec.locCode, code: sec.code }); setShowTables(true); }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onFocus={(e) => e.stopPropagation()}
+                      style={{ fontSize: 10.5, fontWeight: 700, color: DASH.accent, background: DASH.band, border: `1px solid ${DASH.border}`, borderRadius: 999, padding: "3px 10px", cursor: "pointer", fontFamily: "inherit" }}
+                    >
                       {sec.code} · {fmtRs(sec.amount)}
-                    </span>
+                    </button>
                   ))}
                 </div>
                 <div style={{ fontSize: 10.5, fontWeight: 800, color: DASH.accent, marginTop: 10 }}>Click to view table details →</div>
@@ -560,7 +570,13 @@ export default function DashboardOpsSection({
           </>
         )}
 
-      {showTables && openTables ? (
+      {showTables && openTables ? (() => {
+        const focusKey = tablesFocus ? `${tablesFocus.locCode}-${tablesFocus.code}` : null;
+        const focused = focusKey ? openTables.sections.filter((sec) => `${sec.locCode}-${sec.code}` === focusKey) : openTables.sections;
+        const modalSections = focused.length ? focused : openTables.sections;
+        const focusedMode = focusKey !== null && focused.length > 0;
+        const modalAmount = modalSections.reduce((n, sec) => n + sec.amount, 0);
+        return (
         <div
           role="dialog"
           aria-modal="true"
@@ -594,9 +610,18 @@ export default function DashboardOpsSection({
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 18px", borderBottom: `1px solid ${DASH.border}` }}>
               <div>
-                <div style={{ fontSize: 15, fontWeight: 800, color: DASH.dark }}>Ongoing Tables{loc ? ` — ${loc}` : ""}</div>
-                <div style={{ fontSize: 11, color: DASH.muted }}>{openTables.sections.length} open table(s) · items shown per table</div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: DASH.dark }}>Ongoing Tables{loc ? ` — ${loc}` : ""}{focusedMode && tablesFocus ? ` — ${tablesFocus.code}` : ""}</div>
+                <div style={{ fontSize: 11, color: DASH.muted }}>{focusedMode ? `1 of ${openTables.sections.length} open table(s)` : `${openTables.sections.length} open table(s)`} · items shown{focusedMode ? "" : " per table"}</div>
               </div>
+              {focusedMode ? (
+                <button
+                  type="button"
+                  onClick={() => setTablesFocus(null)}
+                  style={{ border: `1px solid ${DASH.border}`, background: DASH.band, color: DASH.accent, borderRadius: 8, height: 30, padding: "0 12px", cursor: "pointer", fontSize: 11.5, fontWeight: 700, fontFamily: "inherit", whiteSpace: "nowrap" }}
+                >
+                  Show all tables
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label="Close"
@@ -607,7 +632,7 @@ export default function DashboardOpsSection({
               </button>
             </div>
             <div style={{ overflowY: "auto" }}>
-              {openTables.sections.map((sec) => (
+              {modalSections.map((sec) => (
                 <div key={`${sec.locCode}-${sec.code}`}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: DASH.band, padding: "8px 18px", borderBottom: `1px solid ${DASH.border}` }}>
                     <span style={{ fontSize: 12.5, fontWeight: 800, color: DASH.dark }}>{sec.code} <span style={{ color: DASH.muted, fontWeight: 700 }}>· {sec.rows.length} item(s)</span></span>
@@ -642,12 +667,13 @@ export default function DashboardOpsSection({
               ))}
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", padding: "12px 18px", background: DASH.dark, color: "#FDF6E9", fontSize: 13, fontWeight: 800 }}>
-              <span>Grand Total (open)</span>
-              <span>{fmtRs(openTables.grandTotal)}</span>
+              <span>{focusedMode && tablesFocus ? `Table total (open) — ${tablesFocus.code}` : "Grand Total (open)"}</span>
+              <span>{fmtRs(modalAmount)}</span>
             </div>
           </div>
         </div>
-      ) : null}
+        );
+      })() : null}
       </SectionShell>
     </>
   );

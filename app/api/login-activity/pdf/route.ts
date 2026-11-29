@@ -12,7 +12,7 @@ import {cleanIp} from '@/lib/loginAudit';
 import {logActivity} from '@/lib/activityLog';
 import {
  withTodayDefault, getLoginRows, getActivityRows, getSessionReport,
- ROW_CAP, REPORT_CAP, str, type LoginActivityFilters, type Row,
+ ROW_CAP, REPORT_CAP, str, ACTIVITY_GROUPS, type LoginActivityFilters, type Row,
 } from '@/lib/loginActivityData';
 
 export const dynamic = 'force-dynamic';
@@ -20,6 +20,7 @@ export const dynamic = 'force-dynamic';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const sanitize = (v: string | null, max: number) => (v ?? '').trim().slice(0, max);
 const DATE = (v: string | null) => { const s = sanitize(v, 10); return DATE_RE.test(s) ? s : ''; };
+const GROUP = (v: string | null) => { const s = sanitize(v, 12).toLowerCase(); return Object.prototype.hasOwnProperty.call(ACTIVITY_GROUPS, s) ? s : ''; };
 const TABS: Record<string, string> = { logins: 'Sign-ins', activity: 'App activity', report: 'Session report' };
 // Stored values are Colombo wall-time; render them verbatim (same as the UI).
 const fmt = (v: unknown) => {
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
    // screen, which shows the UADMIN step-up form instead of a dead-end
    // error page. Filters are forwarded so the same view is restored.
    const url = new URL('/login-activity', req.nextUrl.origin);
-   for (const k of ['tab', 'q', 'user', 'from', 'to', 'result', 'category']) {
+   for (const k of ['tab', 'q', 'user', 'from', 'to', 'result', 'category', 'group']) {
     const v = req.nextUrl.searchParams.get(k);
     if (v) url.searchParams.set(k, v);
    }
@@ -60,9 +61,10 @@ export async function GET(req: NextRequest) {
   to: DATE(sp.get('to')),
   result: sanitize(sp.get('result'), 10),
   category: sanitize(sp.get('category'), 30),
+  group: GROUP(sp.get('group')),
  });
  const actor = str(session.userName || session.loginName || session.userId);
- await logActivity({actor:session,category:'SECURITY',action:'LOGIN_ACTIVITY_PDF_EXPORTED',targetType:'report',targetId:tab,details:`Login activity PDF exported (tab: ${tab}; filters: ${filters.from} to ${filters.to}${filters.category?`; category ${filters.category}`:''}${filters.user?`; user ${filters.user}`:''}).`});
+ await logActivity({actor:session,category:'SECURITY',action:'LOGIN_ACTIVITY_PDF_EXPORTED',targetType:'report',targetId:tab,details:`Login activity PDF exported (tab: ${tab}; filters: ${filters.from} to ${filters.to}${filters.category?`; category ${filters.category}`:''}${filters.group?`; group ${filters.group}`:''}${filters.user?`; user ${filters.user}`:''}).`});
 
  let body: Buffer;
  try {
@@ -100,6 +102,7 @@ async function renderPdf(tab: string, f: LoginActivityFilters & { from: string; 
    if (f.user) filterBits.push(`User: ${f.user}`);
    if (tab === 'logins' && f.result) filterBits.push(`Result: ${f.result}`);
    if (tab === 'activity' && f.category) filterBits.push(`Category: ${f.category}`);
+   if (tab === 'activity' && f.group && ACTIVITY_GROUPS[f.group]) filterBits.push(`Group: ${ACTIVITY_GROUPS[f.group].label}`);
    const ensureSpace = (h: number) => { if (doc.y + h > doc.page.height - 56) doc.addPage(); };
    const rule = () => { doc.moveTo(left, doc.y + 2).lineTo(left + width, doc.y + 2).strokeColor(line).lineWidth(0.6).stroke(); doc.moveDown(0.35); };
 

@@ -12,7 +12,7 @@ import LoginActivityReauth from '@/components/LoginActivityReauth';
 import {cleanIp} from '@/lib/loginAudit';
 import {
  colomboToday, getLoginRows, getActivityRows, getSessionReport,
- getLoginUserOptions, getActivityUserOptions, ROW_CAP, REPORT_CAP,
+ getLoginUserOptions, getActivityUserOptions, ROW_CAP, REPORT_CAP, ACTIVITY_GROUPS,
 } from '@/lib/loginActivityData';
 
 export const dynamic='force-dynamic';
@@ -25,12 +25,28 @@ const fmtTime=(v:unknown)=>{
 };
 const box:React.CSSProperties={border:'1px solid #e5ddd2',borderRadius:12,padding:'12px 14px',background:'#fffdf9'};
 const small:React.CSSProperties={fontSize:12,color:'#6b5d4f',lineHeight:1.5};
+/** Split the stored verbatim timestamp into a date and a time part. */
+const splitTime=(v:unknown)=>{const t=fmtTime(v);const c=t.indexOf(',');if(c>0)return{date:t.slice(0,c).trim(),time:t.slice(c+1).trim()};const j=t.lastIndexOf(' ');return j>0?{date:t.slice(0,j),time:t.slice(j+1)}:{date:t,time:''}};
+/** Deterministic pastel-dark avatar color per login name; initials from the display name. */
+const AVA=['#7a4a1e','#1e5f6e','#4c3575','#256b2e','#8a3b12','#31408a','#7e1e3c','#4a5b2a'];
+const avaColor=(s:string)=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return AVA[h%AVA.length]};
+const initialsOf=(name:string)=>{const p=name.trim().split(/\s+/).filter(Boolean);if(!p.length)return '?';const a=(p[0]?.[0]??'').toUpperCase();const b=p.length>1?(p[p.length-1]?.[0]??'').toUpperCase():(p[0]?.[1]??'').toUpperCase();return (a+b)||'?'};
 
 const CAT_LABEL:Record<string,string>={PERMISSION:'Permissions',USER:'User management',SECURITY:'Security',MASTER_DATA:'Master data',REPORT:'Reports',SESSION:'Sessions',STOCK:'Stock & inventory',BILLING:'Billing & sales',PRINT:'Printing & email',AI:'AI assistant',DASHBOARD:'Dashboard',ORDER:'Table QR & orders'};
 const CAT_STYLE:Record<string,{bg:string;fg:string}>={PERMISSION:{bg:'#fde8e0',fg:'#8a3b12'},USER:{bg:'#e5e9fb',fg:'#31408a'},SECURITY:{bg:'#fbe7e3',fg:'#8a2f23'},MASTER_DATA:{bg:'#e3f2e4',fg:'#256b2e'},REPORT:{bg:'#fdf0d5',fg:'#7a5a12'},SESSION:{bg:'#ece7f5',fg:'#4c3575'},STOCK:{bg:'#e0f0f4',fg:'#1e5f6e'},BILLING:{bg:'#fce4ec',fg:'#7e1e3c'},PRINT:{bg:'#e8ecdf',fg:'#4a5b2a'},AI:{bg:'#e6e2fb',fg:'#3b3168'},DASHBOARD:{bg:'#dde6fb',fg:'#1f3a7a'},ORDER:{bg:'#f4e2cd',fg:'#7a4a1e'}};
 const tabBtn=(active:boolean):React.CSSProperties=>({padding:'8px 16px',borderRadius:999,fontSize:13,fontWeight:700,textDecoration:'none',border:'1px solid #d8cbb8',background:active?'#b46a28':'#fffdf9',color:active?'#fff':'#684830'});
 const pdfBtn:React.CSSProperties={padding:'8px 16px',borderRadius:999,fontSize:13,fontWeight:700,textDecoration:'none',border:'1px solid #684830',background:'#684830',color:'#fffdf9'};
+/* Area filter — grouped like the sidebar nav (native select, server-rendered). */
+const AREA_GROUPS:{label:string;keys:string[]}[]=[
+ {label:'General',keys:['dashboard','ai','reports','qr']},
+ {label:'Billing Control',keys:['void']},
+ {label:'Inventory — Reference',keys:['locations','categories','items','units','suppliers']},
+ {label:'Inventory — Transactions',keys:['po','grn','srn','damage','trq','tn','tr','irq','inn','recon']},
+ {label:'Administration',keys:['user-groups','users']},
+ {label:'System Settings',keys:['access-profiles','assign-profiles']},
+];
 const quickLink={...small,textDecoration:'underline',cursor:'pointer'} as React.CSSProperties;
+
 /** Build the PDF export URL for the current tab and filters. */
 const pdfHref=(tab:string,params:Record<string,string>)=>{
  const sp=new URLSearchParams();sp.set('tab',tab);
@@ -38,10 +54,11 @@ const pdfHref=(tab:string,params:Record<string,string>)=>{
  return `/api/login-activity/pdf?${sp.toString()}`;
 };
 
-async function ActivitySection({q,userFilter,category,from,to}:{q:string;userFilter:string;category:string;from:string;to:string}){
+async function ActivitySection({q,userFilter,category,from,to,group}:{q:string;userFilter:string;category:string;from:string;to:string;group:string}){
+ const groupLabel=group&&ACTIVITY_GROUPS[group]?ACTIVITY_GROUPS[group].label:'';
  let rows:Row[]=[];let loadError='';let capped=false;let userOptions:{login:string;name:string;count:number}[]=[];let total=0;
  try{
-  const [act,opts]=await Promise.all([getActivityRows({q,user:userFilter,category,from,to}),getActivityUserOptions()]);
+  const [act,opts]=await Promise.all([getActivityRows({q,user:userFilter,category,from,to,group}),getActivityUserOptions()]);
   rows=act.rows;capped=act.capped;total=act.total;userOptions=opts;
  }catch(e){console.error('Activity log load failed:',e instanceof Error?e.message:e);loadError='Activity data could not be loaded.'}
 
@@ -49,6 +66,10 @@ async function ActivitySection({q,userFilter,category,from,to}:{q:string;userFil
   <form method="get" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16,alignItems:'center'}}>
    <input type="hidden" name="tab" value="activity"/>
    <input name="q" defaultValue={q} placeholder="Search action, target, details…" style={{flex:'1 1 220px',padding:'9px 12px',borderRadius:9,border:'1px solid #d8cbb8'}}/>
+   <select name="group" defaultValue={group} aria-label="Area" style={{padding:'9px 12px',borderRadius:9,border:'1px solid #d8cbb8',maxWidth:250}}>
+    <option value="">All areas</option>
+    {AREA_GROUPS.map(g=><optgroup key={g.label} label={g.label}>{g.keys.map(k=><option key={k} value={k}>{ACTIVITY_GROUPS[k]?.label??k}</option>)}</optgroup>)}
+   </select>
    <select name="user" defaultValue={userFilter} style={{padding:'9px 12px',borderRadius:9,border:'1px solid #d8cbb8',maxWidth:240}}>
     <option value="">All users</option>
     {userOptions.map(u=><option key={u.login} value={u.login}>{u.name?`${u.name} (${u.login})`:u.login} · {u.count}</option>)}
@@ -63,25 +84,39 @@ async function ActivitySection({q,userFilter,category,from,to}:{q:string;userFil
    <a href="/login-activity?tab=activity" style={quickLink}>Today</a>
    <a href="/login-activity?tab=activity&from=2000-01-01&to=2099-12-31" style={quickLink}>All time</a>
   </form>
-  <p style={{...small,margin:'0 0 12px'}}>Showing {from} to {to}.{capped?` Showing the first ${ROW_CAP} matching records — narrow the date range to see everything.`:''} {total} records stored. Records older than 3 months are deleted automatically. Passwords are never recorded.</p>
+  <p style={{...small,margin:'0 0 12px'}}>Showing {from} to {to}{groupLabel?` · Filter: ${groupLabel}`:''}.{capped?` Showing the first ${ROW_CAP} matching records — narrow the date range to see everything.`:''} {total} records stored. Records older than 3 months are deleted automatically. Passwords are never recorded.</p>
   {loadError?<div style={{...box,color:'#8a2f23'}}>{loadError}</div>:rows.length===0?<div style={box}>No activity records match. Records are created when users change data, are denied access, view or export reports, or manage users and permissions.</div>:
   <div style={{display:'flex',flexDirection:'column',gap:10}}>
    {rows.map((r,idx)=>{
     const cat=str(r.Category);const cs=CAT_STYLE[cat]??{bg:'#eee7db',fg:'#5c4c3a'};
     const dayKey=fmtTime(r.ActivityAt).slice(0,11);
     const prevDay=idx>0?fmtTime(rows[idx-1].ActivityAt).slice(0,11):'';
+    const name=str(r.UserName)||str(r.LoginName);const login=str(r.LoginName);
+    const branch=str(r.LocationCode);
+    const {date:whenDate,time:whenTime}=splitTime(r.ActivityAt);
     return <div key={str(r.Id)}>
      {dayKey!==prevDay&&<div style={{fontSize:12,fontWeight:700,color:'#8a6a45',letterSpacing:'.05em',textTransform:'uppercase',margin:idx===0?'0 0 2px':'10px 0 2px'}}>{dayKey}</div>}
-     <article style={box}>
-      <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
-       <span style={{fontSize:11,fontWeight:700,padding:'4px 9px',borderRadius:999,background:cs.bg,color:cs.fg}}>{CAT_LABEL[cat]??cat}</span>
-       <strong style={{fontSize:13.5}}>{str(r.Action).replace(/_/g,' ')}</strong>
-       <span style={small}>by {str(r.UserName)||str(r.LoginName)} ({str(r.LoginName)}){str(r.LocationCode)?` · Branch ${str(r.LocationCode)}`:''} · {fmtTime(r.ActivityAt)}</span>
+     <article style={{...box,display:'flex',gap:12,alignItems:'flex-start'}}>
+      <div aria-hidden="true" style={{width:40,height:40,borderRadius:999,flex:'0 0 auto',display:'flex',alignItems:'center',justifyContent:'center',background:avaColor(login||name),color:'#fff',fontSize:14,fontWeight:800,letterSpacing:'.02em',userSelect:'none'}}>{initialsOf(name)}</div>
+      <div style={{flex:1,minWidth:0}}>
+       <div style={{display:'flex',alignItems:'baseline',gap:8,flexWrap:'wrap'}}>
+        <span title={`Done by ${name}${login&&login!==name?` (${login})`:''}`} style={{fontSize:15,fontWeight:800,color:'#3f3128'}}>{name}</span>
+        {login&&login!==name&&<span style={{fontSize:11.5,color:'#8a7867'}}>({login})</span>}
+        {branch&&<span style={{fontSize:10.5,fontWeight:700,color:'#7c5a2e',background:'#f5ead8',border:'1px solid #e3d3b3',borderRadius:999,padding:'1px 8px',whiteSpace:'nowrap'}}>Branch {branch}</span>}
+        <span style={{marginLeft:'auto',textAlign:'right',lineHeight:1.3}}>
+         <span style={{display:'block',fontSize:13.5,fontWeight:800,color:'#3f3128',fontVariantNumeric:'tabular-nums'}}>{whenTime||whenDate}</span>
+         {whenTime&&<span style={{display:'block',fontSize:10.5,color:'#8a7867'}}>{whenDate}</span>}
+        </span>
+       </div>
+       <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginTop:6}}>
+        <span style={{fontSize:11,fontWeight:700,padding:'4px 9px',borderRadius:999,background:cs.bg,color:cs.fg}}>{CAT_LABEL[cat]??cat}</span>
+        <strong style={{fontSize:13.5}}>{str(r.Action).replace(/_/g,' ')}</strong>
+       </div>
+       {(str(r.TargetName)||str(r.TargetId))&&<div style={{...small,marginTop:6}}><b>Target:</b> {str(r.TargetName)||str(r.TargetId)}{str(r.TargetName)&&str(r.TargetId)?` (${str(r.TargetId)})`:''}{str(r.TargetType)?` · ${str(r.TargetType)}`:''}</div>}
+       {str(r.Details)&&<div style={{...small,marginTop:4,overflowWrap:'anywhere'}}>{str(r.Details)}</div>}
+       {(str(r.BeforeValue)||str(r.AfterValue))&&<div style={{...small,marginTop:4}}><b>Before:</b> {str(r.BeforeValue)||'—'}<br/><b>After:</b> {str(r.AfterValue)||'—'}</div>}
+       <div style={{...small,marginTop:4}}>{str(r.IpAddress)?`IP: ${str(r.IpAddress)}`:''}{str(r.SessionRef)?` · Session: ${str(r.SessionRef).slice(0,12)}…`:''}</div>
       </div>
-      {(str(r.TargetName)||str(r.TargetId))&&<div style={{...small,marginTop:6}}><b>Target:</b> {str(r.TargetName)||str(r.TargetId)}{str(r.TargetName)&&str(r.TargetId)?` (${str(r.TargetId)})`:''}{str(r.TargetType)?` · ${str(r.TargetType)}`:''}</div>}
-      {str(r.Details)&&<div style={{...small,marginTop:4,overflowWrap:'anywhere'}}>{str(r.Details)}</div>}
-      {(str(r.BeforeValue)||str(r.AfterValue))&&<div style={{...small,marginTop:4}}><b>Before:</b> {str(r.BeforeValue)||'—'}<br/><b>After:</b> {str(r.AfterValue)||'—'}</div>}
-      <div style={{...small,marginTop:4}}>{str(r.IpAddress)?`IP: ${str(r.IpAddress)}`:''}{str(r.SessionRef)?` · Session: ${str(r.SessionRef).slice(0,12)}…`:''}</div>
      </article>
     </div>;
    })}
@@ -202,6 +237,8 @@ export default async function LoginActivityPage({searchParams}:{searchParams:Pro
  const one=(k:string)=>{const v=sp[k];return typeof v==='string'?v.trim():''};
  const today=colomboToday();
  const q=one('q'),result=one('result'),from=one('from')||today,to=one('to')||today,userFilter=one('user');
+ const rawGroup=one('group').toLowerCase();
+ const group=Object.prototype.hasOwnProperty.call(ACTIVITY_GROUPS,rawGroup)?rawGroup:'';
  const session=await getSessionFromRequest();
  if(!session)return <main style={{padding:24}}><h1>Login Activity</h1><p>Please sign in again.</p></main>;
  // Restricted screen: UADMIN only (everyone else gets a plain not-found),
@@ -227,9 +264,9 @@ export default async function LoginActivityPage({searchParams}:{searchParams:Pro
    <a href="/login-activity?tab=logins" style={tabBtn(false)}>Logins</a>
    <a href="/login-activity?tab=activity" style={tabBtn(true)}>Activity</a>
    <a href="/login-activity?tab=report" style={tabBtn(false)}>Report</a>
-   <a href={pdfHref('activity',{q,user:userFilter,category,from,to})} style={{...pdfBtn,marginLeft:'auto'}}>Download PDF</a>
+   <a href={pdfHref('activity',{q,user:userFilter,category,from,to,group})} style={{...pdfBtn,marginLeft:'auto'}}>Download PDF</a>
   </div>
-  <ActivitySection q={q} userFilter={userFilter} category={category} from={from} to={to}/>
+  <ActivitySection q={q} userFilter={userFilter} category={category} from={from} to={to} group={group}/>
  </main>;
 
  let rows:Row[]=[];let loadError='';let capped=false;let userOptions:{login:string;name:string;count:number}[]=[];

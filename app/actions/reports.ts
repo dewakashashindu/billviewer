@@ -2868,6 +2868,7 @@ export async function getMenuIssueAction(filters: ReportFilter) {
         ${byDate ? "CONVERT(varchar(10), Txndate, 23)" : "CAST('' AS varchar(10))"} AS TDate,
         ${byDate ? "CAST('' AS varchar(10))" : "LTRIM(RTRIM(ISNULL(SalesDept,'')))"} AS Dept,
         LTRIM(RTRIM(SubItmId)) AS Code, LTRIM(RTRIM(MenuItmDes)) AS Des,
+        LTRIM(RTRIM(ISNULL(OpenItemName,''))) AS OpenName,
         SUM(Qty) AS Qty, SalesPrice, SUM(SalesPrice * Qty) AS SalesValue,
         CostPrice, SUM(CostPrice * Qty) AS CostOfSales
       FROM dbo.Vw_SalesDetail
@@ -2875,9 +2876,9 @@ export async function getMenuIssueAction(filters: ReportFilter) {
         ${deptCode ? "AND SalesDept=@dept" : ""}
         ${filters.outletId ? "AND LTRIM(RTRIM(LocCode)) IN (SELECT n.v.value('(./text())[1]', 'nvarchar(10)') FROM (SELECT CAST(@outletId AS xml) AS x) a CROSS APPLY a.x.nodes('/l/i') n(v))" : ""}
       GROUP BY LTRIM(RTRIM(LocCode)), ${byDate ? "Txndate," : "LTRIM(RTRIM(ISNULL(SalesDept,''))),"}
-        SubItmId, MenuItmDes, SalesPrice, CostPrice
+        SubItmId, MenuItmDes, OpenItemName, SalesPrice, CostPrice
       ORDER BY LocCode, TDate, Code, SalesPrice, CostPrice`);
-    const locations = new Map<string, {locCode: string; locName: string; dates: Map<string, {date: string; depts: Array<{dept: string; deptCode?: string; rows: Array<{code: string; desc: string; qty: number; weight: number; unitValue: number; lastPrice: number; total: number; costPrice: number; costTotal: number}>; total: number}>; total: number}>; locTotal: number}>();
+    const locations = new Map<string, {locCode: string; locName: string; dates: Map<string, {date: string; depts: Array<{dept: string; deptCode?: string; rows: Array<{code: string; desc: string; openName: string; qty: number; weight: number; unitValue: number; lastPrice: number; total: number; costPrice: number; costTotal: number}>; total: number}>; total: number}>; locTotal: number}>();
     for (const row of result.recordset) {
       const code = String(row.LocCode ?? "");
       let loc = locations.get(code);
@@ -2890,7 +2891,7 @@ export async function getMenuIssueAction(filters: ReportFilter) {
       let group=day.depts.find(d=>d.deptCode===deptId.toUpperCase());
       if(!group){group={dept,deptCode:deptId.toUpperCase(),rows:[],total:0};day.depts.push(group)}
       const total = Number(row.SalesValue ?? 0);
-      group.rows.push({code: String(row.Code ?? ""), desc: String(row.Des ?? ""), qty: Number(row.Qty ?? 0), weight: 0, unitValue: Number(row.SalesPrice ?? 0), lastPrice: Number(row.SalesPrice ?? 0), total, costPrice: Number(row.CostPrice ?? 0), costTotal: Number(row.CostOfSales ?? 0)});
+      group.rows.push({code: String(row.Code ?? ""), desc: String(row.Des ?? ""), openName: String(row.OpenName ?? "").trim(), qty: Number(row.Qty ?? 0), weight: 0, unitValue: Number(row.SalesPrice ?? 0), lastPrice: Number(row.SalesPrice ?? 0), total, costPrice: Number(row.CostPrice ?? 0), costTotal: Number(row.CostOfSales ?? 0)});
       group.total += total; day.total += total; loc.locTotal += total;
     }
     const locationGroups = Array.from(locations.values()).map(l => ({...l, dates: Array.from(l.dates.values())}));

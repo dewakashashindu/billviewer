@@ -17,7 +17,41 @@ export type LoginActivityFilters={
  to?:string;         // YYYY-MM-DD (inclusive)
  result?:string;     // 'success' | 'failed' (logins/report only)
  category?:string;   // activity category (activity tab only)
+ group?:string;      // activity quick-filter key (activity tab only)
 };
+
+// Activity area filters: the sidebar screens. Each value maps to a STATIC,
+// injection-safe WHERE fragment (never built from user input).
+// NOTE: the two profile screens share one /api/admin/web-access bootstrap
+// load, so OPENING either screen logs the same WEB_ACCESS_VIEWED row; it is
+// shown under both. Writes are distinguishable (PROFILE_* vs USER_ACCESS_UPDATED).
+export const ACTIVITY_GROUPS:Record<string,{label:string;where:string}>={
+ dashboard:{label:'Dashboard',where:"Category='DASHBOARD'"},
+ ai:{label:'AI Assistant',where:"Category='AI'"},
+ reports:{label:'Reports',where:"Category='REPORT'"},
+ qr:{label:'Table QR Codes',where:"Category='ORDER'"},
+ void:{label:'Void Approval',where:"Category='BILLING'"},
+ locations:{label:'Location Master',where:"Category='MASTER_DATA' AND Action LIKE 'LOCATION%'"},
+ categories:{label:'Categories',where:"Category='MASTER_DATA' AND Action LIKE 'CATEGOR%'"},
+ items:{label:'Item Master',where:"Category='MASTER_DATA' AND TargetType='raw-item' AND Action<>'ITEMS_LOOKUP_VIEWED'"},
+ units:{label:'Unit Master',where:"Category='MASTER_DATA' AND Action LIKE 'UNIT%'"},
+ suppliers:{label:'Supplier Master',where:"Category='MASTER_DATA' AND Action LIKE 'SUPPLIER%'"},
+ po:{label:'Purchase Orders',where:"Category='STOCK' AND Action LIKE 'PO[_]%' AND TargetType<>'po'"},
+ grn:{label:'GRN / DGRN',where:"Category='STOCK' AND (Action LIKE 'GRN[_]%' OR Action LIKE 'DGRN[_]%' OR (Action LIKE 'PO[_]%' AND TargetType='po') OR Action='ITEMS_LOOKUP_VIEWED')"},
+ srn:{label:'Supplier Return Note',where:"Category='STOCK' AND Action LIKE 'SRN[_]%'"},
+ damage:{label:'Damage Note',where:"Category='STOCK' AND Action LIKE 'DAMAGE[_]%'"},
+ trq:{label:'Transfer · Requisition',where:"Category='STOCK' AND Action LIKE 'TRQ[_]%'"},
+ tn:{label:'Transfer · Note',where:"Category='STOCK' AND Action LIKE 'TN[_]%'"},
+ tr:{label:'Transfer · Return',where:"Category='STOCK' AND Action LIKE 'TR[_]%' AND Action NOT LIKE 'TRQ[_]%'"},
+ irq:{label:'Issue · Requisition',where:"Category='STOCK' AND Action LIKE 'IRQ[_]%'"},
+ inn:{label:'Issue · Note',where:"Category='STOCK' AND Action LIKE 'INN[_]%'"},
+ recon:{label:'Stock Reconciliation',where:"Category='STOCK' AND Action LIKE 'RECON[_]%'"},
+ 'user-groups':{label:'User Groups',where:"Category='USER' AND TargetType='user-group'"},
+ users:{label:'Users',where:"Category='USER' AND TargetType<>'user-group'"},
+ 'access-profiles':{label:'Access Profile Creation',where:"Category='PERMISSION' AND (Action LIKE 'PROFILE[_]%' OR (Action='WEB_ACCESS_VIEWED' AND TargetId='bootstrap'))"},
+ 'assign-profiles':{label:'Assign Profiles',where:"Category='PERMISSION' AND (Action='USER_ACCESS_UPDATED' OR (Action='WEB_ACCESS_VIEWED' AND TargetId='bootstrap'))"},
+};
+const ACTIVITY_GROUP_RE=/^[a-z][a-z0-9-]{1,19}$/;
 
 export const ROW_CAP=5000;      // logins & activity rows, full range
 export const REPORT_CAP=200;    // session cards in the Report tab
@@ -76,6 +110,8 @@ export async function getActivityRows(f:LoginActivityFilters):Promise<{rows:Row[
  dateWhere(where,req,'ActivityAt',f.from,f.to);
  const category=clean(f.category);
  if(category&&CATEGORY_RE.test(category)){where.push('Category=@cat');req.input('cat',sql.NVarChar(30),category)}
+ const group=clean(f.group).toLowerCase();
+ if(group&&ACTIVITY_GROUP_RE.test(group)&&ACTIVITY_GROUPS[group]){where.push(ACTIVITY_GROUPS[group].where)}
  const q=clean(f.q);
  if(q){where.push("(LoginName LIKE @q OR UserName LIKE @q OR Action LIKE @q OR TargetName LIKE @q OR TargetId LIKE @q OR Details LIKE @q)");req.input('q',sql.NVarChar(200),'%'+q+'%')}
  const user=clean(f.user);
