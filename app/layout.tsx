@@ -14,8 +14,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Mila Mirissa — Bill Viewer",
-  description: "Mila Mirissa restaurant bill viewer and reports",
+  title: "Mila Mirissa — EChef RMS",
+  description: "Mila Mirissa restaurant management system",
   icons: {
     icon: [
       { url: "/favicon-mila.png?v=2", type: "image/png", sizes: "64x64" },

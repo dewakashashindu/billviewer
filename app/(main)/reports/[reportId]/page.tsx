@@ -421,7 +421,7 @@ export default function DynamicReportPage() {
   const [billType, setBillType] = useState(searchParams.get("bt") || "");
   const [payMode, setPayMode] = useState(searchParams.get("pm") || "");
   const [miiCost, setMiiCost] = useState(false);
-  const [miiSort, setMiiSort] = useState<'description'|'quantity'>('description');
+  const [miiSort, setMiiSort] = useState<'description'|'quantity'>('quantity');
   const [miiDept, setMiiDept] = useState('');
   const [imvMode, setImvMode] = useState<ImvMode>("fast");
   const [imvThr, setImvThr] = useState(10);
