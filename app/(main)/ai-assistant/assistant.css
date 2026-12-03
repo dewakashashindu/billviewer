@@ -141,3 +141,19 @@
 .dyn-export-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .dyn-export-bar button { font-size: 11.5px; font-weight: 600; padding: 5px 11px; border-radius: 8px; cursor: pointer; border: 1px solid rgba(245, 166, 35, 0.3); background: rgba(245, 166, 35, 0.1); color: #f5a623; }
 .dyn-export-bar button:hover { background: rgba(245, 166, 35, 0.22); }
+
+/* Agent-generated reports (no KPI cards) */
+.agent-report{display:flex;flex-direction:column;gap:12px;margin-top:10px}
+.agent-report-title{font-size:16px;font-weight:750;color:#ffd9a0;letter-spacing:-.01em}
+.agent-report-text{margin:0;color:#e8dccd;font-size:13px;line-height:1.6;white-space:pre-wrap}
+.agent-report-note{padding:11px 13px;border-left:3px solid #f5a623;border-radius:6px;background:rgba(245,166,35,.08);color:#d8cbbe;font-size:12px;line-height:1.55}
+.agent-report .dyn-table-wrap,.agent-report .dyn-chart-box{margin-top:0}
+.dyn-series-chart+.dyn-series-chart{margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.06)}
+.dyn-series-title{font-size:11px;font-weight:700;color:#d8cbbe;margin:4px 0}
+.dyn-series-legend{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px;font-size:11px;color:#d8cbbe}
+.dyn-series-legend span{display:inline-flex;align-items:center;gap:5px}
+.dyn-series-legend i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.assistant-active-template{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px;padding:8px 12px;border:1px solid rgba(245,166,35,.35);border-radius:11px;background:rgba(245,166,35,.1);color:#f5d7ad;font-size:12px}
+.assistant-active-template strong{color:#ffd9a0}
+.assistant-active-template button{border:0;background:transparent;color:#f5a623;font-size:20px;line-height:1;cursor:pointer;padding:0 3px}
+.assistant-token-debug{margin-top:7px;color:#a99786;font-size:10.5px;font-variant-numeric:tabular-nums}

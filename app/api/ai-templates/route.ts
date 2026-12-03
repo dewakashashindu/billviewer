@@ -30,7 +30,7 @@ function getUserKey(session: { userId?: string | number; username?: string }) {
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getSessionFromRequest(req);
+    const session = await getSessionFromRequest();
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     if (!isDbConfigured()) return NextResponse.json({ templates: [] });
 
@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSessionFromRequest(req);
+    const session = await getSessionFromRequest();
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     if (!isDbConfigured()) {
       return NextResponse.json({ error: 'Database is not configured' }, { status: 500 });
@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
-    const session = await getSessionFromRequest(req);
+    const session = await getSessionFromRequest();
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     if (!isDbConfigured()) {
       return NextResponse.json({ error: 'Database is not configured' }, { status: 500 });
@@ -167,7 +167,7 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const session = await getSessionFromRequest(req);
+    const session = await getSessionFromRequest();
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     if (!isDbConfigured()) {
       return NextResponse.json({ error: 'Database is not configured' }, { status: 500 });
