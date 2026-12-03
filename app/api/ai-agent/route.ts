@@ -42,10 +42,18 @@ export async function POST(req: NextRequest) {
     if (!aiDbConfigured()) {
       return NextResponse.json({ error: 'AI database is not configured.' }, { status: 500 });
     }
-    const key = process.env.GROQ_API_KEY;
-    if (!key) {
-      return NextResponse.json({ error: 'GROQ_API_KEY is not configured.' }, { status: 500 });
+    const geminiKey = process.env.GEMINI_API_KEY;
+    const groqKey = process.env.GROQ_API_KEY;
+    if (!geminiKey && !groqKey) {
+      return NextResponse.json({ error: 'GEMINI_API_KEY (or GROQ_API_KEY) is not configured.' }, { status: 500 });
     }
+    const apiUrl = geminiKey
+      ? 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
+      : 'https://api.groq.com/openai/v1/chat/completions';
+    const apiKey = geminiKey || groqKey!;
+    const model = geminiKey
+      ? process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+      : process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 
     const body = (await req.json()) as { question?: string; template?: TemplatePayload };
     const question = (body.question || '').trim();
@@ -114,14 +122,14 @@ Omit "charts" or "table" if not applicable.`;
     const pool = await getAiSalesPool();
 
     for (let step = 0; step < 4; step++) {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      const res = await fetch(apiUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`,
+          Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
+          model,
           temperature: 0.1,
           max_tokens: 3000,
           response_format: { type: 'json_object' },
@@ -152,7 +160,7 @@ Omit "charts" or "table" if not applicable.`;
         return NextResponse.json({ answer: raw });
       }
 
-      if (parsed.action === 'run_sql' && parsed.sql) {
+      if ((parsed.action === 'run_sql' || (!parsed.answer && parsed.sql)) && parsed.sql) {
         const validSql = validateAiSql(parsed.sql);
         if (!validSql) {
           messages.push({
@@ -178,7 +186,7 @@ Omit "charts" or "table" if not applicable.`;
       }
 
       return NextResponse.json({
-        answer: parsed.answer || 'Done.',
+        answer: parsed.answer || raw,
         charts: Array.isArray(parsed.charts) ? parsed.charts : [],
         table: parsed.table && Array.isArray(parsed.table.columns) ? parsed.table : undefined,
       });
