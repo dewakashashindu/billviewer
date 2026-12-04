@@ -2,7 +2,10 @@ import { notFound } from "next/navigation";
 import { renderScreenAccess } from "@/lib/screenAccess";
 import PickMeLiveOrdersWorkspace from "@/components/pickme/PickMeLiveOrdersWorkspace";
 import PickMeOrderHistoryWorkspace from "@/components/pickme/PickMeOrderHistoryWorkspace";
-import PickMeBlankPage from "@/components/pickme/PickMeBlankPage";
+import PickMeMenuWorkspace from "@/components/pickme/PickMeMenuWorkspace";
+import PickMeSkuWorkspace from "@/components/pickme/PickMeSkuWorkspace";
+import PickMeOutletWorkspace from "@/components/pickme/PickMeOutletWorkspace";
+import PickMeSettingsWorkspace from "@/components/pickme/PickMeSettingsWorkspace";
 
 export const dynamic = "force-dynamic";
 
@@ -29,8 +32,14 @@ export default async function PickMePage({
     content = <PickMeLiveOrdersWorkspace />;
   } else if (section === "order-history") {
     content = <PickMeOrderHistoryWorkspace />;
+  } else if (section === "menu") {
+    content = <PickMeMenuWorkspace />;
+  } else if (section === "sku-management") {
+    content = <PickMeSkuWorkspace />;
+  } else if (section === "outlet-status") {
+    content = <PickMeOutletWorkspace />;
   } else {
-    content = <PickMeBlankPage />;
+    content = <PickMeSettingsWorkspace />;
   }
 
   return renderScreenAccess(`${screenId}:VIEW`, content);

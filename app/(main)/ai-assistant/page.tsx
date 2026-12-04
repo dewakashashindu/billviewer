@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import ChefBot from "./ChefBot";
 import ChefBotLoader from "./ChefBotLoader";
+import DynamicAgentChart from "@/components/ai/DynamicAgentChart";
+import AgentExportBar from "@/components/ai/AgentExportBar";
 import type { AgentChart, AgentReport, AgentTable, AiTokenUsage } from "@/lib/aiReport";
 import "./assistant.css";
 
@@ -37,6 +39,11 @@ function ChartLegend({series}:{series:{label:string;color:string}[]}){
  return <div className="dyn-series-legend">{series.map((s,i)=><span key={i}><i style={{background:s.color}}/>{s.label}</span>)}</div>;
 }
 function DynamicChart({chart}:{chart:AgentChart}){
+ if(!chart.datasets?.length || !chart.labels?.length) return null;
+ return <DynamicAgentChart chart={chart}/>;
+}
+/* Legacy chart renderer replaced by DynamicAgentChart */
+function _unusedLegacyChart({chart}:{chart:AgentChart}){
  const series = chart.datasets?.length?chart.datasets:[{label:"Value",data:[]}];
  const vals = series[0]?.data || [];
  const labels = chart.labels || [];
@@ -230,8 +237,11 @@ type TemplateItem = {
 };
 export default function AssistantPage() {
  const lastContext=useRef<{question:string;reportTitle?:string;answer?:string}|null>(null);
+ const lastReport=useRef<AgentReport|null>(null);
  const [draft,setDraft]=useState(""); const [messages,setMessages]=useState<Message[]>([]); const input=useRef<HTMLTextAreaElement>(null); const nextId=useRef(0); const scrollArea=useRef<HTMLDivElement>(null); const followLatest=useRef(true); const [busy,setBusy]=useState(false); const pending=useRef<AbortController|null>(null);
  const [templateOpen,setTemplateOpen]=useState(false);
+ const [tplPickerOpen,setTplPickerOpen]=useState(false);
+ const [tplPickerSearch,setTplPickerSearch]=useState("");
  const [templates,setTemplates]=useState<TemplateItem[]>([]);
  const [activeTemplate,setActiveTemplate]=useState<TemplateItem|null>(null);
  const [editingId,setEditingId]=useState<number|null>(null);
@@ -247,14 +257,21 @@ export default function AssistantPage() {
  },[]);
  useEffect(()=>{const area=scrollArea.current;if(area && followLatest.current) area.scrollTop=area.scrollHeight;},[messages]);
  async function submit(e?:FormEvent){
-  e?.preventDefault();const value=draft.trim();if(!value||busy)return;
+  e?.preventDefault();
+  const value=draft.trim();
+  const chosenTemplate=activeTemplate;
+  if((!value && !chosenTemplate) || busy)return;
+  const displayBubble=value ? (chosenTemplate ? `[${chosenTemplate.name}] ${value}` : value) : `Template: ${chosenTemplate!.name}`;
+  setTplPickerOpen(false);
+  setActiveTemplate(null);
   followLatest.current=true;const controller=new AbortController();pending.current=controller;setBusy(true);setDraft("");
-  setMessages(prev=>[...prev,{id:nextId.current++,role:"user",text:value}]);
+  setMessages(prev=>[...prev,{id:nextId.current++,role:"user",text:displayBubble}]);
   try{
    const payload={
     question:value,
-    ...(activeTemplate?{template:activeTemplate}:{}),
+    ...(chosenTemplate?{template:chosenTemplate}:{}),
     ...(lastContext.current?{previous:lastContext.current}:{}),
+    ...(lastReport.current?{previousReport:lastReport.current}:{}),
    };
    const response=await fetch('/api/ai-agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});
    const data=await response.json();
@@ -264,6 +281,7 @@ export default function AssistantPage() {
     console.log(`[AI tokens] prompt=${data.usage.promptTokens} completion=${data.usage.completionTokens} total=${data.usage.totalTokens} calls=${data.usage.calls}`,data.usage);
    }
    if(data.context)lastContext.current=data.context;
+   if(data.report)lastReport.current=data.report;
    setMessages(prev=>[...prev,{id:nextId.current++,role:'assistant',text:data.answer,facts:data.facts,charts:data.charts,table:data.table,report:data.report,usage:data.usage}]);
   }
   catch(error){if(controller.signal.aborted)return;setMessages(prev=>[...prev,{id:nextId.current++,role:'assistant',text:error instanceof Error?error.message:'Unable to answer right now.'}]);}
@@ -306,10 +324,37 @@ export default function AssistantPage() {
  }
  return <main className="assistant-page"><div className="assistant-backdrop" aria-hidden="true"/><div className="assistant-layout">
   <section className="assistant-intro" aria-label="Meet the assistant"><div className="assistant-eyebrow">YOUR BUSINESS COMPANION</div><h1>Meet <span className="echef-blink">EChef</span>,<br/>your AI partner<br/>for the numbers.</h1><ChefBot/></section>
-  <section className="assistant-frame" aria-label="AI assistant chat"><div className="assistant-frame-head"><div className="assistant-head-left"><div className="assistant-avatar"><Icon name="spark"/></div><div><strong>Business Assistant</strong><span>Sales, inventory &amp; insights</span></div></div><div className="assistant-top-actions"><button type="button" className="assistant-new" onClick={()=>setTemplateOpen(true)}>+ Templates</button><button type="button" className="assistant-new" onClick={()=>{pending.current?.abort();pending.current=null;setBusy(false);followLatest.current=true;lastContext.current=null;setMessages([]);setDraft("");setActiveTemplate(null);input.current?.focus()}}>+ New chat</button></div></div>
+  <section className="assistant-frame" aria-label="AI assistant chat"><div className="assistant-frame-head"><div className="assistant-head-left"><div className="assistant-avatar"><Icon name="spark"/></div><div><strong>Business Assistant</strong><span>Sales, inventory &amp; insights</span></div></div><div className="assistant-top-actions"><button type="button" className="assistant-new" onClick={()=>setTemplateOpen(true)}>+ Templates</button><button type="button" className="assistant-new" onClick={()=>{pending.current?.abort();pending.current=null;setBusy(false);followLatest.current=true;lastContext.current=null;lastReport.current=null;setMessages([]);setDraft("");setActiveTemplate(null);input.current?.focus()}}>+ New chat</button></div></div>
    <div className="assistant-content" ref={scrollArea} role="region" aria-label="Chat messages" tabIndex={0} onScroll={e=>{const el=e.currentTarget;followLatest.current=el.scrollHeight-el.scrollTop-el.clientHeight<80;}} aria-live="polite"><div className="assistant-message-row"><div className="assistant-message-avatar" aria-hidden="true">☺</div><div className="assistant-bubble">Hello! Ask about sales, top-selling items or sales by location. Results include all locations.</div></div>
-   {messages.length===0?<><div className="assistant-ideas-title">START WITH AN IDEA</div><div className="assistant-suggestions">{suggestions.map(s=><button type="button" className="assistant-suggestion" key={s.title} onClick={()=>selectPrompt(s.prompt)}><span className="assistant-suggestion-icon"><Icon name={s.icon}/></span><span><strong>{s.title}</strong><span>{s.description}</span></span></button>)}</div></>:<div className="assistant-messages">{messages.map(m=><div className={`assistant-message-row ${m.role}`} key={m.id}>{m.role==='assistant'&&<div className="assistant-message-avatar" aria-hidden="true">☺</div>}<div className="assistant-answer" id={m.role==='assistant'?`msg-export-${m.id}`:undefined}><div className="assistant-bubble">{m.text}</div>{m.report?<div id={`msg-charts-${m.id}`}><AgentReportView report={m.report}/></div>:<>{m.charts&&m.charts.length>0&&<div id={`msg-charts-${m.id}`} className="dyn-charts-stack">{m.charts.map((c,idx)=><DynamicChart key={idx} chart={c}/>)}</div>}{m.table&&<DynamicTable table={m.table}/>}</>}{m.role==='assistant'&&(m.report||m.charts?.length||m.table)&&<div className="dyn-export-bar"><button type="button" onClick={()=>exportToPdf(m)}>PDF</button><button type="button" onClick={()=>exportToExcel(m)}>Excel</button>{(m.report?.blocks.some(b=>b.type==="chart")||!!m.charts?.length)&&<button type="button" onClick={()=>exportChartPng(m.id)}>Image (PNG)</button>}</div>}{m.usage&&process.env.NODE_ENV!=="production"&&<div className="assistant-token-debug">Tokens: {m.usage.totalTokens.toLocaleString()} · {m.usage.calls} AI call{m.usage.calls===1?"":"s"}</div>}{m.facts&&m.facts.items&&m.facts.items.some(item=>item.value!==null&&item.value!==undefined||!!item.display)&&<div className="assistant-facts">{m.facts.chart&&m.facts.chart.points.length>1&&<BarChart points={m.facts.chart.points} format={m.facts.format}/>}<div className="assistant-fact-list">{m.facts.items.filter(item=>(item.value!==null&&item.value!==undefined)||!!item.display).map((item,i)=><div key={i}><span>{item.name}{item.code?` (${item.code})`:''}</span><span>{item.display??(m.facts?.format==='currency'?`LKR ${Number(item.value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`:m.facts?.format==='percent'?`${Number(item.value).toLocaleString(undefined,{maximumFractionDigits:2})}%`:Number(item.value).toLocaleString(undefined,{maximumFractionDigits:2}))}</span></div>)}</div>{m.facts.sections?.map((sec,i)=><div className="assistant-section" key={i}><h4>{sec.title}</h4>{sec.points.length>1&&<BarChart points={sec.points} format={sec.format}/>}{sec.points.length>0&&<div className="assistant-fact-list">{sec.points.map((pt,j)=><div key={j}><span>{pt.label}</span><span>{sec.format==='currency'?`LKR ${pt.value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`:sec.format==='percent'?`${pt.value.toLocaleString(undefined,{maximumFractionDigits:2})}%`:pt.value.toLocaleString(undefined,{maximumFractionDigits:2})}</span></div>)}</div>}{sec.rows?.map((r,j)=><p className="assistant-section-row" key={j}>{r}</p>)}</div>)}{m.facts.compare&&<p className="assistant-compare">{m.facts.compare.mode==='lastYear'?'Same period last year':m.facts.compare.mode==='lastMonth'?'Same days last month':'Previous period'} ({m.facts.compare.previousPeriod}): {m.facts.compare.previousValue===null?'No data':Number(m.facts.compare.previousValue).toLocaleString(undefined,{maximumFractionDigits:2})}{m.facts.compare.changePercent===null?'':` · Change ${m.facts.compare.changePercent>=0?'+':''}${m.facts.compare.changePercent.toFixed(1)}%`}</p>}</div>}</div></div>)}{busy&&<ChefBotLoader/>}</div>}</div>
-   <div className="assistant-composer-area">{activeTemplate&&<div className="assistant-active-template"><span>Template: <strong>{activeTemplate.name}</strong></span><button type="button" onClick={()=>setActiveTemplate(null)} aria-label="Remove active template">×</button></div>}<form className="assistant-composer" onSubmit={submit}><label className="assistant-sr-only" htmlFor="assistant-question">Ask a question</label><textarea id="assistant-question" ref={input} rows={1} maxLength={2000} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={handleKey} placeholder="Ask anything about your business..."/><button type="submit" disabled={!draft.trim()||busy} aria-label="Send message"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form><div className="assistant-privacy">Sales analysis includes all locations.</div></div>
+   {messages.length===0?<><div className="assistant-ideas-title">START WITH AN IDEA</div><div className="assistant-suggestions">{suggestions.map(s=><button type="button" className="assistant-suggestion" key={s.title} onClick={()=>selectPrompt(s.prompt)}><span className="assistant-suggestion-icon"><Icon name={s.icon}/></span><span><strong>{s.title}</strong><span>{s.description}</span></span></button>)}</div></>:<div className="assistant-messages">{messages.map(m=><div className={`assistant-message-row ${m.role}`} key={m.id}>{m.role==='assistant'&&<div className="assistant-message-avatar" aria-hidden="true">☺</div>}<div className="assistant-answer" id={m.role==='assistant'?`msg-export-${m.id}`:undefined}><div className="assistant-bubble">{m.text}</div>{m.report?<div id={`msg-charts-${m.id}`}><AgentReportView report={m.report}/></div>:<>{m.charts&&m.charts.length>0&&<div id={`msg-charts-${m.id}`} className="dyn-charts-stack">{m.charts.map((c,idx)=><DynamicChart key={idx} chart={c}/>)}</div>}{m.table&&<DynamicTable table={m.table}/>}</>}{m.role==='assistant'&&(m.report||m.charts?.length||m.table)&&<div className="dyn-export-bar" style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}><AgentExportBar report={m.report ?? {title:"EChef Report",answer:m.text,output:"auto",blocks:[...(m.charts||[]).map(chart=>({type:"chart" as const,chart})),...(m.table?[{type:"table" as const,table:m.table}]:[])]}}/></div>}{m.facts&&m.facts.items&&m.facts.items.some(item=>item.value!==null&&item.value!==undefined||!!item.display)&&<div className="assistant-facts">{m.facts.chart&&m.facts.chart.points.length>1&&<BarChart points={m.facts.chart.points} format={m.facts.format}/>}<div className="assistant-fact-list">{m.facts.items.filter(item=>(item.value!==null&&item.value!==undefined)||!!item.display).map((item,i)=><div key={i}><span>{item.name}{item.code?` (${item.code})`:''}</span><span>{item.display??(m.facts?.format==='currency'?`LKR ${Number(item.value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`:m.facts?.format==='percent'?`${Number(item.value).toLocaleString(undefined,{maximumFractionDigits:2})}%`:Number(item.value).toLocaleString(undefined,{maximumFractionDigits:2}))}</span></div>)}</div>{m.facts.sections?.map((sec,i)=><div className="assistant-section" key={i}><h4>{sec.title}</h4>{sec.points.length>1&&<BarChart points={sec.points} format={sec.format}/>}{sec.points.length>0&&<div className="assistant-fact-list">{sec.points.map((pt,j)=><div key={j}><span>{pt.label}</span><span>{sec.format==='currency'?`LKR ${pt.value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`:sec.format==='percent'?`${pt.value.toLocaleString(undefined,{maximumFractionDigits:2})}%`:pt.value.toLocaleString(undefined,{maximumFractionDigits:2})}</span></div>)}</div>}{sec.rows?.map((r,j)=><p className="assistant-section-row" key={j}>{r}</p>)}</div>)}{m.facts.compare&&<p className="assistant-compare">{m.facts.compare.mode==='lastYear'?'Same period last year':m.facts.compare.mode==='lastMonth'?'Same days last month':'Previous period'} ({m.facts.compare.previousPeriod}): {m.facts.compare.previousValue===null?'No data':Number(m.facts.compare.previousValue).toLocaleString(undefined,{maximumFractionDigits:2})}{m.facts.compare.changePercent===null?'':` · Change ${m.facts.compare.changePercent>=0?'+':''}${m.facts.compare.changePercent.toFixed(1)}%`}</p>}</div>}</div></div>)}{busy&&<ChefBotLoader/>}</div>}</div>
+   <div className="assistant-composer-area" style={{position:'relative'}}>
+    {tplPickerOpen&&(
+     <div style={{position:'absolute',bottom:'calc(100% + 8px)',left:0,right:0,maxWidth:420,background:'#24180F',border:'1px solid #684830',borderRadius:12,padding:10,boxShadow:'0 12px 32px rgba(0,0,0,0.45)',zIndex:30}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8,gap:8}}>
+       <input type="text" value={tplPickerSearch} onChange={e=>setTplPickerSearch(e.target.value)} placeholder="Search saved templates..." autoFocus style={{flex:1,height:32,padding:'0 10px',borderRadius:8,border:'1px solid #684830',background:'#170F09',color:'#FCF7F3',fontSize:12.5,outline:'none'}}/>
+       <button type="button" onClick={()=>{setTplPickerOpen(false);setTemplateOpen(true);}} style={{height:32,padding:'0 10px',borderRadius:8,border:'1px solid #8A613E',background:'#45301D',color:'#FCF7F3',fontSize:11.5,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap'}}>+ Manage</button>
+      </div>
+      <div style={{maxHeight:210,overflowY:'auto',display:'flex',flexDirection:'column',gap:4}}>
+       {templates.filter(t=>t.name.toLowerCase().includes(tplPickerSearch.trim().toLowerCase())||t.instructions.toLowerCase().includes(tplPickerSearch.trim().toLowerCase())).length===0?(
+        <div style={{padding:'12px 8px',fontSize:12,color:'#B8A089',textAlign:'center'}}>No saved templates found. Click "+ Manage" to create one.</div>
+       ):templates.filter(t=>t.name.toLowerCase().includes(tplPickerSearch.trim().toLowerCase())||t.instructions.toLowerCase().includes(tplPickerSearch.trim().toLowerCase())).map(t=>(
+        <button key={t.id} type="button" onClick={()=>{setActiveTemplate(t);setTplPickerOpen(false);setTplPickerSearch("");input.current?.focus();}} style={{textAlign:'left',padding:'8px 10px',borderRadius:8,border:activeTemplate?.id===t.id?'1px solid #C89B6E':'1px solid transparent',background:activeTemplate?.id===t.id?'#3B2818':'#1B120B',color:'#FCF7F3',cursor:'pointer',display:'flex',flexDirection:'column',gap:2}}>
+         <span style={{fontSize:13,fontWeight:600}}>{t.name}</span>
+         <span style={{fontSize:11,color:'#B8A089',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{t.instructions}</span>
+        </button>
+       ))}
+      </div>
+     </div>
+    )}
+    {activeTemplate&&<div className="assistant-active-template"><span>Template: <strong>{activeTemplate.name}</strong></span><button type="button" onClick={()=>setActiveTemplate(null)} aria-label="Remove active template">×</button></div>}
+    <form className="assistant-composer" onSubmit={submit} style={{display:'flex',alignItems:'center',gap:8}}>
+     <button type="button" onClick={()=>{setTplPickerOpen(v=>!v);setTplPickerSearch("");}} title="Pick a saved template" style={{flexShrink:0,width:'auto',minWidth:'max-content',height:36,padding:'0 12px',borderRadius:9,border:'1px solid #684830',background:tplPickerOpen||activeTemplate?'#684830':'transparent',color:'#FCF7F3',fontSize:12,fontWeight:600,cursor:'pointer',whiteSpace:'nowrap'}}>Templates</button>
+     <label className="assistant-sr-only" htmlFor="assistant-question">Ask a question</label>
+     <textarea id="assistant-question" ref={input} rows={1} maxLength={2000} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={handleKey} style={{flex:1,minWidth:0}} placeholder={activeTemplate?`Press Send to run "${activeTemplate.name}", or add a note (e.g. for November 2026)...`:"Ask anything about your business..."}/>
+     <button type="submit" disabled={(!draft.trim()&&!activeTemplate)||busy} aria-label="Send message" style={{flexShrink:0}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </form>
+    <div className="assistant-privacy">Sales analysis includes all locations.</div>
+   </div>
   </section></div>
   {templateOpen&&<div className="tpl-modal-backdrop" role="dialog" aria-modal="true" aria-label="AI Templates" onClick={e=>{if(e.target===e.currentTarget)setTemplateOpen(false)}}>
    <div className="tpl-modal">
@@ -333,9 +378,11 @@ export default function AssistantPage() {
         <select id="tpl-output" value={tplOutput} onChange={e=>setTplOutput(e.target.value as TemplateItem["defaultOutput"])}>
          <option value="auto">Auto (AI Decides)</option>
          <option value="pdf">PDF Document</option>
-         <option value="excel">Excel (.xlsx)</option>
+         <option value="excel">Excel (.xls)</option>
+         <option value="word">Word Document (.doc)</option>
+         <option value="csv">CSV Data (.csv)</option>
          <option value="image">Chart / Infographic Image</option>
-         <option value="chat">Chat View Only</option>
+         <option value="chat">Summary Text Only</option>
         </select>
        </div>
        <div className="tpl-field">

@@ -51,7 +51,7 @@ const clean = (value: unknown, max: number) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 
 const outputValue = (value: unknown): AiOutput =>
-  ["auto", "pdf", "excel", "image", "chat"].includes(String(value))
+  ["auto", "pdf", "excel", "word", "csv", "html", "json", "image", "chat"].includes(String(value))
     ? (String(value) as AiOutput)
     : "auto";
 
@@ -66,14 +66,49 @@ function parseJson(raw: string): Record<string, unknown> | null {
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/, "")
     .trim();
-  try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
+  const tryObj = (s: string) => {
+    try {
+      const parsed = JSON.parse(s);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+      if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
+        return parsed[0] as Record<string, unknown>;
+      }
+    } catch {}
     return null;
+  };
+  const direct = tryObj(text);
+  if (direct) return direct;
+  const firstBrace = text.indexOf("{");
+  const lastBrace = text.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    const candidate = text.slice(firstBrace, lastBrace + 1);
+    const sliced = tryObj(candidate);
+    if (sliced) return sliced;
+    // Auto-repair missing trailing closing braces/brackets (e.g. missing final '}')
+    let openCurly = 0;
+    let openSquare = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (esc) { esc = false; continue; }
+      if (ch === "\\") { esc = true; continue; }
+      if (ch === '"') { inStr = !inStr; continue; }
+      if (inStr) continue;
+      if (ch === "{") openCurly++;
+      else if (ch === "}") openCurly--;
+      else if (ch === "[") openSquare++;
+      else if (ch === "]") openSquare--;
+    }
+    if (openCurly > 0 || openSquare > 0) {
+      const repaired = candidate + "]".repeat(Math.max(0, openSquare)) + "}".repeat(Math.max(0, openCurly));
+      const fixed = tryObj(repaired);
+      if (fixed) return fixed;
+    }
   }
+  return null;
 }
 
 function cell(value: unknown): ReportCell {
@@ -126,11 +161,24 @@ function buildTable(dataset: Dataset, raw: Record<string, unknown>): AgentTable 
   };
 }
 
+const CHART_TYPES = new Set<AgentChart["type"]>([
+  "bar",
+  "horizontal_bar",
+  "stacked_bar",
+  "line",
+  "area",
+  "combo",
+  "pie",
+  "doughnut",
+  "radar",
+  "scatter",
+  "funnel",
+]);
+
 function buildChart(dataset: Dataset, raw: Record<string, unknown>): AgentChart | null {
   if (!dataset.rows.length || !dataset.columns.length) return null;
-  const type = ["bar", "line", "pie", "doughnut"].includes(String(raw.chartType))
-    ? (String(raw.chartType) as AgentChart["type"])
-    : "bar";
+  const rawType = String(raw.chartType || "bar").toLowerCase() as AgentChart["type"];
+  const type: AgentChart["type"] = CHART_TYPES.has(rawType) ? rawType : "bar";
   let labelIndex = columnIndex(dataset, raw.labelColumn);
   if (labelIndex < 0) labelIndex = 0;
   const requestedValues = Array.isArray(raw.valueColumns)
@@ -143,9 +191,9 @@ function buildChart(dataset: Dataset, raw: Record<string, unknown>): AgentChart 
         index !== labelIndex &&
         dataset.rows.some((row) => typeof row[index] === "number" && Number.isFinite(row[index]))
     );
-  const valueIndexes = [...new Set(requestedValues.length ? requestedValues : numericIndexes)].slice(0, 2);
+  const valueIndexes = [...new Set(requestedValues.length ? requestedValues : numericIndexes)].slice(0, 6);
   if (!valueIndexes.length) return null;
-  const rows = dataset.rows.slice(0, type === "line" ? 60 : 30);
+  const rows = dataset.rows.slice(0, type === "line" || type === "area" ? 60 : 30);
   return {
     type,
     title: clean(raw.title, 140) || "Chart",
@@ -242,21 +290,35 @@ async function callModel(
   step: number,
   totals: AiTokenUsage
 ) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0.1,
-      max_tokens: 3000,
-      response_format: { type: "json_object" },
-      messages,
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`AI provider error ${response.status}: ${detail.slice(0, 180)}`);
+  let response: Response | null = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        max_tokens: 3000,
+        response_format: { type: "json_object" },
+        messages,
+      }),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (response.ok) break;
+    if ((response.status === 503 || response.status === 429) && attempt < 3) {
+      await new Promise((r) => setTimeout(r, attempt * 1500));
+      continue;
+    }
+    break;
+  }
+  if (!response || !response.ok) {
+    const status = response?.status ?? 500;
+    const detail = response ? await response.text().catch(() => "") : "";
+    console.error(`[AI agent] provider error ${status}:`, detail.slice(0, 300));
+    if (status === 503 || status === 429) {
+      throw new Error("EChef is temporarily busy due to high demand. Please try again in a few seconds.");
+    }
+    throw new Error("Unable to reach the AI service right now. Please try again shortly.");
   }
   const payload = await response.json();
   const raw = String(payload?.choices?.[0]?.message?.content || "{}");
@@ -288,8 +350,16 @@ export async function POST(req: NextRequest) {
       return json({ error: "Invalid request." }, 400);
     }
 
-    const question = clean(body.question, 2000);
-    if (!question) return json({ error: "Question is required." }, 400);
+    const template =
+      body.template && typeof body.template === "object" && !Array.isArray(body.template)
+        ? (body.template as TemplatePayload)
+        : undefined;
+
+    const rawQuestion = clean(body.question, 2000);
+    const question =
+      rawQuestion ||
+      (template ? `Run the saved template "${clean(template.name, 160) || "Report"}" following all its instructions.` : "");
+    if (!question) return json({ error: "Question or template is required." }, 400);
     if (!aiDbConfigured()) return json({ error: "AI database is not configured." }, 500);
 
     const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -307,18 +377,37 @@ export async function POST(req: NextRequest) {
       ? process.env.GEMINI_MODEL || "gemini-2.5-flash"
       : process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-    const template =
-      body.template && typeof body.template === "object" && !Array.isArray(body.template)
-        ? (body.template as TemplatePayload)
-        : undefined;
     const previous =
       body.previous && typeof body.previous === "object" && !Array.isArray(body.previous)
         ? (body.previous as Partial<AgentContext>)
         : undefined;
+    const previousReport =
+      body.previousReport && typeof body.previousReport === "object" && !Array.isArray(body.previousReport)
+        ? (body.previousReport as AgentReport)
+        : undefined;
+
+    const datasets = new Map<string, Dataset>();
+    const prevDatasetSummaries: string[] = [];
+    if (previousReport && Array.isArray(previousReport.blocks)) {
+      let idx = 0;
+      for (const b of previousReport.blocks) {
+        if (b.type === "table" && b.table?.columns?.length && b.table?.rows?.length) {
+          const id = `prev_${idx++}`;
+          datasets.set(id, { id, columns: b.table.columns, rows: b.table.rows });
+          prevDatasetSummaries.push(`- ${id} (table "${b.table.title || "Table"}"): columns=[${b.table.columns.join(", ")}], rows=${b.table.rows.length}`);
+        } else if (b.type === "chart" && b.chart?.labels?.length && b.chart?.datasets?.length) {
+          const id = `prev_${idx++}`;
+          const cols = ["Label", ...b.chart.datasets.map((d) => d.label)];
+          const rows = b.chart.labels.map((lbl, ri) => [lbl, ...b.chart.datasets.map((d) => d.data[ri] ?? 0)]);
+          datasets.set(id, { id, columns: cols, rows });
+          prevDatasetSummaries.push(`- ${id} (chart "${b.chart.title || "Chart"}", type=${b.chart.type}): columns=[${cols.join(", ")}], rows=${rows.length}`);
+        }
+      }
+    }
 
     const templateOutput = outputValue(template?.defaultOutput);
     const today = dateToday();
-    const schemaHint = aiSqlSystemPrompt(today);
+    const schemaHint = aiSqlSystemPrompt(today, `${question} ${template?.instructions ?? ""}`);
     const systemPrompt = `You are EChef, a careful restaurant business intelligence agent.
 Today (Asia/Colombo): ${today}.
 
@@ -342,7 +431,7 @@ When you have enough data, return exactly one JSON object:
     "blocks":[
       {"type":"text","text":"Optional short section or explanation"},
       {"type":"table","dataset":"q1","title":"Table title","columns":["ColumnA","ColumnB"]},
-      {"type":"chart","dataset":"q1","chartType":"bar|line|pie|doughnut","title":"Chart title","labelColumn":"ColumnA","valueColumns":["ColumnB"],"format":"currency|number|percent"},
+      {"type":"chart","dataset":"q1","chartType":"bar|horizontal_bar|stacked_bar|line|area|combo|pie|doughnut|radar|scatter|funnel","title":"Chart title","labelColumn":"ColumnA","valueColumns":["ColumnB"],"format":"currency|number|percent"},
       {"type":"note","text":"Optional data caveat or practical note"}
     ]
   }
@@ -356,6 +445,8 @@ REPORT RULES
 - For deep comparisons, query each required period/dimension and present them side by side where practical.
 - The answer should directly answer first, then give the most important evidence, comparison, and caveats.
 - Reply in English, Sinhala, or Singlish to match the user. Money is LKR. Be concise but insightful.
+- NEVER mention internal database view names (such as Vw_SalesDetail, Vw_CatSales, Vw_Recipies, Vw_DailyPerformance, dbo.*), raw SQL, internal column names, or technical error codes anywhere in the answer, report title, table titles, or notes. Always use plain business language (e.g. "active recipe records", "sales records", "category sales data").
+- NEVER return {"unsupported":true} if related data exists in the approved views. If one requested metric (like Profit or Cost) is missing from a view, use another approved view or produce the full report with all available columns and add a note about the missing metric.
 - If the data is empty or insufficient, say so plainly and do not fill gaps with guesses.
 - Omit report blocks for a greeting or a question that needs no data.`;
 
@@ -378,6 +469,11 @@ REPORT RULES
         )}\nIf the current request is a follow-up, preserve its scope unless the user changes it.`
       );
     }
+    if (prevDatasetSummaries.length) {
+      promptParts.push(
+        `Previous report datasets already in memory:\n${prevDatasetSummaries.join("\n")}\nIf the user is asking to edit the previous report's chart type, title, layout, columns, or notes (e.g. "change chart to line", "make it horizontal bar"), reuse these prev_* dataset IDs directly in {"action":"final",...} WITHOUT running new SQL queries! Only run SQL if new data is needed.`
+      );
+    }
     promptParts.push(`Current request:\n${question}`);
 
     const messages: ChatMessage[] = [
@@ -386,7 +482,6 @@ REPORT RULES
     ];
 
     const pool = await getAiSalesPool();
-    const datasets = new Map<string, Dataset>();
     let queryCount = 0;
 
     for (let step = 1; step <= 6; step++) {
@@ -404,10 +499,20 @@ REPORT RULES
       messages.push({ role: "assistant", content: result.raw });
 
       if (!parsed) {
+        if (/"action"\s*:\s*"(?:run_sql|final)"|SELECT\s+/i.test(result.raw) && step < 6) {
+          messages.push({
+            role: "user",
+            content: "Invalid JSON format. Return ONLY a single valid, complete JSON object with all closing braces.",
+          });
+          continue;
+        }
+        const safeText = /"action"\s*:/.test(result.raw)
+          ? "I had trouble formatting the report. Please try asking again."
+          : result.raw;
         return json({
-          answer: result.raw,
-          report: { title: "EChef Answer", answer: result.raw, output: templateOutput, blocks: [] },
-          context: { question, answer: result.raw.slice(0, 700) },
+          answer: safeText,
+          report: { title: "EChef Answer", answer: safeText, output: templateOutput, blocks: [] },
+          context: { question, answer: safeText.slice(0, 700) },
           ...(process.env.NODE_ENV !== "production" ? { usage } : {}),
         });
       }

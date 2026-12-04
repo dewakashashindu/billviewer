@@ -1,11 +1,34 @@
 // Shared, client-safe types for agent-generated reports.
 // The model chooses the structure; it never supplies executable code.
-export type AiOutput = "auto" | "pdf" | "excel" | "image" | "chat";
+export type AiOutput =
+  | "auto"
+  | "pdf"
+  | "excel"
+  | "word"
+  | "csv"
+  | "html"
+  | "json"
+  | "image"
+  | "chat";
+
 export type ReportFormat = "currency" | "number" | "percent";
 export type ReportCell = string | number | null;
 
+export type AgentChartType =
+  | "bar"
+  | "horizontal_bar"
+  | "stacked_bar"
+  | "line"
+  | "area"
+  | "combo"
+  | "pie"
+  | "doughnut"
+  | "radar"
+  | "scatter"
+  | "funnel";
+
 export type AgentChart = {
-  type: "bar" | "line" | "pie" | "doughnut";
+  type: AgentChartType;
   title: string;
   labels: string[];
   datasets: { label: string; data: number[] }[];
