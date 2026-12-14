@@ -78,6 +78,24 @@ const CATEGORY_FILTERS = [
 ] as const;
 type CategoryFilter = (typeof CATEGORY_FILTERS)[number]["value"];
 
+const POS_OPTION_ACTIONS = [
+  { label: "Merge", icon: "⧉" },
+  { label: "Split", icon: "⫮" },
+  { label: "Table Transfer", icon: "⇄" },
+  { label: "Steward Transfer", icon: "♙" },
+  { label: "Void Items/Bill", icon: "⌫" },
+  { label: "Reprint", icon: "▤" },
+  { label: "Sign Off Slip", icon: "✓" },
+  { label: "Performance Report", icon: "▥" },
+  { label: "Cash IN/OUT", icon: "¤" },
+  { label: "Table Configuration", icon: "▦" },
+  { label: "Printer Registration", icon: "▧" },
+  { label: "Advance Payment", icon: "▣" },
+  { label: "Change Order Mode", icon: "⇆" },
+  { label: "Clear Driver Printing", icon: "⊘" },
+  { label: "PDR Reservation", icon: "▣" },
+] as const;
+
 type MenuCategoryBucket = Exclude<CategoryFilter, "All">;
 
 const getCategoryBucket = (category: string): MenuCategoryBucket => {
@@ -256,6 +274,9 @@ export default function PosWorkspace() {
   const [modal, setModal] = useState<ModalName>(null);
   const [toast, setToast] = useState("");
   const [orderPanelOpen, setOrderPanelOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const optionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const optionsCloseRef = useRef<HTMLButtonElement | null>(null);
   const toastTimer = useRef<number | null>(null);
   const qrRequestSequence = useRef(0);
 
@@ -406,10 +427,12 @@ export default function PosWorkspace() {
   };
 
   useEffect(() => {
-    if (!modal) return;
+    if (!modal && !optionsOpen) return;
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setModal(null);
+      if (event.key !== "Escape") return;
+      if (optionsOpen) setOptionsOpen(false);
+      else setModal(null);
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", closeOnEscape);
@@ -417,7 +440,16 @@ export default function PosWorkspace() {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [modal]);
+  }, [modal, optionsOpen]);
+
+  useEffect(() => {
+    if (!optionsOpen) {
+      optionsTriggerRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => optionsCloseRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [optionsOpen]);
 
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
@@ -1013,7 +1045,14 @@ export default function PosWorkspace() {
             <span className="pos-footer-spacer" aria-hidden="true" />
             <div className="pos-footer-quick-actions" role="group" aria-label="Additional menu buttons">
               <button className="pos-footer-button pos-footer-quick" type="button" disabled aria-disabled="true" title="Not available yet">Fast Moving Items</button>
-              <button className="pos-footer-button pos-footer-quick" type="button" disabled aria-disabled="true" title="Not available yet">Options</button>
+              <button
+                className="pos-footer-button pos-footer-quick pos-options-mobile-trigger"
+                type="button"
+                onClick={(event) => { optionsTriggerRef.current = event.currentTarget; setOptionsOpen(true); }}
+                aria-controls="pos-options-drawer"
+                aria-expanded={optionsOpen}
+                aria-haspopup="dialog"
+              >Options</button>
             </div>
             <button className="pos-footer-button pos-footer-pay" type="button" disabled aria-disabled="true" aria-label="Pay" title="Payment is not wired yet">
               Pay
@@ -1106,6 +1145,24 @@ export default function PosWorkspace() {
             <button className="pos-order-new" type="button" onClick={() => resetOrder()} disabled={!cart.length}>New Order</button>
           </footer>
         </aside>
+
+        <div className="pos-options-edge-rail">
+          <button
+            className={`pos-options-edge-trigger ${optionsOpen ? "is-launching" : ""}`}
+            type="button"
+            onClick={(event) => { optionsTriggerRef.current = event.currentTarget; setOptionsOpen(true); }}
+            aria-label="Open POS Options"
+            aria-controls="pos-options-drawer"
+            aria-expanded={optionsOpen}
+            aria-haspopup="dialog"
+            title="Options"
+          >
+            <span className="pos-options-edge-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16" /><circle cx="17" cy="12" r="2" /></svg>
+            </span>
+            <span className="pos-options-edge-label" aria-hidden="true">OPTIONS</span>
+          </button>
+        </div>
       </div>
 
       <button className="pos-mobile-orderbar" type="button" onClick={() => setOrderPanelOpen((open) => !open)} aria-expanded={orderPanelOpen}>
@@ -1377,6 +1434,57 @@ export default function PosWorkspace() {
           </form>
         </ModalFrame>
       )}
+
+      <div
+        className={`pos-options-backdrop ${optionsOpen ? "is-open" : ""}`}
+        aria-hidden="true"
+        onClick={() => setOptionsOpen(false)}
+      />
+      <aside
+        id="pos-options-drawer"
+        className={`pos-options-drawer ${optionsOpen ? "is-open" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pos-options-title"
+        aria-hidden={!optionsOpen}
+      >
+        <header className="pos-options-head">
+          <div>
+            <div className="pos-options-eyebrow">MILA MIRISSA · POS CONTROLS</div>
+            <h2 id="pos-options-title">Options</h2>
+            <p>Order tools and terminal controls</p>
+          </div>
+          <button
+            ref={optionsCloseRef}
+            className="pos-options-close"
+            type="button"
+            onClick={() => setOptionsOpen(false)}
+            aria-label="Close options"
+          ><Icon name="close" size={15} /></button>
+        </header>
+        <div className="pos-options-content">
+          <div className="pos-options-content-title"><span>Controls</span><span>15 actions</span></div>
+          <div className="pos-options-action-grid">
+            {POS_OPTION_ACTIONS.map((action) => (
+              <button
+                className="pos-options-action"
+                key={action.label}
+                type="button"
+                onClick={() => notify(`${action.label} is not connected yet.`)}
+                title={`${action.label} is not connected yet`}
+              >
+                <span className="pos-options-action-icon" aria-hidden="true">{action.icon}</span>
+                <span className="pos-options-action-label">{action.label}</span>
+                <span className="pos-options-action-arrow" aria-hidden="true">›</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <footer className="pos-options-footer">
+          <span>Mila Mirissa · Point of Sale</span>
+          <button type="button" onClick={() => setOptionsOpen(false)}><span aria-hidden="true">×</span> Cancel</button>
+        </footer>
+      </aside>
 
       {toast && <div className="pos-toast" role="status" aria-live="polite">{toast}</div>}
     </div>
