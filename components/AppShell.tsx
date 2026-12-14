@@ -807,6 +807,70 @@ function UserBar({
   );
 }
 
+function PosSidebarRail({ children }: { children: ReactNode }) {
+  const [isOpen, setIsOpen] = useState(true);
+  const hideTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    hideTimer.current = window.setTimeout(() => {
+      setIsOpen(false);
+      hideTimer.current = null;
+    }, 950);
+    return () => {
+      if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
+    };
+  }, []);
+
+  const toggleSidebar = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+    setIsOpen((current) => !current);
+  };
+
+  return (
+    <>
+      <aside
+        id="pos-navigation-rail"
+        className={`sh-desktop sh-pos-sidebar ${isOpen ? "is-open" : "is-hidden"}`}
+        aria-label="POS navigation"
+        style={{
+          position: "sticky",
+          top: 0,
+          alignSelf: "flex-start",
+          background: "transparent",
+          border: 0,
+          flexShrink: 0,
+          overflow: "visible",
+          zIndex: 20,
+          transition: "flex-basis .78s cubic-bezier(.22,.8,.22,1), width .78s cubic-bezier(.22,.8,.22,1), min-width .78s cubic-bezier(.22,.8,.22,1)",
+        }}
+      >
+        <div
+          className={`sh-pos-rail-surface ${isOpen ? "is-open" : "is-hidden"}`}
+          aria-hidden={!isOpen}
+          inert={!isOpen}
+        >
+          {children}
+        </div>
+      </aside>
+      <button
+        className={`sh-pos-brand-toggle ${isOpen ? "is-open" : "is-hidden"}`}
+        type="button"
+        onClick={toggleSidebar}
+        aria-label={isOpen ? "Hide navigation" : "Show navigation"}
+        aria-expanded={isOpen}
+        aria-controls="pos-navigation-rail"
+        title={isOpen ? "Tap the logo to hide navigation" : "Tap the logo to show navigation"}
+      >
+        <Image src="/millamirissa.png" alt="Mila Mirissa" width={160} height={160} priority />
+        <span className="sh-pos-brand-dot" aria-hidden="true" />
+      </button>
+    </>
+  );
+}
+
 export default function AppShell({
   children,
   currentUser,
@@ -1164,7 +1228,9 @@ export default function AppShell({
   const desktopExpanded = open && pathname !== "/pos";
   const W = desktopExpanded ? 248 : 64;
 
-  const sidebar = (
+  const sidebar = pathname === "/pos" ? (
+    <PosSidebarRail>{renderNavTree(false)}</PosSidebarRail>
+  ) : (
     <aside
       className="sh-desktop"
       style={{
@@ -1274,7 +1340,7 @@ export default function AppShell({
   );
 
   return (
-    <div className={`sh-shell${pathname === "/ai-assistant" ? " assistant-shell" : ""}`} style={{ display: "flex", minHeight: "100vh", background: "#FCF7F3" }}>
+    <div className={`sh-shell${pathname === "/ai-assistant" ? " assistant-shell" : ""}${pathname === "/pos" ? " pos-shell" : ""}`} style={{ display: "flex", minHeight: "100vh", background: "#FCF7F3" }}>
       <style>{SHELL_CSS}</style>
       <style>{ASSISTANT_SHELL_CSS}</style>
       <style>{`@media screen {
@@ -1292,7 +1358,7 @@ export default function AppShell({
 
       {/* Main content area */}
       <main
-        className="sh-main-body"
+        className={`sh-main-body${pathname === "/pos" ? " pos-main-body" : ""}`}
         style={{
           flex: 1,
           minWidth: 0,
