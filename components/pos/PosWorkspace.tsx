@@ -2,20 +2,44 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
-import type { MenuLevelNode, PosMenuItem } from "@/lib/menuTypes";
+import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
-type ModalName = "quantity" | "tables" | "customer" | "stewards" | "qr-orders" | null;
+type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderStatus = "Preparing" | "Ready" | "Completed";
 type Product = PosMenuItem;
+type ComboSelection = {
+  plate: number;
+  comboTypeCode: string;
+  comboTypeName: string;
+  itemId: string;
+  itemName: string;
+  price: number;
+};
+type ComboRemark = { plate: number; remark: string };
+type ComboTypeGroup = PosComboType & { items: Product[] };
+type CartLineOptions = {
+  unitPrice?: number;
+  openItm?: "Y";
+  openItemDes?: string;
+  isSetMenu?: boolean;
+  comboSelections?: ComboSelection[];
+  comboRmks?: ComboRemark[];
+};
 
 type CartLine = {
   id: string;
   product: Product;
   qty: number;
+  unitPrice: number;
   remark: string;
+  openItm?: "Y";
+  openItemDes?: string;
+  isSetMenu?: boolean;
+  comboSelections?: ComboSelection[];
+  comboRmks?: ComboRemark[];
 };
 
 type CustomerDetails = {
@@ -125,6 +149,25 @@ const money = (value: number) =>
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+
+const cartLineName = (line: CartLine) =>
+  line.openItm === "Y" ? line.openItemDes || line.product.name : line.product.name;
+
+const cartLineAmount = (line: CartLine) =>
+  line.unitPrice * line.qty + (line.comboSelections ?? []).reduce((sum, selection) => sum + selection.price, 0);
+
+const comboDraftKey = (plate: number, comboTypeCode: string) => `${plate}::${comboTypeCode}`;
+
+const toggleRemarkSuggestion = (current: string, suggestion: string) => {
+  const notes = current.split(";").map((note) => note.trim()).filter(Boolean);
+  const match = notes.findIndex((note) => note.toLocaleLowerCase() === suggestion.toLocaleLowerCase());
+  if (match >= 0) notes.splice(match, 1);
+  else notes.push(suggestion);
+  return notes.join("; ");
+};
+
+const hasRemarkSuggestion = (current: string, suggestion: string) =>
+  current.split(";").some((note) => note.trim().toLocaleLowerCase() === suggestion.toLocaleLowerCase());
 
 const qrOrderKey = (order: LiveOrder) =>
   `${order.locCode ?? ""}|${order.invoiceNo}|${order.orderNo ?? ""}`;
@@ -254,6 +297,16 @@ export default function PosWorkspace() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [quantity, setQuantity] = useState("1");
   const [itemRemark, setItemRemark] = useState("");
+  const [openItemNameDraft, setOpenItemNameDraft] = useState("");
+  const [openItemPriceDraft, setOpenItemPriceDraft] = useState("");
+  const [comboTypes, setComboTypes] = useState<PosComboType[]>([]);
+  const [comboTypesLoaded, setComboTypesLoaded] = useState(false);
+  const [comboTypesError, setComboTypesError] = useState("");
+  const [remarkSuggestions, setRemarkSuggestions] = useState<{ openItem: string[]; combo: string[] }>({ openItem: [], combo: [] });
+  const [remarkSuggestionsLoading, setRemarkSuggestionsLoading] = useState(true);
+  const [remarkSuggestionsError, setRemarkSuggestionsError] = useState("");
+  const [comboSelectionDraft, setComboSelectionDraft] = useState<Record<string, string>>({});
+  const [comboRmksDraft, setComboRmksDraft] = useState<Record<number, string>>({});
   const [panelsReversed, setPanelsReversed] = useState(false);
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
   const [areaName, setAreaName] = useState<string>(TABLE_AREAS[0].name);
@@ -279,6 +332,7 @@ export default function PosWorkspace() {
   const optionsCloseRef = useRef<HTMLButtonElement | null>(null);
   const toastTimer = useRef<number | null>(null);
   const qrRequestSequence = useRef(0);
+  const cartLineSequence = useRef(0);
 
   const refreshQrOrders = useCallback(async (showLoading = false) => {
     const requestSequence = ++qrRequestSequence.current;
@@ -342,6 +396,56 @@ export default function PosWorkspace() {
     return () => { cancelled = true; };
   }, [menuReload]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const loadComboTypes = async () => {
+      try {
+        const response = await fetch("/api/pos/combo-types", { cache: "no-store" });
+        const payload = await response.json().catch(() => null) as { ok?: boolean; comboTypes?: unknown } | null;
+        if (!response.ok || payload?.ok !== true || !Array.isArray(payload.comboTypes)) {
+          throw new Error("Unable to load combo types.");
+        }
+        if (!cancelled) {
+          setComboTypes(payload.comboTypes as PosComboType[]);
+          setComboTypesError("");
+        }
+      } catch (error) {
+        if (!cancelled) setComboTypesError(error instanceof Error ? error.message : "Unable to load combo types.");
+      } finally {
+        if (!cancelled) setComboTypesLoaded(true);
+      }
+    };
+    const loadRemarkSuggestions = async () => {
+      try {
+        const response = await fetch("/api/pos/order-descriptions", { cache: "no-store" });
+        const payload = await response.json().catch(() => null) as {
+          ok?: boolean;
+          suggestions?: { openItem?: unknown; combo?: unknown };
+        } | null;
+        if (!response.ok || payload?.ok !== true || !Array.isArray(payload.suggestions?.openItem) || !Array.isArray(payload.suggestions?.combo)) {
+          throw new Error("Unable to load remark suggestions.");
+        }
+        if (!cancelled) {
+          setRemarkSuggestions({
+            openItem: payload.suggestions.openItem.filter((value): value is string => typeof value === "string"),
+            combo: payload.suggestions.combo.filter((value): value is string => typeof value === "string"),
+          });
+          setRemarkSuggestionsError("");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setRemarkSuggestions({ openItem: [], combo: [] });
+          setRemarkSuggestionsError(error instanceof Error ? error.message : "Unable to load remark suggestions.");
+        }
+      } finally {
+        if (!cancelled) setRemarkSuggestionsLoading(false);
+      }
+    };
+    void loadComboTypes();
+    void loadRemarkSuggestions();
+    return () => { cancelled = true; };
+  }, []);
+
   const activeCategory: CategoryFilter = CATEGORY_FILTERS.some((filter) => filter.value === category) ? category : "All";
   const activeCategoryLabel = getCategoryLabel(activeCategory);
   const categoryItems = useMemo(() => menuItems.filter((item) =>
@@ -381,8 +485,61 @@ export default function PosWorkspace() {
     if (levelOptions.length) return [];
     return pathItems.filter((item) => !item.levels.some((level) => level.level > currentViewDepth));
   }, [currentViewDepth, levelOptions.length, pathItems]);
+  const comboGroups = useMemo<ComboTypeGroup[]>(() => {
+    const itemsByType = new Map<string, Map<string, Product>>();
+    for (const item of menuItems) {
+      if (!item.comboItem) continue;
+      const code = item.comboTypeCode.trim() || "__UNSPECIFIED__";
+      const key = code.toLocaleUpperCase();
+      const items = itemsByType.get(key) ?? new Map<string, Product>();
+      items.set(item.id.toLocaleUpperCase(), item);
+      itemsByType.set(key, items);
+    }
+    const typesByCode = new Map(comboTypes.map((type) => [type.code.trim().toLocaleUpperCase(), type]));
+    const fallbackColors = ["#A95B3D", "#4E7890", "#71834F", "#906A9E", "#B07A35"];
+    return Array.from(itemsByType.entries()).flatMap(([key, uniqueItems], index) => {
+      const code = key === "__UNSPECIFIED__" ? "" : [...uniqueItems.values()][0]?.comboTypeCode.trim() || key;
+      const type = code ? typesByCode.get(code.toLocaleUpperCase()) : undefined;
+      if (comboTypesLoaded && !comboTypesError && code && !type) return [];
+      return [{
+        code: code || "__UNSPECIFIED__",
+        name: type?.name || (code ? code : "Other combo items"),
+        color: type?.color || fallbackColors[index % fallbackColors.length],
+        items: [...uniqueItems.values()].sort((left, right) => left.name.localeCompare(right.name)),
+      }];
+    }).sort((left, right) => left.name.localeCompare(right.name));
+  }, [comboTypes, comboTypesError, comboTypesLoaded, menuItems]);
+  const editorQuantity = Math.max(1, Math.min(999, Math.floor(Number(quantity) || 1)));
+  const editorPlateCount = Math.min(99, editorQuantity);
+  const setMenuDraftSelections = useMemo(() => {
+    if (!selectedProduct?.setMenu) return [] as ComboSelection[];
+    const selections: ComboSelection[] = [];
+    for (let plate = 1; plate <= editorPlateCount; plate += 1) {
+      for (const group of comboGroups) {
+        const itemId = comboSelectionDraft[comboDraftKey(plate, group.code)];
+        const item = group.items.find((candidate) => candidate.id === itemId);
+        if (!item) continue;
+        selections.push({
+          plate,
+          comboTypeCode: group.code === "__UNSPECIFIED__" ? "" : group.code,
+          comboTypeName: group.name,
+          itemId: item.id,
+          itemName: item.name,
+          price: item.price,
+        });
+      }
+    }
+    return selections;
+  }, [comboGroups, comboSelectionDraft, editorPlateCount, selectedProduct]);
+  const setMenuDraftTotal = selectedProduct
+    ? selectedProduct.price * editorPlateCount + setMenuDraftSelections.reduce((sum, selection) => sum + selection.price, 0)
+    : 0;
+  const openItemDraftPrice = Number(openItemPriceDraft);
+  const openItemDraftTotal = Number.isFinite(openItemDraftPrice) && openItemDraftPrice >= 0
+    ? openItemDraftPrice * editorQuantity
+    : 0;
   const totalItems = useMemo(() => cart.reduce((sum, line) => sum + line.qty, 0), [cart]);
-  const orderTotal = useMemo(() => cart.reduce((sum, line) => sum + line.product.price * line.qty, 0), [cart]);
+  const orderTotal = useMemo(() => cart.reduce((sum, line) => sum + cartLineAmount(line), 0), [cart]);
   const historyDigits = customerDraft.phone.replace(/\D/g, "");
   const historyMatchesSample = historyDigits.length >= 9 && historyDigits.endsWith("1234567");
   const historyTotal = historyMatchesSample
@@ -397,7 +554,7 @@ export default function PosWorkspace() {
   const orderSearchTerm = ordersSearch.trim().toLocaleLowerCase();
   const visibleOrders = useMemo(() => orders.filter((order) => {
     if (order.serviceType !== orderServiceFilter) return false;
-    const searchable = `${order.reference} ${order.serviceType} ${order.steward.name} ${order.steward.username} ${order.status} ${order.lines.map((line) => line.product.name).join(" ")}`;
+    const searchable = `${order.reference} ${order.serviceType} ${order.steward.name} ${order.steward.username} ${order.status} ${order.lines.map(cartLineName).join(" ")}`;
     return searchable.toLocaleLowerCase().includes(orderSearchTerm);
   }), [orders, orderServiceFilter, orderSearchTerm]);
   const orderCounts = useMemo<Record<ServiceType, number>>(() => ({
@@ -467,37 +624,76 @@ export default function PosWorkspace() {
   };
 
   const openQuantity = (product: Product) => {
-    if (product.askForPrice) {
-      notify(`${product.name} needs a price before it can be added.`);
-      return;
-    }
     setSelectedProduct(product);
     setQuantity("1");
     setItemRemark("");
     setModal("quantity");
   };
 
-  const addProduct = (product: Product, qty: number, remark = "") => {
+  const openOpenItemEditor = (product: Product) => {
+    setSelectedProduct(product);
+    setQuantity("1");
+    setItemRemark("");
+    setOpenItemNameDraft(product.name);
+    setOpenItemPriceDraft(String(product.price));
+    setModal("open-item");
+  };
+
+  const openSetMenuEditor = (product: Product) => {
+    setSelectedProduct(product);
+    setQuantity("1");
+    setComboSelectionDraft({});
+    setComboRmksDraft({});
+    setModal("set-menu");
+  };
+
+  const addProduct = (product: Product, qty: number, remark = "", options: CartLineOptions = {}) => {
     const cleanRemark = remark.trim();
-    const lineId = `${product.id}::${cleanRemark.toLocaleLowerCase() || "no-remark"}`;
+    const isSpecialLine = options.openItm === "Y" || options.isSetMenu === true;
+    const unitPrice = Number.isFinite(options.unitPrice) ? Number(options.unitPrice) : product.price;
+    const lineId = isSpecialLine
+      ? `${product.id}::${options.openItm === "Y" ? "open-item" : "set-menu"}::${++cartLineSequence.current}`
+      : `${product.id}::${cleanRemark.toLocaleLowerCase() || "no-remark"}`;
+    const newLine: CartLine = {
+      id: lineId,
+      product,
+      qty,
+      unitPrice,
+      remark: cleanRemark,
+      ...(options.openItm === "Y" ? { openItm: "Y" as const, openItemDes: options.openItemDes?.trim() || product.name } : {}),
+      ...(options.isSetMenu ? {
+        isSetMenu: true,
+        comboSelections: options.comboSelections ?? [],
+        comboRmks: options.comboRmks ?? [],
+      } : {}),
+    };
     setCart((current) => {
+      if (isSpecialLine) return [...current, newLine];
       const existing = current.find((line) => line.id === lineId);
       if (existing) {
         return current.map((line) => line.id === lineId ? { ...line, qty: line.qty + qty } : line);
       }
-      return [...current, { id: lineId, product, qty, remark: cleanRemark }];
+      return [...current, newLine];
     });
     setSelectedLineId(lineId);
     setOrderStatus("New");
   };
 
   const addOneFromMenu = (product: Product) => {
-    if (product.askForPrice) {
-      notify(`${product.name} needs a price before it can be added.`);
-      return;
-    }
     addProduct(product, 1);
     notify(`${product.name} added · Qty 1.`);
+  };
+
+  const handleProductTap = (product: Product) => {
+    if (product.askForPrice) {
+      openOpenItemEditor(product);
+      return;
+    }
+    if (product.setMenu) {
+      openSetMenuEditor(product);
+      return;
+    }
+    addOneFromMenu(product);
   };
 
   const confirmQuantity = () => {
@@ -508,6 +704,47 @@ export default function PosWorkspace() {
     setSelectedProduct(null);
     setItemRemark("");
     notify(`${selectedProduct.name} added to the order.`);
+  };
+
+  const confirmOpenItem = () => {
+    if (!selectedProduct) return;
+    const name = openItemNameDraft.trim();
+    const rawPrice = openItemPriceDraft.trim();
+    const price = Number(rawPrice);
+    if (!name) {
+      notify("Enter an item name for this open item.");
+      return;
+    }
+    if (!rawPrice || !Number.isFinite(price) || price < 0) {
+      notify("Enter a valid open-item price of zero or more.");
+      return;
+    }
+    const qty = Math.max(1, Math.min(999, Math.floor(Number(quantity) || 1)));
+    addProduct(selectedProduct, qty, itemRemark, { unitPrice: price, openItm: "Y", openItemDes: name });
+    setModal(null);
+    setSelectedProduct(null);
+    setItemRemark("");
+    notify(`${name} added to the order.`);
+  };
+
+  const confirmSetMenu = () => {
+    if (!selectedProduct) return;
+    const qty = editorPlateCount;
+    const comboRmks = Object.entries(comboRmksDraft)
+      .map(([plate, remark]) => ({ plate: Number(plate), remark: remark.trim() }))
+      .filter((entry) => Number.isInteger(entry.plate) && entry.plate >= 1 && entry.plate <= qty && entry.remark)
+      .sort((left, right) => left.plate - right.plate);
+    addProduct(selectedProduct, qty, "", {
+      unitPrice: selectedProduct.price,
+      isSetMenu: true,
+      comboSelections: setMenuDraftSelections,
+      comboRmks,
+    });
+    setModal(null);
+    setSelectedProduct(null);
+    setComboSelectionDraft({});
+    setComboRmksDraft({});
+    notify(`Set menu added · ${qty} plate${qty === 1 ? "" : "s"} · ${money(setMenuDraftTotal)}.`);
   };
 
   const chooseServiceType = (type: ServiceType) => {
@@ -558,7 +795,20 @@ export default function PosWorkspace() {
 
   const changeLineQty = (lineId: string, delta: number) => {
     setCart((current) => current
-      .map((line) => line.id === lineId ? { ...line, qty: line.qty + delta } : line)
+      .map((line) => {
+        if (line.id !== lineId) return line;
+        const qty = line.qty + delta;
+        if (qty < 1) return { ...line, qty };
+        if (line.isSetMenu && delta < 0) {
+          return {
+            ...line,
+            qty,
+            comboSelections: (line.comboSelections ?? []).filter((selection) => selection.plate <= qty),
+            comboRmks: (line.comboRmks ?? []).filter((entry) => entry.plate <= qty),
+          };
+        }
+        return { ...line, qty };
+      })
       .filter((line) => line.qty > 0));
     setOrderStatus("New");
   };
@@ -720,6 +970,7 @@ export default function PosWorkspace() {
       return {
         product,
         qty: Number.isFinite(savedQty) ? savedQty : 0,
+        unitPrice: product.price,
         remark: line.remark.trim(),
       };
     }).filter((line) => line.product.id && line.qty > 0);
@@ -734,9 +985,10 @@ export default function PosWorkspace() {
     for (const addition of additions) {
       const normalizedRemark = addition.remark.toLocaleLowerCase();
       const existingIndex = nextCart.findIndex((line) =>
-        line.product.id.toLocaleUpperCase() === addition.product.id.toLocaleUpperCase()
+        !line.openItm && !line.isSetMenu
+        && line.product.id.toLocaleUpperCase() === addition.product.id.toLocaleUpperCase()
         && line.remark.trim().toLocaleLowerCase() === normalizedRemark
-        && Math.abs(line.product.price - addition.product.price) < 0.005,
+        && Math.abs(line.unitPrice - addition.unitPrice) < 0.005,
       );
       if (existingIndex >= 0) {
         const existing = nextCart[existingIndex];
@@ -748,7 +1000,7 @@ export default function PosWorkspace() {
       const baseId = `${addition.product.id}::${normalizedRemark || "no-remark"}`;
       let lineId = baseId;
       if (nextCart.some((line) => line.id === lineId)) {
-        const priceTag = `${baseId}::qr-${addition.product.price.toFixed(2)}`;
+        const priceTag = `${baseId}::qr-${addition.unitPrice.toFixed(2)}`;
         lineId = priceTag;
         let suffix = 2;
         while (nextCart.some((line) => line.id === lineId)) {
@@ -898,7 +1150,7 @@ export default function PosWorkspace() {
             <div className="pos-menu-title-row">
               <div>
                 <div className="pos-menu-title">Menu Items</div>
-                <div className="pos-menu-hint">Tap an item to add one, or use + for quantity and remarks.</div>
+                <div className="pos-menu-hint">Tap the item for Ask for Price or Set Menu setup; + opens a quick add that skips those editors.</div>
               </div>
               <span className="pos-menu-count">{pathItems.length} items</span>
             </div>
@@ -1007,8 +1259,8 @@ export default function PosWorkspace() {
                   <button
                     type="button"
                     className="pos-product-main"
-                    onClick={() => addOneFromMenu(product)}
-                    aria-label={`Add one ${product.name}, ${product.askForPrice ? "ask for price" : money(product.price)}`}
+                    onClick={() => handleProductTap(product)}
+                    aria-label={`${product.askForPrice ? "Open Ask for Price editor for" : product.setMenu ? "Open Set Menu editor for" : "Add one"} ${product.name}, ${product.askForPrice ? "ask for price" : money(product.price)}`}
                   >
                     {product.imageUrl ? <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={28} height={28} unoptimized /> : <span className="pos-food-icon"><Icon name="plate" size={17} /></span>}
                     <span className="pos-product-name">{product.name}</span>
@@ -1018,8 +1270,8 @@ export default function PosWorkspace() {
                     type="button"
                     className="pos-product-plus"
                     onClick={() => openQuantity(product)}
-                    aria-label={`Set quantity and remark for ${product.name}`}
-                    title="Set quantity and item remark"
+                    aria-label={`Quick-add ${product.name}; set quantity and remark, skipping item editors`}
+                    title="Quick-add route: set quantity and item remark; skips Ask for Price and Set Menu editors"
                   ><Icon name="plus" size={15} /></button>
                 </div>
               ))
@@ -1117,16 +1369,23 @@ export default function PosWorkspace() {
                     <tr><td colSpan={4}><div className="pos-empty-cart">No items yet.<br />Tap a menu item to add it.</div></td></tr>
                   ) : cart.map((line) => (
                     <tr key={line.id} className={selectedLineId === line.id ? "is-selected" : ""}>
-                      <td className="pos-cart-item"><button type="button" onClick={() => setSelectedLineId(line.id)}><strong>{line.product.name}</strong><small>{money(line.product.price)} each</small>{line.remark && <em>{line.remark}</em>}</button></td>
+                      <td className="pos-cart-item"><button type="button" onClick={() => setSelectedLineId(line.id)}>
+                        <strong>{cartLineName(line)}</strong>
+                        <small>{line.isSetMenu ? `Set Menu · ${money(line.unitPrice)} per plate` : `${money(line.unitPrice)} each`}</small>
+                        {line.openItm === "Y" && <small className="pos-cart-item-flag">Open Item</small>}
+                        {line.remark && <em>{line.remark}</em>}
+                        {line.comboSelections?.map((selection, index) => <small className="pos-cart-combo-detail" key={`${selection.plate}-${selection.comboTypeCode}-${selection.itemId}-${index}`}>Plate {selection.plate} · {selection.comboTypeName}: {selection.itemName} (+{money(selection.price)})</small>)}
+                        {line.comboRmks?.map((entry) => <em className="pos-cart-combo-remark" key={`plate-note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</em>)}
+                      </button></td>
                       <td>
                         <div className="pos-qty-control">
-                          <button type="button" onClick={() => { setSelectedLineId(line.id); changeLineQty(line.id, -1); }} aria-label={`Remove one ${line.product.name}`}>−</button>
+                          <button type="button" onClick={() => { setSelectedLineId(line.id); changeLineQty(line.id, -1); }} aria-label={`Remove one ${cartLineName(line)}`}>−</button>
                           <span>{line.qty}</span>
-                          <button type="button" onClick={() => { setSelectedLineId(line.id); changeLineQty(line.id, 1); }} aria-label={`Add one ${line.product.name}`}>+</button>
+                          <button type="button" onClick={() => { setSelectedLineId(line.id); changeLineQty(line.id, 1); }} aria-label={`Add one ${cartLineName(line)}`}>+</button>
                         </div>
                       </td>
-                      <td className="pos-cart-amount">{money(line.product.price * line.qty)}</td>
-                      <td><button className="pos-remove-line" type="button" onClick={() => removeLine(line.id)} aria-label={`Remove ${line.product.name}`}><Icon name="trash" size={14} /></button></td>
+                      <td className="pos-cart-amount">{money(cartLineAmount(line))}</td>
+                      <td><button className="pos-remove-line" type="button" onClick={() => removeLine(line.id)} aria-label={`Remove ${cartLineName(line)}`}><Icon name="trash" size={14} /></button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1225,7 +1484,7 @@ export default function PosWorkspace() {
               </div>
               <div className="pos-order-items-preview">
                 {order.lines.slice(0, 2).map((line) => (
-                  <span className="pos-order-item-chip" key={line.id}>{line.product.name}{line.qty > 1 ? ` ×${line.qty}` : ""}</span>
+                  <span className="pos-order-item-chip" key={line.id}>{cartLineName(line)}{line.qty > 1 ? ` ×${line.qty}` : ""}</span>
                 ))}
                 {order.lines.length > 2 && <span className="pos-order-item-chip is-more">+{order.lines.length - 2} more</span>}
               </div>
@@ -1369,8 +1628,124 @@ export default function PosWorkspace() {
         </ModalFrame>
       )}
 
+      {modal === "open-item" && selectedProduct && (
+        <ModalFrame
+          title="Open Item"
+          description="Set the item description, starting price, portions, and remarks before adding it."
+          className="pos-modal-open-item"
+          onClose={() => setModal(null)}
+        >
+          <div className="pos-editor-product-summary">
+            <span>Menu item</span>
+            <strong>{selectedProduct.name}</strong>
+            <small>Starting price: {money(selectedProduct.price)}</small>
+          </div>
+          <div className="pos-open-item-fields">
+            <label className="pos-field">
+              <span>Item name</span>
+              <input autoFocus value={openItemNameDraft} onChange={(event) => setOpenItemNameDraft(event.target.value)} maxLength={120} placeholder="Enter item description" />
+            </label>
+            <label className="pos-field">
+              <span>Price per item</span>
+              <input type="number" min="0" step="0.01" inputMode="decimal" value={openItemPriceDraft} onChange={(event) => setOpenItemPriceDraft(event.target.value)} />
+            </label>
+            <label className="pos-field">
+              <span>Quantity</span>
+              <input type="number" min="1" max="999" step="1" inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} onBlur={() => setQuantity(String(editorQuantity))} />
+            </label>
+          </div>
+          <label className="pos-field pos-editor-remark">
+            <span>Item remarks</span>
+            <textarea rows={3} value={itemRemark} onChange={(event) => setItemRemark(event.target.value)} maxLength={500} placeholder="Add a preparation note or special request" />
+          </label>
+          <div className="pos-remark-suggestions">
+            <div className="pos-remark-suggestions-heading"><strong>Remark suggestions</strong><span>Tap to add or remove</span></div>
+            {remarkSuggestions.openItem.length ? (
+              <div className="pos-remark-suggestion-list">
+                {remarkSuggestions.openItem.map((suggestion) => (
+                  <button key={suggestion} type="button" className={hasRemarkSuggestion(itemRemark, suggestion) ? "is-selected" : ""} aria-pressed={hasRemarkSuggestion(itemRemark, suggestion)} onClick={() => setItemRemark((current) => toggleRemarkSuggestion(current, suggestion))}>{suggestion}</button>
+                ))}
+              </div>
+            ) : (
+              <p className="pos-remark-empty">{remarkSuggestionsLoading ? "Loading suggestions…" : remarkSuggestionsError ? "Suggestions are unavailable; you can still enter a custom remark." : "No enabled Open Item suggestions. Enter a custom remark if needed."}</p>
+            )}
+          </div>
+          <div className="pos-editor-total"><span>Line total</span><strong>{money(openItemDraftTotal)}</strong></div>
+          <div className="pos-modal-actions">
+            <button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={confirmOpenItem}>Add Open Item</button>
+          </div>
+        </ModalFrame>
+      )}
+
+      {modal === "set-menu" && selectedProduct && (
+        <ModalFrame
+          title="Set Menu"
+          description="Choose optional combo items and add a note to each plate."
+          className="pos-modal-set-menu"
+          onClose={() => setModal(null)}
+        >
+          <div className="pos-set-menu-header">
+            <div className="pos-editor-product-summary">
+              <span>Set-menu item</span>
+              <strong>{selectedProduct.name}</strong>
+              <small>Base price per plate: {money(selectedProduct.price)}</small>
+            </div>
+            <label className="pos-field pos-plate-count-field">
+              <span>Plate count</span>
+              <input type="number" min="1" max="99" step="1" inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} onBlur={() => setQuantity(String(editorPlateCount))} />
+            </label>
+          </div>
+          {comboTypesError && <p className="pos-editor-inline-note">Combo labels could not be loaded. Choices are grouped by their menu combo-type codes.</p>}
+          {!comboGroups.length && <p className="pos-editor-inline-note">No enabled combo-item choices are available for this set menu. Plate notes can still be entered.</p>}
+          <div className="pos-set-menu-plates">
+            {Array.from({ length: editorPlateCount }, (_, index) => {
+              const plate = index + 1;
+              const plateRemark = comboRmksDraft[plate] ?? "";
+              return (
+                <section className="pos-set-menu-plate" key={plate}>
+                  <header className="pos-set-menu-plate-header"><span>{plate}</span><strong>Plate {plate}</strong><small>{money(selectedProduct.price)} base</small></header>
+                  {comboGroups.length > 0 && (
+                    <div className="pos-set-menu-combo-grid">
+                      {comboGroups.map((group) => {
+                        const key = comboDraftKey(plate, group.code);
+                        return (
+                          <label className="pos-field pos-combo-choice" key={group.code}>
+                            <span style={{ color: group.color }}>{group.name}</span>
+                            <select value={comboSelectionDraft[key] ?? ""} onChange={(event) => setComboSelectionDraft((current) => ({ ...current, [key]: event.target.value }))}>
+                              <option value="">No selection</option>
+                              {group.items.map((item) => <option key={item.id} value={item.id}>{item.name} (+{money(item.price)})</option>)}
+                            </select>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <label className="pos-field pos-plate-remark-field">
+                    <span>Plate {plate} note</span>
+                    <textarea rows={2} value={plateRemark} onChange={(event) => setComboRmksDraft((current) => ({ ...current, [plate]: event.target.value }))} maxLength={500} placeholder="Optional note for this plate" />
+                  </label>
+                  {remarkSuggestions.combo.length > 0 && (
+                    <div className="pos-remark-suggestion-list pos-combo-suggestion-list">
+                      {remarkSuggestions.combo.map((suggestion) => (
+                        <button key={suggestion} type="button" className={hasRemarkSuggestion(plateRemark, suggestion) ? "is-selected" : ""} aria-pressed={hasRemarkSuggestion(plateRemark, suggestion)} onClick={() => setComboRmksDraft((current) => ({ ...current, [plate]: toggleRemarkSuggestion(current[plate] ?? "", suggestion) }))}>{suggestion}</button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          <div className="pos-editor-total"><span>Set-menu total · {editorPlateCount} plate{editorPlateCount === 1 ? "" : "s"} + selected combos</span><strong>{money(setMenuDraftTotal)}</strong></div>
+          <div className="pos-modal-actions">
+            <button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={confirmSetMenu}>Add Set Menu</button>
+          </div>
+        </ModalFrame>
+      )}
+
       {modal === "quantity" && selectedProduct && (
-        <ModalFrame title="Item Quantity" description="Enter the number of portions for this item." className="pos-modal-narrow" onClose={() => setModal(null)}>
+        <ModalFrame title="Item Quantity" description="Quick add: set portions and remarks; this skips Ask for Price and Set Menu editors." className="pos-modal-narrow" onClose={() => setModal(null)}>
           <div className="pos-qty-product">
             <strong>{selectedProduct.name}</strong><span>Unit price</span><b>{money(selectedProduct.price)}</b>
           </div>

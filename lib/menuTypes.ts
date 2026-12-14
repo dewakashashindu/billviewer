@@ -21,3 +21,9 @@ export interface PosMenuItem {
   comboItem: boolean;
   comboTypeCode: string;
 }
+
+export interface PosComboType {
+  code: string;
+  name: string;
+  color: string;
+}
