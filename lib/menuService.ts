@@ -25,6 +25,7 @@
 // ============================================================
 import sql from "mssql";
 import { getPool, isDbConfigured } from "@/lib/db";
+import type { PosMenuItem } from "@/lib/menuTypes";
 import { convertMenuImage, type ConvertedImage } from "./menuImage";
 import { TAKEAWAY_TABLE_NO } from "./tableLink";
 import {
@@ -73,7 +74,15 @@ const n = (v: unknown): number => {
    the queries with what exists. Missing column -> safe fallback
    (empty description, treated as available, no photo). */
 type ColSrc = "m" | "a" | null;
-interface MenuColumns { description: ColSrc; notAvailable: ColSrc; picture: ColSrc }
+interface MenuColumns {
+  description: ColSrc;
+  notAvailable: ColSrc;
+  picture: ColSrc;
+  askForPrice: ColSrc;
+  setMenu: ColSrc;
+  comboItem: ColSrc;
+  comboTypeCode: ColSrc;
+}
 let menuColsCache: MenuColumns | null = null;
 
 async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns> {
@@ -94,6 +103,10 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
     description: pick("DisplayItemDes"),
     notAvailable: pick("ItemNotAvailable"),
     picture: pick("ItemPicMob"),
+    askForPrice: pick("AskForPrice"),
+    setMenu: pick("SetMenu"),
+    comboItem: pick("ComboItem"),
+    comboTypeCode: pick("ComboTypeCode"),
   };
   console.log("Menu columns resolved:", menuColsCache);
   return menuColsCache;
@@ -302,6 +315,120 @@ export async function getMenuPage(limit: number, after: string): Promise<MenuPag
     nextCursor: items.length ? items[items.length - 1].id : null,
     source: "database",
   };
+}
+
+const isFlagEnabled = (value: unknown): boolean => {
+  if (value === true) return true;
+  if (typeof value === "number") return value !== 0;
+  return ["1", "Y", "YES", "TRUE", "T"].includes(s(value).toUpperCase());
+};
+
+/**
+ * Read the full, enabled menu assignment hierarchy for the authenticated POS.
+ * This shares the mobile menu's SQL source while keeping the legacy public
+ * customer feed and its response contract unchanged. No mock rows are used.
+ */
+export async function getPosMenuItems(): Promise<PosMenuItem[]> {
+  if (!isDbConfigured()) throw new Error("POS_MENU_DB_UNAVAILABLE");
+
+  const pool = await getPool();
+  const cols = await resolveMenuColumns(pool);
+  const desCol = col(cols.description, "DisplayItemDes");
+  const navCol = col(cols.notAvailable, "ItemNotAvailable");
+  const picCol = col(cols.picture, "ItemPicMob");
+  const askCol = col(cols.askForPrice, "AskForPrice");
+  const setMenuCol = col(cols.setMenu, "SetMenu");
+  const comboCol = col(cols.comboItem, "ComboItem");
+  const comboTypeCol = col(cols.comboTypeCode, "ComboTypeCode");
+
+  const res = await pool.request().query(`
+    SELECT
+      LTRIM(RTRIM(a.MenuItemCode)) AS MenuItemCode,
+      COALESCE(
+        ${desCol ? `NULLIF(LTRIM(RTRIM(${desCol})), '')` : "NULL"},
+        NULLIF(LTRIM(RTRIM(a.MenuItmDes)), ''),
+        LTRIM(RTRIM(a.MenuItemCode))
+      ) AS DisplayName,
+      ${desCol ? `${desCol}` : "CAST('' AS nvarchar(500))"} AS DisplayItemDes,
+      a.SalesPrice,
+      a.Category,
+      a.Level1, a.Level2, a.Level3, a.Level4, a.Level5, a.Level6, a.Level7,
+      a.L1Des, a.L2Des, a.L3Des, a.L4Des, a.L5Des, a.L6Des, a.L7Des,
+      a.L1LitingOrder,
+      a.LISTINGORDER,
+      ${askCol ? `${askCol}` : "CAST(0 AS int)"} AS AskForPrice,
+      ${setMenuCol ? `${setMenuCol}` : "CAST(0 AS int)"} AS SetMenu,
+      ${comboCol ? `${comboCol}` : "CAST(0 AS int)"} AS ComboItem,
+      ${comboTypeCol ? `${comboTypeCol}` : "CAST('' AS nvarchar(50))"} AS ComboTypeCode,
+      ${navCol ? `${navCol}` : "CAST(0 AS int)"} AS ItemNotAvailable,
+      ${picCol ? `CASE WHEN ${picCol} IS NOT NULL AND DATALENGTH(${picCol}) > 0 THEN 1 ELSE 0 END` : "CAST(0 AS int)"} AS HasImage
+    FROM dbo.Vw_MenuAssignment AS a
+    INNER JOIN dbo.Tbl_MenuItems AS m
+      ON LTRIM(RTRIM(m.MenuItmId)) = LTRIM(RTRIM(a.MenuItemCode))
+    WHERE a.DisplayInFront = '1'
+      AND a.MenuAssiEnable = '1'
+      AND a.MenuItemEnable = '1'
+      ${navCol ? `AND ISNULL(${navCol}, 0) = 0` : ""}
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level1, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel1 l1 WHERE LTRIM(RTRIM(l1.LevelID)) = LTRIM(RTRIM(a.Level1)) AND l1.Enable = 1)
+      )
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level2, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel2 l2 WHERE LTRIM(RTRIM(l2.LevelID)) = LTRIM(RTRIM(a.Level2)) AND l2.Enable = 1)
+      )
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level3, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel3 l3 WHERE LTRIM(RTRIM(l3.LevelID)) = LTRIM(RTRIM(a.Level3)) AND l3.Enable = 1)
+      )
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level4, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel4 l4 WHERE LTRIM(RTRIM(l4.LevelID)) = LTRIM(RTRIM(a.Level4)) AND l4.Enable = 1)
+      )
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level5, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel5 l5 WHERE LTRIM(RTRIM(l5.LevelID)) = LTRIM(RTRIM(a.Level5)) AND l5.Enable = 1)
+      )
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level6, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel6 l6 WHERE LTRIM(RTRIM(l6.LevelID)) = LTRIM(RTRIM(a.Level6)) AND l6.Enable = 1)
+      )
+      AND (
+        NULLIF(LTRIM(RTRIM(ISNULL(a.Level7, ''))), '') IS NULL
+        OR EXISTS (SELECT 1 FROM dbo.Tbl_MenuLevel7 l7 WHERE LTRIM(RTRIM(l7.LevelID)) = LTRIM(RTRIM(a.Level7)) AND l7.Enable = 1)
+      )
+    ORDER BY a.Category, a.L1LitingOrder, a.LISTINGORDER, a.MenuItemCode;
+  `);
+
+  return res.recordset.map((row) => {
+    const id = s(row.MenuItemCode);
+    const levels: PosMenuItem["levels"] = [];
+    for (let level = 1; level <= 7; level += 1) {
+      const levelId = s(row[`Level${level}`]);
+      if (!levelId) continue;
+      levels.push({
+        level,
+        id: levelId,
+        name: s(row[`L${level}Des`]) || levelId,
+        order: level === 1 ? n(row.L1LitingOrder) : 0,
+      });
+    }
+    return {
+      id,
+      name: s(row.DisplayName) || id,
+      price: n(row.SalesPrice),
+      category: s(row.Category) || "Other",
+      levels,
+      description: s(row.DisplayItemDes),
+      available: !isFlagEnabled(row.ItemNotAvailable),
+      imageUrl: isFlagEnabled(row.HasImage) ? `/api/menu/image/${encodeURIComponent(id)}` : null,
+      listOrder: n(row.LISTINGORDER),
+      askForPrice: isFlagEnabled(row.AskForPrice),
+      setMenu: isFlagEnabled(row.SetMenu),
+      comboItem: isFlagEnabled(row.ComboItem),
+      comboTypeCode: s(row.ComboTypeCode),
+    };
+  });
 }
 
 export async function getMenuItemImage(code: string): Promise<ConvertedImage | null> {

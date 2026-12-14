@@ -8,7 +8,7 @@ import {REPORT_ACCESS_SCREENS} from '@/lib/reportAccessCatalog';
 // Only fixed, server-controlled destinations may be selected. Each destination
 // corresponds to the same VIEW permission enforced by its own page.
 const destinations: readonly [string,string][] = [
-  ['dashboard:VIEW','/dashboard'], ['void-approval:VIEW','/billing-control/void-approval'],
+  ['dashboard:VIEW','/dashboard'], ['pos:VIEW','/pos'], ['void-approval:VIEW','/billing-control/void-approval'],
   ['locations:VIEW','/inventory/locations'], ['categories:VIEW','/inventory/categories'],
   ['items:VIEW','/inventory/items'], ['units:VIEW','/inventory/units'], ['suppliers:VIEW','/inventory/suppliers'],
   ['po:VIEW','/inventory/po'], ['grn:VIEW','/inventory/grn'], ['srn:VIEW','/inventory/srn'],

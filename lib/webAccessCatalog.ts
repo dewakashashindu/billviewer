@@ -2,6 +2,7 @@ import {REPORT_ACCESS_SCREENS} from './reportAccessCatalog';
 // Stable, version-controlled web-only keys. Do not renumber existing keys.
 export const WEB_ACCESS_SECTIONS = [
  {title:'Dashboard',screens:[{id:'dashboard',name:'Dashboard',actions:['VIEW']}]},
+ {title:'Point of Sale',screens:[{id:'pos',name:'Point of Sale',actions:['VIEW']}]},
  {title:'AI Assistant',screens:[{id:'ai-assistant',name:'AI Assistant',actions:['VIEW']}]},
  {title:'Billing Control',screens:[{id:'void-approval',name:'Void Approval',actions:['VIEW','APPROVE']}]},
  {title:'Inventory · Reference',screens:[{id:'locations',name:'Location Master',actions:['VIEW','SAVE','DELETE']},{id:'categories',name:'Categories',actions:['VIEW','SAVE','DELETE']},{id:'items',name:'Item Master',actions:['VIEW','SAVE','DELETE']},{id:'units',name:'Unit Master',actions:['VIEW','SAVE','DELETE']},{id:'modes',name:'Modes',actions:['VIEW','SAVE','DELETE']},{id:'suppliers',name:'Supplier Master',actions:['VIEW','SAVE','DELETE']}]},

@@ -102,6 +102,16 @@ function IPickMe() {
   );
 }
 
+function IPointOfSale() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="7" rx="2" />
+      <path d="M5 11v9h14v-9M8 15h8M8 18h3" />
+      <path d="M7 7h.01M11 7h.01M15 7h2" />
+    </svg>
+  );
+}
+
 /* ── Nav types ── */
 interface ReportLeaf {
   key: string;
@@ -139,6 +149,12 @@ const NAV: NavItem[] = [
     label: "Dashboard",
     icon: <IGrid />,
     path: "/dashboard",
+  },
+  {
+    key: "point-of-sale",
+    label: "Point of Sale",
+    icon: <IPointOfSale />,
+    path: "/pos",
   },
   {
     key: "ai-assistant",
@@ -904,7 +920,7 @@ export default function AppShell({
   }, [router, userInfo]);
 
   const pathPermissions:Record<string,string>={
-    '/ai-assistant':'ai-assistant:VIEW',
+    '/ai-assistant':'ai-assistant:VIEW','/pos':'pos:VIEW',
     '/inventory/locations':'locations:VIEW','/inventory/categories':'categories:VIEW','/inventory/items':'items:VIEW','/inventory/units':'units:VIEW','/inventory/suppliers':'suppliers:VIEW',
     '/inventory/po':'po:VIEW','/inventory/grn':'grn:VIEW','/inventory/srn':'srn:VIEW','/inventory/damage':'damage:VIEW','/inventory/transfer-requisition':'trq:VIEW','/inventory/transfer-note':'tn:VIEW','/inventory/transfer-return':'tr:VIEW','/inventory/issue-requisition':'irq:VIEW','/inventory/issue-note':'inn:VIEW','/inventory/stock-reconciliation':'recon:VIEW',
     '/pickme/live-orders':'pickme-live-orders:VIEW','/pickme/order-history':'pickme-order-history:VIEW','/pickme/menu':'pickme-menu:VIEW','/pickme/sku-management':'pickme-sku:VIEW','/pickme/outlet-status':'pickme-outlet:VIEW','/pickme/settings':'pickme-settings:VIEW',
@@ -1145,7 +1161,8 @@ export default function AppShell({
   }
 
   /* ─────────── DESKTOP SIDEBAR ─────────── */
-  const W = open ? 248 : 64;
+  const desktopExpanded = open && pathname !== "/pos";
+  const W = desktopExpanded ? 248 : 64;
 
   const sidebar = (
     <aside
@@ -1171,7 +1188,7 @@ export default function AppShell({
         style={{
           display: "flex",
           justifyContent: "center",
-          padding: open ? "14px 14px 4px" : "14px 0 4px",
+          padding: desktopExpanded ? "14px 14px 4px" : "14px 0 4px",
           flexShrink: 0,
         }}
       >
@@ -1183,20 +1200,22 @@ export default function AppShell({
           priority
           style={{
             objectFit: "contain",
-            width: open ? 108 : 38,
+            width: desktopExpanded ? 108 : 38,
             height: "auto",
           }}
         />
       </div>
 
-      {renderNavTree(open)}
+      {renderNavTree(desktopExpanded)}
 
-      {/* Grip */}
-      <div className="sh-grip" onClick={() => setOpen((o) => !o)}>
-        <div className="sh-grip-line" />
-        <div className="sh-grip-line" />
-        <div className="sh-grip-line" />
-      </div>
+      {/* Grip is hidden on POS to keep the desktop rail icon-only there. */}
+      {pathname !== "/pos" && (
+        <div className="sh-grip" onClick={() => setOpen((o) => !o)}>
+          <div className="sh-grip-line" />
+          <div className="sh-grip-line" />
+          <div className="sh-grip-line" />
+        </div>
+      )}
     </aside>
   );
 
