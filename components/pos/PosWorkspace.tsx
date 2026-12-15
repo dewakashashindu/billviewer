@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
 
@@ -55,9 +56,7 @@ type CustomerDetails = {
 type Steward = {
   id: string;
   name: string;
-  username: string;
-  role: string;
-  avatar: { background: string; skin: string; hair: string; shirt: string };
+  picture: string | null;
 };
 
 type PosOrder = {
@@ -83,15 +82,6 @@ const EMPTY_CUSTOMER: CustomerDetails = {
   customerRemarks: "",
   behaviour: 0,
 };
-
-const STEWARDS: Steward[] = [
-  { id: "ST-104", name: "Nimal Perera", username: "nimal.perera", role: "Cashier · Front Counter", avatar: { background: "#E7D7C6", skin: "#C98D68", hair: "#38271F", shirt: "#456B63" } },
-  { id: "ST-118", name: "Kasun Silva", username: "kasun.silva", role: "Steward · Dining Area", avatar: { background: "#D8E6DE", skin: "#B97C5D", hair: "#34271F", shirt: "#596C85" } },
-  { id: "ST-126", name: "Amaya Fernando", username: "amaya.fernando", role: "Cashier · Take Away", avatar: { background: "#E8DCE9", skin: "#D49B79", hair: "#30231F", shirt: "#845D76" } },
-  { id: "ST-131", name: "Sajith Jayawardena", username: "sajith.j", role: "Steward · Service Team", avatar: { background: "#E3E5D1", skin: "#B97B5A", hair: "#29231E", shirt: "#71804B" } },
-  { id: "ST-147", name: "Ishara Wijesinghe", username: "ishara.w", role: "Cashier · Front Counter", avatar: { background: "#F0E0D1", skin: "#D49A78", hair: "#46352D", shirt: "#A86F4A" } },
-];
-const DEFAULT_STEWARD_ID = STEWARDS[0].id;
 
 const CATEGORY_FILTERS = [
   { value: "All", label: "All Items" },
@@ -133,11 +123,43 @@ const getCategoryBucket = (category: string): MenuCategoryBucket => {
 const getCategoryLabel = (category: CategoryFilter) =>
   CATEGORY_FILTERS.find((filter) => filter.value === category)?.label ?? "All Items";
 
-const TABLE_AREAS = [
-  { name: "In House", count: 12, occupied: [2, 5, 9] },
-  { name: "Outside", count: 8, occupied: [4] },
-  { name: "Outside 2", count: 6, occupied: [1, 6] },
-] as const;
+type TableShape = "round" | "square" | "rect" | "long";
+type TableLayoutPoint = { number: number; x: number; y: number; shape: TableShape; chairs: number };
+type DiningArea = {
+  name: string;
+  count: number;
+  occupied: readonly number[];
+  shape: string;
+  outline: "room" | "l" | "patio";
+  fixture: string;
+  layout: readonly TableLayoutPoint[];
+};
+
+const TABLE_AREAS: readonly DiningArea[] = [
+  {
+    name: "In House", count: 12, occupied: [2, 5, 9], shape: "Rectangular indoor room", outline: "room", fixture: "Service station",
+    layout: [
+      { number: 1, x: 13, y: 22, shape: "round", chairs: 4 }, { number: 2, x: 38, y: 22, shape: "rect", chairs: 6 }, { number: 3, x: 63, y: 22, shape: "square", chairs: 2 }, { number: 4, x: 87, y: 22, shape: "round", chairs: 4 },
+      { number: 5, x: 13, y: 51, shape: "rect", chairs: 6 }, { number: 6, x: 38, y: 51, shape: "round", chairs: 4 }, { number: 7, x: 63, y: 51, shape: "long", chairs: 8 }, { number: 8, x: 87, y: 51, shape: "square", chairs: 2 },
+      { number: 9, x: 13, y: 80, shape: "round", chairs: 4 }, { number: 10, x: 38, y: 80, shape: "square", chairs: 2 }, { number: 11, x: 63, y: 80, shape: "rect", chairs: 6 }, { number: 12, x: 87, y: 80, shape: "round", chairs: 4 },
+    ],
+  },
+  {
+    name: "Outside", count: 8, occupied: [4], shape: "L-shaped outdoor area", outline: "l", fixture: "Garden edge",
+    layout: [
+      { number: 1, x: 13, y: 22, shape: "round", chairs: 4 }, { number: 2, x: 38, y: 22, shape: "square", chairs: 2 }, { number: 3, x: 63, y: 22, shape: "rect", chairs: 6 }, { number: 4, x: 87, y: 22, shape: "round", chairs: 4 },
+      { number: 5, x: 13, y: 51, shape: "round", chairs: 4 },
+      { number: 6, x: 13, y: 80, shape: "round", chairs: 4 }, { number: 7, x: 38, y: 80, shape: "long", chairs: 8 }, { number: 8, x: 57, y: 80, shape: "square", chairs: 2 },
+    ],
+  },
+  {
+    name: "Outside 2", count: 6, occupied: [1, 6], shape: "Open patio area", outline: "patio", fixture: "Walkway",
+    layout: [
+      { number: 1, x: 20, y: 28, shape: "round", chairs: 4 }, { number: 2, x: 50, y: 28, shape: "rect", chairs: 6 }, { number: 3, x: 80, y: 28, shape: "square", chairs: 2 },
+      { number: 4, x: 20, y: 72, shape: "long", chairs: 8 }, { number: 5, x: 50, y: 72, shape: "round", chairs: 4 }, { number: 6, x: 80, y: 72, shape: "rect", chairs: 6 },
+    ],
+  },
+];
 
 const SAMPLE_HISTORY = [
   { invoice: "INV-1042", amount: 6450, date: "02 Dec 2026", visits: 4 },
@@ -168,6 +190,15 @@ const toggleRemarkSuggestion = (current: string, suggestion: string) => {
 
 const hasRemarkSuggestion = (current: string, suggestion: string) =>
   current.split(";").some((note) => note.trim().toLocaleLowerCase() === suggestion.toLocaleLowerCase());
+
+const tableLabel = (number: number) => `T-${String(number).padStart(2, "0")}`;
+
+const tableShapeLabel = (shape: "round" | "square" | "rect" | "long") => ({
+  round: "Round",
+  square: "Square",
+  rect: "Rectangle",
+  long: "Long rectangle",
+}[shape]);
 
 const qrOrderKey = (order: LiveOrder) =>
   `${order.locCode ?? ""}|${order.invoiceNo}|${order.orderNo ?? ""}`;
@@ -221,18 +252,18 @@ function Icon({
   return <svg {...common}>{paths[name]}</svg>;
 }
 
-function StewardAvatar({ person }: { person: Steward }) {
+function StewardAvatar({ person }: { person: Steward | null }) {
   return (
-    <span className="pos-person-avatar" aria-hidden="true">
-      <svg viewBox="0 0 80 80" focusable="false">
-        <rect width="80" height="80" rx="40" fill={person.avatar.background} />
-        <path d="M12 80c2-18 13-29 28-29s26 11 28 29" fill={person.avatar.shirt} />
-        <circle cx="40" cy="33" r="15" fill={person.avatar.skin} />
-        <path d="M22 32c0-16 8-25 19-25 12 0 19 10 19 24-3-4-6-6-10-8-7 7-17 10-28 9z" fill={person.avatar.hair} />
-        <path d="M25 29c1-14 8-22 17-22 9 0 16 6 18 18-7-1-13-5-16-10-4 8-10 12-19 14z" fill={person.avatar.hair} />
-        <path d="M34 35h.7M46 35h.7" stroke="#4A3328" strokeWidth="2.2" strokeLinecap="round" />
-        <path d="M36 42c2 2 6 2 8 0" fill="none" stroke="#8A5142" strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
+    <span className={`pos-person-avatar ${person?.picture ? "has-photo" : "is-placeholder"}`} aria-hidden="true">
+      {person?.picture ? (
+        <Image src={person.picture} alt="" width={48} height={48} unoptimized />
+      ) : (
+        <svg viewBox="0 0 48 48" focusable="false">
+          <circle cx="24" cy="24" r="23" fill="#E7E9EC" />
+          <circle cx="24" cy="18" r="8" fill="#9BA2AA" />
+          <path d="M8.5 43c1.8-8.2 7.7-13 15.5-13s13.7 4.8 15.5 13" fill="#9BA2AA" />
+        </svg>
+      )}
     </span>
   );
 }
@@ -280,6 +311,7 @@ function ModalFrame({
 }
 
 export default function PosWorkspace() {
+  const router = useRouter();
   const [category, setCategory] = useState<CategoryFilter>("All");
   const [search, setSearch] = useState("");
   const [selectedLevels, setSelectedLevels] = useState<MenuLevelNode[]>([]);
@@ -311,7 +343,13 @@ export default function PosWorkspace() {
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
   const [areaName, setAreaName] = useState<string>(TABLE_AREAS[0].name);
   const [selectedTable, setSelectedTable] = useState("");
-  const [steward, setSteward] = useState(DEFAULT_STEWARD_ID);
+  const [selectedMapTable, setSelectedMapTable] = useState(1);
+  const [tableStatusFilter, setTableStatusFilter] = useState<"all" | "available" | "occupied">("all");
+  const [stewards, setStewards] = useState<Steward[]>([]);
+  const [stewardsLoading, setStewardsLoading] = useState(true);
+  const [stewardsError, setStewardsError] = useState("");
+  const [stewardReload, setStewardReload] = useState(0);
+  const [steward, setSteward] = useState("");
   const [stewardSearch, setStewardSearch] = useState("");
   const [customer, setCustomer] = useState<CustomerDetails>(EMPTY_CUSTOMER);
   const [customerDraft, setCustomerDraft] = useState<CustomerDetails>(EMPTY_CUSTOMER);
@@ -370,6 +408,45 @@ export default function PosWorkspace() {
       qrRequestSequence.current += 1;
     };
   }, [refreshQrOrders]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadStewards = async () => {
+      try {
+        const response = await fetch("/api/pos/stewards", { cache: "no-store" });
+        const payload = await response.json().catch(() => null) as { ok?: boolean; stewards?: unknown; error?: string } | null;
+        if (!response.ok || payload?.ok !== true || !Array.isArray(payload.stewards)) {
+          throw new Error(payload?.error || "Unable to load POS stewards.");
+        }
+        if (cancelled) return;
+        const nextStewards = payload.stewards.flatMap((raw): Steward[] => {
+          if (!raw || typeof raw !== "object") return [];
+          const record = raw as Record<string, unknown>;
+          const id = typeof record.userId === "string" ? record.userId.trim() : "";
+          const name = typeof record.userName === "string" ? record.userName.trim() : "";
+          if (!id || !name) return [];
+          return [{
+            id,
+            name,
+            picture: typeof record.picture === "string" && record.picture.startsWith("data:image/") ? record.picture : null,
+          }];
+        });
+        setStewards(nextStewards);
+        setSteward((current) => current && nextStewards.some((person) => person.id === current) ? current : nextStewards[0]?.id ?? "");
+        setStewardsError(nextStewards.length ? "" : "No enabled users were found for this location.");
+      } catch (error) {
+        if (!cancelled) {
+          setStewards([]);
+          setSteward("");
+          setStewardsError(error instanceof Error ? error.message : "Unable to load POS stewards.");
+        }
+      } finally {
+        if (!cancelled) setStewardsLoading(false);
+      }
+    };
+    void loadStewards();
+    return () => { cancelled = true; };
+  }, [stewardReload]);
 
   useEffect(() => {
     let cancelled = false;
@@ -546,15 +623,20 @@ export default function PosWorkspace() {
     ? SAMPLE_HISTORY.reduce((sum, row) => sum + row.amount, 0)
     : 0;
   const currentArea = TABLE_AREAS.find((area) => area.name === areaName) ?? TABLE_AREAS[0];
-  const currentSteward = STEWARDS.find((person) => person.id === steward) ?? STEWARDS[0];
+  const visibleMapTables = currentArea.layout.filter((table) =>
+    tableStatusFilter === "all" || (currentArea.occupied.includes(table.number) ? "occupied" : "available") === tableStatusFilter,
+  );
+  const selectedMapTableData = currentArea.layout.find((table) => table.number === selectedMapTable) ?? null;
+  const selectedMapTableIsOccupied = selectedMapTableData ? currentArea.occupied.includes(selectedMapTableData.number) : false;
+  const currentSteward = stewards.find((person) => person.id === steward) ?? null;
   const stewardSearchTerm = stewardSearch.trim().toLocaleLowerCase();
-  const filteredStewards = useMemo(() => STEWARDS.filter((person) =>
-    `${person.name} ${person.id} ${person.username} ${person.role}`.toLocaleLowerCase().includes(stewardSearchTerm),
-  ), [stewardSearchTerm]);
+  const filteredStewards = useMemo(() => stewards.filter((person) =>
+    `${person.name} ${person.id}`.toLocaleLowerCase().includes(stewardSearchTerm),
+  ), [stewards, stewardSearchTerm]);
   const orderSearchTerm = ordersSearch.trim().toLocaleLowerCase();
   const visibleOrders = useMemo(() => orders.filter((order) => {
     if (order.serviceType !== orderServiceFilter) return false;
-    const searchable = `${order.reference} ${order.serviceType} ${order.steward.name} ${order.steward.username} ${order.status} ${order.lines.map(cartLineName).join(" ")}`;
+    const searchable = `${order.reference} ${order.serviceType} ${order.steward.name} ${order.steward.id} ${order.status} ${order.lines.map(cartLineName).join(" ")}`;
     return searchable.toLocaleLowerCase().includes(orderSearchTerm);
   }), [orders, orderServiceFilter, orderSearchTerm]);
   const orderCounts = useMemo<Record<ServiceType, number>>(() => ({
@@ -747,12 +829,46 @@ export default function PosWorkspace() {
     notify(`Set menu added · ${qty} plate${qty === 1 ? "" : "s"} · ${money(setMenuDraftTotal)}.`);
   };
 
+  const openTablePicker = (targetAreaName = areaName) => {
+    const area = TABLE_AREAS.find((entry) => entry.name === targetAreaName) ?? TABLE_AREAS[0];
+    const firstAvailable = area.layout.find((table) => !area.occupied.includes(table.number)) ?? area.layout[0];
+    setAreaName(area.name);
+    setTableStatusFilter("all");
+    setSelectedMapTable(firstAvailable?.number ?? 0);
+    setModal("tables");
+  };
+
+  const selectTableMapArea = (area: DiningArea) => {
+    const firstAvailable = area.layout.find((table) => !area.occupied.includes(table.number)) ?? area.layout[0];
+    setAreaName(area.name);
+    setTableStatusFilter("all");
+    setSelectedMapTable(firstAvailable?.number ?? 0);
+  };
+
+  const filterTableMap = (filter: "all" | "available" | "occupied") => {
+    const nextTables = currentArea.layout.filter((table) =>
+      filter === "all" || (currentArea.occupied.includes(table.number) ? "occupied" : "available") === filter,
+    );
+    setTableStatusFilter(filter);
+    setSelectedMapTable(nextTables[0]?.number ?? 0);
+  };
+
+  const confirmTableSelection = () => {
+    if (!selectedMapTableData || selectedMapTableIsOccupied) {
+      notify("Choose an available table to continue.");
+      return;
+    }
+    const label = tableLabel(selectedMapTableData.number);
+    setSelectedTable(`${label} · ${areaName}`);
+    setModal(null);
+    notify(`${label} · ${areaName} selected.`);
+  };
+
   const chooseServiceType = (type: ServiceType) => {
     setServiceType(type);
     setOrderStatus("New");
     if (type === "Dining") {
-      setAreaName(TABLE_AREAS[0].name);
-      setModal("tables");
+      openTablePicker(TABLE_AREAS[0].name);
     } else if (type === "Pick Up" || type === "Delivery") {
       setSelectedTable("");
       setCustomerDraft({ ...customer });
@@ -763,7 +879,7 @@ export default function PosWorkspace() {
 
   const openCurrentContext = () => {
     if (serviceType === "Dining") {
-      setModal("tables");
+      openTablePicker(areaName);
     } else if (serviceType === "Pick Up" || serviceType === "Delivery") {
       setCustomerDraft({ ...customer });
       setModal("customer");
@@ -827,7 +943,7 @@ export default function PosWorkspace() {
     setSelectedTable("");
     setCustomer(EMPTY_CUSTOMER);
     setCustomerDraft(EMPTY_CUSTOMER);
-    setSteward(DEFAULT_STEWARD_ID);
+    setSteward(stewards[0]?.id ?? "");
     setEditingOrderId(null);
     setEditingReference("");
     setOrderStatus("New");
@@ -848,27 +964,36 @@ export default function PosWorkspace() {
     notify("Current order cleared. POS is back at the start.");
   };
 
-  const registerOrder = () => {
+  const sendKitchenTicket = () => {
     if (!cart.length) {
-      notify("Add menu items before adding this registration to Orders.");
+      notify("Add menu items before sending KOT / BOT.");
       return;
     }
     if (serviceType === "Dining" && !selectedTable) {
-      setModal("tables");
-      notify("Select a table before saving this order.");
+      openTablePicker(areaName);
+      notify("Select a table before sending KOT / BOT.");
       return;
     }
     if ((serviceType === "Pick Up" || serviceType === "Delivery") && (!customer.phone || (serviceType === "Delivery" && !customer.address))) {
       setCustomerDraft({ ...customer });
       setModal("customer");
-      notify("Add the customer details before saving this order.");
+      notify("Add the customer details before sending KOT / BOT.");
+      return;
+    }
+    if (!currentSteward) {
+      if (stewardsLoading) notify("The steward list is still loading.");
+      else if (stewards.length) {
+        openStewardPicker();
+        notify("Select a steward before sending KOT / BOT.");
+      } else notify(stewardsError || "No enabled stewards were found for this location.");
       return;
     }
 
+    const reference = currentReference;
     const now = new Date().toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" });
     const savedOrder: PosOrder = {
       id: editingOrderId ?? `pos-${orderIdSequence}`,
-      reference: currentReference,
+      reference,
       serviceType,
       time: now,
       steward: currentSteward,
@@ -882,12 +1007,10 @@ export default function PosWorkspace() {
 
     if (editingOrderId) {
       setOrders((current) => current.map((order) => order.id === editingOrderId ? savedOrder : order));
-      notify(`${currentReference} updated in Orders.`);
     } else {
       setOrders((current) => [savedOrder, ...current]);
       setOrderIdSequence((current) => current + 1);
       if (serviceType === "Take Away") setTakeawaySequence((current) => current + 1);
-      notify(`${currentReference} added to Orders.`);
     }
 
     setOrderServiceFilter(serviceType);
@@ -901,6 +1024,9 @@ export default function PosWorkspace() {
     setActiveSection("orders");
     setOrderPanelOpen(false);
     setModal(null);
+    notify(editingOrderId
+      ? `KOT / BOT sent · ${reference} updated in Orders.`
+      : `KOT / BOT sent · ${reference} added to Orders.`);
   };
 
   const addMoreToOrder = (order: PosOrder) => {
@@ -1020,26 +1146,6 @@ export default function PosWorkspace() {
     setActiveSection("registration");
     setOrderPanelOpen(true);
     notify(`${additions.length} item line${additions.length === 1 ? "" : "s"} from ${order.invoiceNo} added. Existing cart items were kept.`);
-  };
-
-  const sendKitchenTicket = () => {
-    if (!cart.length) {
-      notify("Add menu items before sending KOT / BOT.");
-      return;
-    }
-    if (serviceType === "Dining" && !selectedTable) {
-      setModal("tables");
-      notify("Select a table before sending KOT / BOT.");
-      return;
-    }
-    if ((serviceType === "Pick Up" || serviceType === "Delivery") && !customer.phone) {
-      setCustomerDraft({ ...customer });
-      setModal("customer");
-      notify("Add customer details before sending KOT / BOT.");
-      return;
-    }
-    setOrderStatus("Sent · KOT-218");
-    notify("KOT / BOT marked as sent.");
   };
 
   const handleNumpad = (key: string) => {
@@ -1329,10 +1435,10 @@ export default function PosWorkspace() {
           <div className="pos-order-scroll">
             <div className="pos-meta-grid">
               <div className="pos-steward-field">
-                <span className="pos-steward-field-label">Steward Name</span>
+                <span className="pos-steward-field-label">User Name</span>
                 <button className="pos-steward-trigger" type="button" onClick={openStewardPicker} aria-haspopup="dialog" aria-controls="pos-modal-title">
                   <StewardAvatar person={currentSteward} />
-                  <span className="pos-steward-trigger-copy"><strong>{currentSteward.name}</strong><small>ID: {currentSteward.id} · Username: {currentSteward.username}</small></span>
+                  <span className="pos-steward-trigger-copy"><strong>{currentSteward?.name ?? (stewardsLoading ? "Loading stewards…" : "Select steward")}</strong><small>{currentSteward ? `User ID: ${currentSteward.id}` : stewardsError || "No steward selected"}</small></span>
                   <span className="pos-steward-chevron" aria-hidden="true">⌄</span>
                 </button>
               </div>
@@ -1399,7 +1505,6 @@ export default function PosWorkspace() {
           </div>
 
           <footer className="pos-order-actions">
-            <button className="pos-order-register" type="button" onClick={registerOrder} disabled={!cart.length}>{editingOrderId ? "Update Order" : "Add to Orders"}</button>
             <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length}>KOT / BOT</button>
             <button className="pos-order-new" type="button" onClick={() => resetOrder()} disabled={!cart.length}>New Order</button>
           </footer>
@@ -1478,7 +1583,7 @@ export default function PosWorkspace() {
               <div className="pos-order-card-middle">
                 <span className="pos-order-steward">
                   <StewardAvatar person={order.steward} />
-                  <span><strong>{order.steward.name}</strong><small>{order.steward.username}</small></span>
+                  <span><strong>{order.steward.name}</strong><small>User ID: {order.steward.id}</small></span>
                 </span>
                 <span className="pos-order-card-amount"><strong>{money(order.total)}</strong><small>{order.items} items</small></span>
               </div>
@@ -1501,7 +1606,7 @@ export default function PosWorkspace() {
             <div className="pos-orders-empty">
               <span className="pos-orders-empty-icon"><Icon name="cart" size={21} /></span>
               <strong>{ordersSearch.trim() ? "No matching orders" : "No orders in this service yet"}</strong>
-              <span>{ordersSearch.trim() ? "Try a different reference, steward or item name." : "Add an order from Registration to see it here."}</span>
+              <span>{ordersSearch.trim() ? "Try a different reference, steward or item name." : "Send KOT / BOT from Registration to see the order here."}</span>
             </div>
           )}
         </div>
@@ -1509,32 +1614,38 @@ export default function PosWorkspace() {
       )}
 
       {modal === "stewards" && (
-        <ModalFrame title="Choose Steward" description="Choose the staff member responsible for this order." className="pos-modal-steward" onClose={() => setModal(null)}>
+        <ModalFrame title="Choose Steward" description="Choose the POS user responsible for this order." className="pos-modal-steward" onClose={() => setModal(null)}>
           <label className="pos-steward-search">
             <Icon name="search" size={16} />
-            <input type="search" value={stewardSearch} onChange={(event) => setStewardSearch(event.target.value)} placeholder="Search by name, ID or username…" aria-label="Search stewards" />
+            <input type="search" value={stewardSearch} onChange={(event) => setStewardSearch(event.target.value)} placeholder="Search by User ID or User Name…" aria-label="Search stewards by User ID or User Name" />
           </label>
-          <p className="pos-steward-hint">Tap a staff card to select it. The picker closes automatically.</p>
+          <p className="pos-steward-hint">Only User ID, User Name, and Picture are shown.</p>
           <div className="pos-steward-grid" role="listbox" aria-label="Available stewards">
-            {filteredStewards.map((person) => (
+            {stewardsLoading && <div className="pos-steward-empty" role="status">Loading stewards…</div>}
+            {!stewardsLoading && stewardsError && (
+              <div className="pos-steward-empty" role="alert">
+                <span>{stewardsError}</span>
+                <button className="pos-steward-retry" type="button" onClick={() => { setStewardsLoading(true); setStewardsError(""); setStewardReload((current) => current + 1); }}>Try again</button>
+              </div>
+            )}
+            {!stewardsLoading && !stewardsError && filteredStewards.map((person) => (
               <button
                 key={person.id}
-                className={`pos-steward-card ${person.id === currentSteward.id ? "is-selected" : ""}`}
+                className={`pos-steward-card ${person.id === currentSteward?.id ? "is-selected" : ""}`}
                 type="button"
                 role="option"
-                aria-selected={person.id === currentSteward.id}
+                aria-selected={person.id === currentSteward?.id}
                 onClick={() => selectSteward(person)}
               >
                 <StewardAvatar person={person} />
                 <span className="pos-steward-card-copy">
                   <strong>{person.name}</strong>
-                  <span><b>ID</b> {person.id} <b>Username</b> {person.username}</span>
-                  <small>{person.role}</small>
+                  <small>User ID: {person.id}</small>
                 </span>
                 <span className="pos-steward-radio" aria-hidden="true" />
               </button>
             ))}
-            {filteredStewards.length === 0 && <div className="pos-steward-empty">No staff members found.</div>}
+            {!stewardsLoading && !stewardsError && filteredStewards.length === 0 && <div className="pos-steward-empty">No users match that search.</div>}
           </div>
         </ModalFrame>
       )}
@@ -1761,18 +1872,94 @@ export default function PosWorkspace() {
       )}
 
       {modal === "tables" && (
-        <ModalFrame title="Table Selection" description="Choose an available table for this dining order." onClose={() => setModal(null)}>
-          <div className="pos-area-tabs" role="tablist" aria-label="Dining areas">
-            {TABLE_AREAS.map((area) => <button key={area.name} className={area.name === areaName ? "is-active" : ""} type="button" role="tab" aria-selected={area.name === areaName} onClick={() => setAreaName(area.name)}>{area.name}</button>)}
+        <ModalFrame
+          title="Table Layout"
+          description="Choose an available table from its position in the dining area."
+          className="pos-modal-floorplan"
+          onClose={() => setModal(null)}
+        >
+          <div className="pos-floorplan-toolbar">
+            <div className="pos-area-tabs" role="tablist" aria-label="Dining areas">
+              {TABLE_AREAS.map((area) => <button key={area.name} className={area.name === areaName ? "is-active" : ""} type="button" role="tab" aria-selected={area.name === areaName} onClick={() => selectTableMapArea(area)}>{area.name}<small className="pos-area-table-count">{area.count}</small></button>)}
+            </div>
+            <div className="pos-floorplan-filters" role="group" aria-label="Filter tables by status">
+              {(["all", "available", "occupied"] as const).map((filter) => {
+                const count = filter === "all"
+                  ? currentArea.layout.length
+                  : currentArea.layout.filter((table) => currentArea.occupied.includes(table.number) === (filter === "occupied")).length;
+                const label = filter === "all" ? "All" : filter === "available" ? "Available" : "Occupied";
+                return <button key={filter} className={tableStatusFilter === filter ? "is-active" : ""} type="button" aria-pressed={tableStatusFilter === filter} onClick={() => filterTableMap(filter)}>{label}<b>{count}</b></button>;
+              })}
+            </div>
           </div>
-          <div className="pos-table-grid">
-            {Array.from({ length: currentArea.count }, (_, index) => index + 1).map((tableNumber) => {
-              const occupied = (currentArea.occupied as readonly number[]).includes(tableNumber);
-              const label = `T-${String(tableNumber).padStart(2, "0")}`;
-              return <button key={`${areaName}-${tableNumber}`} className={`pos-table-choice ${occupied ? "is-occupied" : ""}`} type="button" disabled={occupied} onClick={() => { setSelectedTable(`${label} · ${areaName}`); setModal(null); notify(`${label} · ${areaName} selected.`); }}><strong>{label}</strong><small>{occupied ? "Occupied" : "Available"}</small></button>;
-            })}
+
+          <div className="pos-floorplan-summary">
+            <span><b>{currentArea.count}</b> tables</span>
+            <span><i className="pos-floorplan-status-dot is-available" />{currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number)).length} available</span>
+            <span><i className="pos-floorplan-status-dot is-occupied" />{currentArea.occupied.length} occupied</span>
+            <span>{currentArea.layout.reduce((sum, table) => sum + table.chairs, 0)} chairs</span>
+            <strong>{currentArea.shape}</strong>
           </div>
-          <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button></div>
+
+          <div className="pos-floorplan-layout">
+            <section className="pos-floorplan-map-panel" aria-label={`${areaName} table map`}>
+              <div className="pos-floorplan-board" data-outline={currentArea.outline}>
+                <div className="pos-floorplan-boundary" aria-hidden="true" />
+                <span className="pos-floorplan-area-label">{areaName}</span>
+                <span className="pos-floorplan-fixture">{currentArea.fixture}</span>
+                <span className="pos-floorplan-entry">Entrance</span>
+                {visibleMapTables.map((table) => {
+                  const occupied = currentArea.occupied.includes(table.number);
+                  const selected = selectedMapTable === table.number;
+                  return (
+                    <div key={`${areaName}-${table.number}`} className={`pos-floor-table ${selected ? "is-selected" : ""}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
+                      {Array.from({ length: table.chairs }, (_, seatIndex) => {
+                        const angle = -90 + (360 / table.chairs) * seatIndex;
+                        const radians = angle * Math.PI / 180;
+                        const left = 50 + Math.cos(radians) * 42;
+                        const top = 50 + Math.sin(radians) * 42;
+                        return <span key={seatIndex} className="pos-floorplan-chair" aria-hidden="true" style={{ left: `${left}%`, top: `${top}%`, transform: `translate(-50%, -50%) rotate(${angle + 90}deg)` }} />;
+                      })}
+                      <button className="pos-floor-table-button" type="button" data-status={occupied ? "occupied" : "available"} aria-pressed={selected} aria-label={`${tableLabel(table.number)}, ${table.chairs} chairs, ${occupied ? "occupied" : "available"}`} onClick={() => setSelectedMapTable(table.number)}>
+                        <strong>{tableLabel(table.number)}</strong><small>{table.chairs} chairs</small>
+                      </button>
+                    </div>
+                  );
+                })}
+                {!visibleMapTables.length && <div className="pos-floorplan-empty">No tables in this filter.</div>}
+              </div>
+              <div className="pos-floorplan-legend">
+                <span><i className="pos-floorplan-status-dot is-available" />Available</span>
+                <span><i className="pos-floorplan-status-dot is-occupied" />Occupied</span>
+                <span><i className="pos-floorplan-chair-key" />Chair position</span>
+              </div>
+            </section>
+
+            <aside className="pos-floorplan-details" aria-live="polite">
+              <div className="pos-floorplan-details-head"><span>Selected table</span><strong>{selectedMapTableData ? tableLabel(selectedMapTableData.number) : "—"}</strong></div>
+              {selectedMapTableData ? (
+                <>
+                  <div className={`pos-floorplan-status-card ${selectedMapTableIsOccupied ? "is-occupied" : "is-available"}`}>
+                    <i className="pos-floorplan-status-dot" />{selectedMapTableIsOccupied ? "Occupied" : "Available"}
+                  </div>
+                  <dl className="pos-floorplan-detail-list">
+                    <div><dt>Area</dt><dd>{areaName}</dd></div>
+                    <div><dt>Table shape</dt><dd>{tableShapeLabel(selectedMapTableData.shape)}</dd></div>
+                    <div><dt>Chairs</dt><dd>{selectedMapTableData.chairs}</dd></div>
+                    <div><dt>Position</dt><dd>{selectedMapTableData.x}%, {selectedMapTableData.y}%</dd></div>
+                  </dl>
+                  <div className="pos-floorplan-detail-shape" aria-hidden="true">
+                    <div className={`pos-floorplan-mini-table is-${selectedMapTableData.shape}`}><strong>{tableLabel(selectedMapTableData.number)}</strong><small>{selectedMapTableData.chairs} chairs</small></div>
+                  </div>
+                </>
+              ) : <p className="pos-floorplan-no-selection">Select a table to see its layout details.</p>}
+            </aside>
+          </div>
+
+          <div className="pos-modal-actions">
+            <button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" disabled={!selectedMapTableData || selectedMapTableIsOccupied} onClick={confirmTableSelection}>{selectedMapTableData ? `Select ${tableLabel(selectedMapTableData.number)}` : "Select Table"}</button>
+          </div>
         </ModalFrame>
       )}
 
@@ -1845,8 +2032,15 @@ export default function PosWorkspace() {
                 className="pos-options-action"
                 key={action.label}
                 type="button"
-                onClick={() => notify(`${action.label} is not connected yet.`)}
-                title={`${action.label} is not connected yet`}
+                onClick={() => {
+                  if (action.label === "Table Configuration") {
+                    setOptionsOpen(false);
+                    router.push("/pos/table-configuration");
+                    return;
+                  }
+                  notify(`${action.label} is not connected yet.`);
+                }}
+                title={action.label === "Table Configuration" ? "Open the full-screen floor layout editor" : `${action.label} is not connected yet`}
               >
                 <span className="pos-options-action-icon" aria-hidden="true">{action.icon}</span>
                 <span className="pos-options-action-label">{action.label}</span>
