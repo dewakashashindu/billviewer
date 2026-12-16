@@ -3,7 +3,7 @@
 // Circle photo for a category / group card.
 //
 // Order of preference:
-//   1. the real POS photo (`ItemPicMob`, comes down as item.imageUrl)
+//   1. the real POS photo (`ItemPic`, or legacy `ItemPicMob`, via item.imageUrl)
 //      — the group card already uses that when it exists
 //   2. a local photo in /public/menu-groups/ picked by group name
 //   3. /menu-placeholder.png (the house platter) so a card never

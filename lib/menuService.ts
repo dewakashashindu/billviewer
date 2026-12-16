@@ -6,7 +6,7 @@
 //     ON m.MenuItmId = a.MenuItemCode
 //   Only front-visible, enabled, available items. Pictures are
 //   NOT in the list query — they are served separately through
-//   /api/menu/image/[code] (ItemPicMob binary -> PNG).
+//   /api/menu/image/[code] (read-only Tbl_MenuItems.ItemPic / legacy ItemPicMob -> browser image).
 //
 // Order confirm (QR staging queue):
 //   Saves ONLY into dbo.Tbl_HoldUpsCloudTempQR (22 columns):
@@ -67,17 +67,15 @@ const n = (v: unknown): number => {
 
 
 /* ── DB column resolution ──────────────────────────────────────
-   Different POS databases name/expose the optional item columns
-   differently (description, availability flag, mobile picture).
-   Resolve once per process which object (Tbl_MenuItems = m,
-   Vw_MenuAssignment = a) actually has each column, then build
-   the queries with what exists. Missing column -> safe fallback
-   (empty description, treated as available, no photo). */
+   Optional menu fields are resolved from dbo.Tbl_MenuItems and
+   dbo.Vw_MenuAssignment. Prefer Tbl_MenuItems.ItemPic, with
+   ItemPicMob and view-exposed columns as legacy fallbacks. */
 type ColSrc = "m" | "a" | null;
+type MenuPictureColumn = { source: Exclude<ColSrc, null>; name: "ItemPic" | "ItemPicMob" } | null;
 interface MenuColumns {
   description: ColSrc;
   notAvailable: ColSrc;
-  picture: ColSrc;
+  picture: MenuPictureColumn;
   askForPrice: ColSrc;
   setMenu: ColSrc;
   comboItem: ColSrc;
@@ -91,7 +89,8 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
   const res = await pool.request().query(`
     SELECT TABLE_NAME AS t, COLUMN_NAME AS c
     FROM INFORMATION_SCHEMA.COLUMNS
-    WHERE TABLE_NAME IN ('Tbl_MenuItems', 'Vw_MenuAssignment');
+    WHERE TABLE_SCHEMA = 'dbo'
+      AND TABLE_NAME IN ('Tbl_MenuItems', 'Vw_MenuAssignment');
   `);
   const itemCols = new Set<string>();
   const viewCols = new Set<string>();
@@ -100,10 +99,19 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
   }
   const pick = (name: string): ColSrc =>
     itemCols.has(name.toLowerCase()) ? "m" : viewCols.has(name.toLowerCase()) ? "a" : null;
+  const picture: MenuPictureColumn = itemCols.has("itempic")
+    ? { source: "m", name: "ItemPic" }
+    : itemCols.has("itempicmob")
+      ? { source: "m", name: "ItemPicMob" }
+      : viewCols.has("itempic")
+        ? { source: "a", name: "ItemPic" }
+        : viewCols.has("itempicmob")
+          ? { source: "a", name: "ItemPicMob" }
+          : null;
   menuColsCache = {
     description: pick("DisplayItemDes"),
     notAvailable: pick("ItemNotAvailable"),
-    picture: pick("ItemPicMob"),
+    picture,
     askForPrice: pick("AskForPrice"),
     setMenu: pick("SetMenu"),
     comboItem: pick("ComboItem"),
@@ -114,6 +122,8 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
   return menuColsCache;
 }
 const col = (src: ColSrc, name: string): string | null => (src ? `${src}.[${name}]` : null);
+const pictureCol = (picture: MenuPictureColumn): string | null =>
+  picture ? `${picture.source}.[${picture.name}]` : null;
 
 /* ── destination column sizes ─────────────────────────────────
    SQL error 8152 ("String or binary data would be truncated")
@@ -267,7 +277,7 @@ export async function getMenuPage(limit: number, after: string): Promise<MenuPag
   const cols = await resolveMenuColumns(pool);
   const desCol = col(cols.description, "DisplayItemDes");
   const navCol = col(cols.notAvailable, "ItemNotAvailable");
-  const picCol = col(cols.picture, "ItemPicMob");
+  const picCol = pictureCol(cols.picture);
   const req = pool.request();
   req.input("limit", sql.Int, lim + 1); // +1 row to detect hasMore
   req.input("after", sql.VarChar(50), after || "");
@@ -337,7 +347,7 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
   const cols = await resolveMenuColumns(pool);
   const desCol = col(cols.description, "DisplayItemDes");
   const navCol = col(cols.notAvailable, "ItemNotAvailable");
-  const picCol = col(cols.picture, "ItemPicMob");
+  const picCol = pictureCol(cols.picture);
   const askCol = col(cols.askForPrice, "AskForPrice");
   const setMenuCol = col(cols.setMenu, "SetMenu");
   const comboCol = col(cols.comboItem, "ComboItem");
@@ -436,23 +446,95 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
   });
 }
 
+function looksLikeMenuImage(bytes: Buffer): boolean {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50) return true;
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8) return true;
+  if (bytes.length >= 6 && bytes.subarray(0, 6).toString("ascii").startsWith("GIF")) return true;
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return true;
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return true;
+  if (bytes.length >= 4 && bytes.readUInt16LE(0) === 0 && bytes.readUInt16LE(2) === 1) return true;
+  if (bytes.length >= 40) {
+    const headerSize = bytes.readUInt32LE(0);
+    return [40, 52, 56, 108, 124].includes(headerSize)
+      && bytes.readInt32LE(4) > 0
+      && bytes.readInt32LE(8) !== 0;
+  }
+  return false;
+}
+
+function decodeSqlMenuImage(value: unknown): Buffer | null {
+  const decodeText = (text: string): Buffer | null => {
+    const trimmed = text.trim();
+    const lower = trimmed.toLowerCase();
+    let base64Payload = "";
+    if (lower.startsWith("data:image/")) {
+      const comma = trimmed.indexOf(",");
+      if (comma > 0 && trimmed.slice(0, comma).toLowerCase().endsWith(";base64")) {
+        base64Payload = trimmed.slice(comma + 1);
+      }
+    }
+    if (base64Payload) {
+      const decoded = Buffer.from(base64Payload.replace(/[ \t\r\n]/g, ""), "base64");
+      return looksLikeMenuImage(decoded) ? decoded : null;
+    }
+
+    if (lower.startsWith("0x")) {
+      const hex = trimmed.slice(2);
+      if (hex.length >= 8 && hex.length % 2 === 0 && [...hex].every((char) => /[a-f0-9]/i.test(char))) {
+        const decoded = Buffer.from(hex, "hex");
+        if (looksLikeMenuImage(decoded)) return decoded;
+      }
+    }
+
+    const compact = trimmed.replace(/[ \t\r\n]/g, "");
+    const isBase64 = compact.length >= 16 && [...compact].every((char) =>
+      /[a-z0-9+=]/i.test(char) || char === "/",
+    );
+    if (isBase64) {
+      const decoded = Buffer.from(compact, "base64");
+      if (looksLikeMenuImage(decoded)) return decoded;
+    }
+    return null;
+  };
+
+  if (Buffer.isBuffer(value)) {
+    if (looksLikeMenuImage(value)) return Buffer.from(value);
+    return decodeText(value.toString("utf8"));
+  }
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  if (value instanceof ArrayBuffer) return Buffer.from(value);
+  if (typeof value === "string") return decodeText(value);
+  return null;
+}
+
 export async function getMenuItemImage(code: string): Promise<ConvertedImage | null> {
   if (!isDbConfigured()) return null;
   const pool = await getPool();
   const cols = await resolveMenuColumns(pool);
-  if (!cols.picture) return null;
+  const picture = cols.picture;
+  if (!picture) return null;
   const req = pool.request();
   req.input("code", sql.VarChar(50), code.trim());
+  const pictureName = `[${picture.name}]`;
   const res = await req.query(
-    cols.picture === "a"
-      ? `SELECT TOP 1 ItemPicMob FROM dbo.Vw_MenuAssignment WITH (NOLOCK)
-         WHERE MenuItemCode = @code AND ItemPicMob IS NOT NULL;`
-      : `SELECT TOP 1 ItemPicMob FROM dbo.Tbl_MenuItems WITH (NOLOCK)
-         WHERE MenuItmId = @code AND ItemPicMob IS NOT NULL;`
+    picture.source === "a"
+      ? `SELECT TOP (1) ${pictureName} AS ItemPicture
+         FROM dbo.Vw_MenuAssignment WITH (NOLOCK)
+         WHERE LTRIM(RTRIM(MenuItemCode)) = @code
+           AND ${pictureName} IS NOT NULL AND DATALENGTH(${pictureName}) > 0;`
+      : `SELECT TOP (1) m.${pictureName} AS ItemPicture
+         FROM dbo.Tbl_MenuItems AS m WITH (NOLOCK)
+         WHERE LTRIM(RTRIM(m.MenuItmId)) = @code
+           AND m.${pictureName} IS NOT NULL AND DATALENGTH(m.${pictureName}) > 0;`
   );
-  const raw: Buffer | null = res.recordset[0]?.ItemPicMob ?? null;
-  if (!raw || !Buffer.isBuffer(raw) || raw.length === 0) return null;
-  return convertMenuImage(raw);
+  const raw = decodeSqlMenuImage(res.recordset[0]?.ItemPicture);
+  if (!raw?.length) return null;
+  try {
+    return convertMenuImage(raw);
+  } catch (error) {
+    console.error(`Could not decode ${picture.name} for ${code}:`, error);
+    return null;
+  }
 }
 
 /* ─────────────────────────── order confirm ─────────────────────────── */

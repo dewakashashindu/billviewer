@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMenuItemImage } from "@/lib/menuService";
 
 // GET /api/menu/image/<MenuItemCode>
-// Serves Tbl_MenuItems.ItemPicMob as a browser-displayable
-// image (ICO/DIB frames are converted to PNG by lib/menuImage).
+// Serves the read-only dbo.Tbl_MenuItems.ItemPic column as a
+// browser-displayable image (supported ICO/DIB data is converted to PNG).
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ code: string }> }

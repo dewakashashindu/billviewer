@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { getPosTableConfigurationDataAction, type PosTableConfigurationRecord } from "@/app/actions/posTableConfiguration";
 import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
-type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
+type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "service-confirm" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderPanelTab = "current" | "previous";
 type OrderStatus = "Preparing" | "Ready" | "Completed";
@@ -29,6 +30,7 @@ type CartLineOptions = {
   isSetMenu?: boolean;
   comboSelections?: ComboSelection[];
   comboRmks?: ComboRemark[];
+  people?: string[];
 };
 
 type CartLine = {
@@ -42,6 +44,7 @@ type CartLine = {
   isSetMenu?: boolean;
   comboSelections?: ComboSelection[];
   comboRmks?: ComboRemark[];
+  people?: string[];
 };
 
 type CustomerDetails = {
@@ -81,6 +84,32 @@ type PosOrder = {
   customer: CustomerDetails;
 };
 
+type ServiceSwitchSnapshot = {
+  serviceType: ServiceType;
+  areaName: string;
+  selectedTable: string;
+  localPaxCount: number;
+  foreignPaxCount: number;
+  paxDraft: PaxDraft;
+  diningSetupInProgress: boolean;
+  selectedMapTable: number;
+  tableStatusFilter: "all" | "available" | "occupied";
+  extraDiningPersonLimit: number;
+  steward: string;
+  customer: CustomerDetails;
+  customerDraft: CustomerDetails;
+  cart: CartLine[];
+  selectedLineId: string | null;
+  addedQrOrderKeys: Set<string>;
+  orderStatus: string;
+  activeSection: PosSection;
+  orderPanelTab: OrderPanelTab;
+  orderPanelOpen: boolean;
+  editingOrderId: string | null;
+  editingReference: string;
+  itemRemark: string;
+};
+
 const EMPTY_CUSTOMER: CustomerDetails = {
   phone: "",
   name: "",
@@ -101,23 +130,43 @@ const CATEGORY_FILTERS = [
 ] as const;
 type CategoryFilter = (typeof CATEGORY_FILTERS)[number]["value"];
 
-const POS_OPTION_ACTIONS = [
-  { label: "Merge", icon: "⧉" },
-  { label: "Split", icon: "⫮" },
-  { label: "Table Transfer", icon: "⇄" },
-  { label: "Steward Transfer", icon: "♙" },
-  { label: "Void Items/Bill", icon: "⌫" },
-  { label: "Reprint", icon: "▤" },
-  { label: "Sign Off Slip", icon: "✓" },
-  { label: "Performance Report", icon: "▥" },
-  { label: "Cash IN/OUT", icon: "¤" },
-  { label: "Table Configuration", icon: "▦" },
-  { label: "Printer Registration", icon: "▧" },
-  { label: "Advance Payment", icon: "▣" },
-  { label: "Change Order Mode", icon: "⇆" },
-  { label: "Clear Driver Printing", icon: "⊘" },
-  { label: "PDR Reservation", icon: "▣" },
+const POS_OPTION_GROUPS = [
+  {
+    title: "Order tools",
+    tone: "order",
+    actions: [
+      { label: "Merge", icon: "⧉", description: "Join tables or bills" },
+      { label: "Split", icon: "⫮", description: "Divide a bill" },
+      { label: "Table Transfer", icon: "⇄", description: "Move an order to another table" },
+      { label: "Steward Transfer", icon: "♙", description: "Hand an order to another steward" },
+      { label: "Void Items/Bill", icon: "⌫", description: "Cancel items or a whole bill" },
+      { label: "Reprint", icon: "▤", description: "Print a bill again" },
+      { label: "Change Order Mode", icon: "⇆", description: "Dine-in, takeaway or delivery" },
+      { label: "PDR Reservation", icon: "▣", description: "Private dining reservation" },
+    ],
+  },
+  {
+    title: "Cash and payments",
+    tone: "payments",
+    actions: [
+      { label: "Sign Off Slip", icon: "✓", description: "Close out a slip" },
+      { label: "Cash IN/OUT", icon: "¤", description: "Record cash movements" },
+      { label: "Advance Payment", icon: "▣", description: "Take a deposit" },
+    ],
+  },
+  {
+    title: "Reports and setup",
+    tone: "setup",
+    actions: [
+      { label: "Performance Report", icon: "▥", description: "Sales and staff numbers" },
+      { label: "Table Configuration", icon: "▦", description: "Edit the floor layout" },
+      { label: "Printer Registration", icon: "▧", description: "Connect a printer" },
+      { label: "Clear Driver Printing", icon: "⊘", description: "Reset the print queue" },
+    ],
+  },
 ] as const;
+
+const POS_OPTION_ACTION_COUNT = POS_OPTION_GROUPS.reduce((total, group) => total + group.actions.length, 0);
 
 type MenuCategoryBucket = Exclude<CategoryFilter, "All" | "FastMoving">;
 
@@ -190,6 +239,59 @@ const cartLineName = (line: CartLine) =>
 const cartLineAmount = (line: CartLine) =>
   line.unitPrice * line.qty + (line.comboSelections ?? []).reduce((sum, selection) => sum + selection.price, 0);
 
+const cloneCartLine = (line: CartLine): CartLine => ({
+  ...line,
+  product: { ...line.product, levels: line.product.levels.map((level) => ({ ...level })) },
+  ...(line.comboSelections ? { comboSelections: line.comboSelections.map((selection) => ({ ...selection })) } : {}),
+  ...(line.comboRmks ? { comboRmks: line.comboRmks.map((entry) => ({ ...entry })) } : {}),
+  ...(line.people ? { people: [...line.people] } : {}),
+});
+
+const cartLineMergeKey = (line: CartLine) => JSON.stringify([
+  line.product.id.trim().toLocaleUpperCase(),
+  Number(line.unitPrice.toFixed(2)),
+  line.remark.trim().toLocaleLowerCase(),
+  line.isSetMenu === true,
+  (line.comboSelections ?? []).map((selection) => [
+    selection.plate,
+    selection.comboTypeCode,
+    selection.itemId,
+    Number(selection.price.toFixed(2)),
+  ]),
+  (line.comboRmks ?? []).map((entry) => [entry.plate, entry.remark.trim().toLocaleLowerCase()]),
+  (line.people ?? []).map((person) => person.trim().toLocaleUpperCase()).sort(),
+]);
+
+const regularCartLineId = (productId: string, remark: string, people: string[] = []) =>
+  `${productId}::${remark.trim().toLocaleLowerCase() || "no-remark"}${people.length ? `::${people.slice().sort().join("-")}` : ""}`;
+
+const sentLineMergeKey = (line: CartLine): string | null =>
+  line.openItm === "Y" ? null : cartLineMergeKey(line);
+
+const maxPersonNumber = (people: string[]) => people.reduce((maximum, person) => {
+  const match = person.trim().match(/^P(\d+)$/i);
+  return Math.max(maximum, match ? Number(match[1]) || 0 : 0);
+}, 0);
+
+const maxAssignedPersonNumber = (lines: CartLine[]) => lines.reduce(
+  (maximum, line) => Math.max(maximum, maxPersonNumber(line.people ?? [])),
+  0,
+);
+
+const mergeTicketLines = (previous: CartLine[], additions: CartLine[]): CartLine[] => {
+  const merged = previous.map(cloneCartLine);
+  additions.forEach((addition) => {
+    const key = sentLineMergeKey(addition);
+    const matchIndex = key === null ? -1 : merged.findIndex((line) => sentLineMergeKey(line) === key);
+    if (matchIndex >= 0) {
+      merged[matchIndex] = { ...merged[matchIndex], qty: merged[matchIndex].qty + addition.qty };
+    } else {
+      merged.push(cloneCartLine(addition));
+    }
+  });
+  return merged;
+};
+
 const comboDraftKey = (plate: number, comboTypeCode: string) => `${plate}::${comboTypeCode}`;
 
 const toggleRemarkSuggestion = (current: string, suggestion: string) => {
@@ -204,6 +306,34 @@ const hasRemarkSuggestion = (current: string, suggestion: string) =>
   current.split(";").some((note) => note.trim().toLocaleLowerCase() === suggestion.toLocaleLowerCase());
 
 const tableLabel = (number: number) => `T-${String(number).padStart(2, "0")}`;
+
+const normalizedTableNo = (value: string) => {
+  const compact = value.trim().toLocaleUpperCase().replace(/^TABLE\s*/, "").replace(/[^A-Z0-9]/g, "");
+  const withoutPrefix = compact.startsWith("T") ? compact.slice(1) : compact;
+  return withoutPrefix.replace(/^0+(?=\d)/, "") || withoutPrefix;
+};
+
+const normalizedTableGroup = (value: string) => value.trim().toLocaleUpperCase().replace(/[^A-Z0-9]/g, "");
+
+const tableSeatCapacity = (
+  tableContext: string,
+  records: PosTableConfigurationRecord[],
+  layoutFallback: number,
+) => {
+  const [tableNo = "", groupName = ""] = tableContext.split(" · ");
+  const tableKey = normalizedTableNo(tableNo);
+  const matches = records.filter((record) => normalizedTableNo(record.tableNo) === tableKey);
+  const normalizedGroup = normalizedTableGroup(groupName);
+  const record = matches.find((candidate) =>
+    [candidate.groupName, candidate.tableGroup, candidate.groupId]
+      .some((group) => group && normalizedTableGroup(group) === normalizedGroup),
+  ) ?? (matches.length === 1 ? matches[0] : undefined);
+  const databaseCapacity = record?.seatingCapacity;
+  if (databaseCapacity !== null && databaseCapacity !== undefined && Number.isFinite(databaseCapacity) && databaseCapacity >= 0) {
+    return Math.floor(databaseCapacity);
+  }
+  return Math.max(0, Math.floor(layoutFallback || 0));
+};
 
 const tableShapeLabel = (shape: "round" | "square" | "rect" | "long") => ({
   round: "Round",
@@ -438,6 +568,9 @@ export default function PosWorkspace() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [quantity, setQuantity] = useState("1");
   const [itemRemark, setItemRemark] = useState("");
+  const [diningPersonDraft, setDiningPersonDraft] = useState<string[]>([]);
+  const [editingCartLineId, setEditingCartLineId] = useState<string | null>(null);
+  const [openCartActionsLineId, setOpenCartActionsLineId] = useState<string | null>(null);
   const [openItemNameDraft, setOpenItemNameDraft] = useState("");
   const [openItemPriceDraft, setOpenItemPriceDraft] = useState("");
   const [comboTypes, setComboTypes] = useState<PosComboType[]>([]);
@@ -446,12 +579,21 @@ export default function PosWorkspace() {
   const [remarkSuggestions, setRemarkSuggestions] = useState<{ openItem: string[]; combo: string[] }>({ openItem: [], combo: [] });
   const [remarkSuggestionsLoading, setRemarkSuggestionsLoading] = useState(true);
   const [remarkSuggestionsError, setRemarkSuggestionsError] = useState("");
+  const [remarkPickerOpen, setRemarkPickerOpen] = useState(false);
+  const [remarkSearch, setRemarkSearch] = useState("");
+  const itemRemarkInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const remarkPickerPanelRef = useRef<HTMLElement | null>(null);
   const [comboSelectionDraft, setComboSelectionDraft] = useState<Record<string, string>>({});
   const [comboRmksDraft, setComboRmksDraft] = useState<Record<number, string>>({});
   const [panelsReversed, setPanelsReversed] = useState(false);
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
+  const [pendingServiceType, setPendingServiceType] = useState<ServiceType | null>(null);
+  const serviceSwitchSnapshotRef = useRef<ServiceSwitchSnapshot | null>(null);
   const [areaName, setAreaName] = useState<string>(TABLE_AREAS[0].name);
   const [selectedTable, setSelectedTable] = useState("");
+  const [tableRecords, setTableRecords] = useState<PosTableConfigurationRecord[]>([]);
+  const [tableConfigurationError, setTableConfigurationError] = useState("");
+  const [extraDiningPersonLimit, setExtraDiningPersonLimit] = useState(0);
   const [localPaxCount, setLocalPaxCount] = useState(1);
   const [foreignPaxCount, setForeignPaxCount] = useState(0);
   const [paxDraft, setPaxDraft] = useState<PaxDraft>({ local: "1", foreign: "0" });
@@ -490,6 +632,8 @@ export default function PosWorkspace() {
   const toastTimer = useRef<number | null>(null);
   const qrRequestSequence = useRef(0);
   const cartLineSequence = useRef(0);
+  const lastCartItemTapRef = useRef<{ lineId: string; timestamp: number } | null>(null);
+  const lastTouchDoubleTapAtRef = useRef(0);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -500,6 +644,29 @@ export default function PosWorkspace() {
       }
     });
     return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadTableCapacity = async () => {
+      try {
+        const result = await getPosTableConfigurationDataAction();
+        if (!result.success || !result.data) {
+          throw new Error(result.error || "Unable to load live table capacities.");
+        }
+        if (!cancelled) {
+          setTableRecords(result.data.tables);
+          setTableConfigurationError("");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setTableRecords([]);
+          setTableConfigurationError(error instanceof Error ? error.message : "Unable to load live table capacities.");
+        }
+      }
+    };
+    void loadTableCapacity();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -692,10 +859,11 @@ export default function PosWorkspace() {
         const response = await fetch("/api/pos/order-descriptions", { cache: "no-store" });
         const payload = await response.json().catch(() => null) as {
           ok?: boolean;
+          error?: string;
           suggestions?: { openItem?: unknown; combo?: unknown };
         } | null;
         if (!response.ok || payload?.ok !== true || !Array.isArray(payload.suggestions?.openItem) || !Array.isArray(payload.suggestions?.combo)) {
-          throw new Error("Unable to load remark suggestions.");
+          throw new Error(payload?.error || "Unable to load remark suggestions.");
         }
         if (!cancelled) {
           setRemarkSuggestions({
@@ -818,6 +986,13 @@ export default function PosWorkspace() {
   const openItemDraftTotal = Number.isFinite(openItemDraftPrice) && openItemDraftPrice >= 0
     ? openItemDraftPrice * editorQuantity
     : 0;
+  const remarkSearchTerm = remarkSearch.trim().toLocaleLowerCase();
+  const visibleRemarkSuggestions = remarkSuggestions.openItem.filter((suggestion) =>
+    suggestion.toLocaleLowerCase().includes(remarkSearchTerm),
+  );
+  const selectedRemarkSuggestionCount = remarkSuggestions.openItem.filter((suggestion) =>
+    hasRemarkSuggestion(itemRemark, suggestion),
+  ).length;
   const totalItems = useMemo(() => cart.reduce((sum, line) => sum + line.qty, 0), [cart]);
   const orderTotal = useMemo(() => cart.reduce((sum, line) => sum + cartLineAmount(line), 0), [cart]);
   const historyDigits = customerDraft.phone.replace(/\D/g, "");
@@ -831,6 +1006,25 @@ export default function PosWorkspace() {
   );
   const selectedMapTableData = currentArea.layout.find((table) => table.number === selectedMapTable) ?? null;
   const selectedMapTableIsOccupied = selectedMapTableData ? currentArea.occupied.includes(selectedMapTableData.number) : false;
+  const capacityForMapTable = (tableAreaName: string, table: TableLayoutPoint) =>
+    tableSeatCapacity(`${tableLabel(table.number)} · ${tableAreaName}`, tableRecords, table.chairs);
+  const selectedMapTableCapacity = selectedMapTableData ? capacityForMapTable(areaName, selectedMapTableData) : 0;
+  const currentAreaTotalSeatingCapacity = currentArea.layout.reduce((sum, table) => sum + capacityForMapTable(areaName, table), 0);
+  const selectedTableParts = selectedTable.split(" · ");
+  const selectedTableNumber = Number(selectedTableParts[0]?.match(/(\d+)/)?.[1]);
+  const selectedTableArea = TABLE_AREAS.find((area) => area.name === selectedTableParts[1]);
+  const selectedTableFallbackCapacity = selectedTableArea?.layout.find((table) => table.number === selectedTableNumber)?.chairs ?? 0;
+  const selectedDiningCapacity = serviceType === "Dining" && selectedTable
+    ? tableSeatCapacity(selectedTable, tableRecords, selectedTableFallbackCapacity)
+    : 0;
+  const editingSavedOrder = editingOrderId ? orders.find((order) => order.id === editingOrderId) : undefined;
+  const diningPeopleLimit = Math.min(99, Math.max(
+    selectedDiningCapacity,
+    extraDiningPersonLimit,
+    maxAssignedPersonNumber([...cart, ...(editingSavedOrder?.lines ?? [])]),
+    maxPersonNumber(diningPersonDraft),
+  ));
+  const diningPeople = Array.from({ length: diningPeopleLimit }, (_, index) => `P${index + 1}`);
   const currentSteward = stewards.find((person) => person.id === steward) ?? null;
   const stewardSearchTerm = stewardSearch.trim().toLocaleLowerCase();
   const filteredStewards = useMemo(() => stewards.filter((person) =>
@@ -850,7 +1044,7 @@ export default function PosWorkspace() {
   }), [orders]);
   const currentCustomerDigits = customer.phone.replace(/\D/g, "");
   const previousOrders = useMemo(() => orders.filter((order) => {
-    if (order.id === editingOrderId) return false;
+    if (order.id === editingOrderId) return true;
     if (serviceType === "Dining" && selectedTable) {
       return order.serviceType === "Dining" && order.tableContext === selectedTable;
     }
@@ -858,6 +1052,8 @@ export default function PosWorkspace() {
     return order.customer.phone.replace(/\D/g, "") === currentCustomerDigits;
   }), [currentCustomerDigits, editingOrderId, orders, selectedTable, serviceType]);
   const showSamplePreviousHistory = currentCustomerDigits.length >= 9 && currentCustomerDigits.endsWith("1234567");
+  const previousHistoryCount = previousOrders.length || (showSamplePreviousHistory ? SAMPLE_HISTORY.length : 0);
+  const visibleOrderPanelTab: OrderPanelTab = orderPanelTab;
   const qrIndicatorStatus = qrOrdersLoading && qrOrders.length === 0
     ? "Checking…"
     : qrOrdersError && qrOrders.length === 0
@@ -876,6 +1072,38 @@ export default function PosWorkspace() {
     setToast(message);
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 2500);
+  };
+
+  const cancelServiceSwitch = () => {
+    const snapshot = serviceSwitchSnapshotRef.current;
+    if (snapshot) {
+      setServiceType(snapshot.serviceType);
+      setAreaName(snapshot.areaName);
+      setSelectedTable(snapshot.selectedTable);
+      setLocalPaxCount(snapshot.localPaxCount);
+      setForeignPaxCount(snapshot.foreignPaxCount);
+      setPaxDraft({ ...snapshot.paxDraft });
+      setSelectedMapTable(snapshot.selectedMapTable);
+      setTableStatusFilter(snapshot.tableStatusFilter);
+      setExtraDiningPersonLimit(snapshot.extraDiningPersonLimit);
+      setSteward(snapshot.steward);
+      setCustomer({ ...snapshot.customer });
+      setCustomerDraft({ ...snapshot.customerDraft });
+      setCart(snapshot.cart.map(cloneCartLine));
+      setSelectedLineId(snapshot.selectedLineId);
+      setAddedQrOrderKeys(new Set(snapshot.addedQrOrderKeys));
+      setOrderStatus(snapshot.orderStatus);
+      setActiveSection(snapshot.activeSection);
+      setOrderPanelTab(snapshot.orderPanelTab);
+      setOrderPanelOpen(snapshot.orderPanelOpen);
+      setEditingOrderId(snapshot.editingOrderId);
+      setEditingReference(snapshot.editingReference);
+      setItemRemark(snapshot.itemRemark);
+    }
+    serviceSwitchSnapshotRef.current = null;
+    setPendingServiceType(null);
+    setDiningSetupInProgress(false);
+    setModal(null);
   };
 
   const toggleOnScreenKeyboard = () => {
@@ -959,10 +1187,14 @@ export default function PosWorkspace() {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (optionsOpen) setOptionsOpen(false);
-      else {
-        setDiningSetupInProgress(false);
+      else if (modal === "quantity" || modal === "open-item" || modal === "set-menu") {
         setModal(null);
-      }
+        setSelectedProduct(null);
+        setEditingCartLineId(null);
+        setDiningPersonDraft([]);
+        setRemarkPickerOpen(false);
+        setRemarkSearch("");
+      } else cancelServiceSwitch();
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", closeOnEscape);
@@ -992,8 +1224,10 @@ export default function PosWorkspace() {
 
   const selectSteward = (person: Steward) => {
     setSteward(person.id);
-    if (serviceType === "Dining" && diningSetupInProgress) {
-      setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+    if (diningSetupInProgress && (pendingServiceType === "Dining" || serviceType === "Dining")) {
+      if (pendingServiceType !== "Dining") {
+        setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+      }
       setModal("pax");
       return;
     }
@@ -1001,10 +1235,33 @@ export default function PosWorkspace() {
     notify(`${person.name} selected as steward.`);
   };
 
+  const handleRemarkPickerFocusExit = () => {
+    window.setTimeout(() => {
+      const focusedElement = document.activeElement;
+      if (focusedElement !== itemRemarkInputRef.current && !remarkPickerPanelRef.current?.contains(focusedElement)) {
+        setRemarkPickerOpen(false);
+        setRemarkSearch("");
+      }
+    }, 0);
+  };
+
+  const closeItemEditor = () => {
+    setModal(null);
+    setSelectedProduct(null);
+    setEditingCartLineId(null);
+    setDiningPersonDraft([]);
+    setRemarkPickerOpen(false);
+    setRemarkSearch("");
+  };
+
   const openQuantity = (product: Product) => {
     setSelectedProduct(product);
     setQuantity("1");
     setItemRemark("");
+    setDiningPersonDraft([]);
+    setEditingCartLineId(null);
+    setRemarkPickerOpen(false);
+    setRemarkSearch("");
     setModal("quantity");
   };
 
@@ -1014,6 +1271,9 @@ export default function PosWorkspace() {
     setItemRemark("");
     setOpenItemNameDraft(product.name);
     setOpenItemPriceDraft(String(product.price));
+    setEditingCartLineId(null);
+    setRemarkPickerOpen(false);
+    setRemarkSearch("");
     setModal("open-item");
   };
 
@@ -1022,22 +1282,54 @@ export default function PosWorkspace() {
     setQuantity("1");
     setComboSelectionDraft({});
     setComboRmksDraft({});
+    setEditingCartLineId(null);
     setModal("set-menu");
+  };
+
+  const openCartLineEditor = (line: CartLine) => {
+    setSelectedLineId(line.id);
+    setOpenCartActionsLineId(null);
+    setSelectedProduct(line.product);
+    setEditingCartLineId(line.id);
+    setRemarkPickerOpen(false);
+    setRemarkSearch("");
+    setQuantity(String(line.qty));
+    setItemRemark(line.remark);
+    if (line.isSetMenu) {
+      setComboSelectionDraft(Object.fromEntries((line.comboSelections ?? []).map((selection) => [
+        comboDraftKey(selection.plate, selection.comboTypeCode), selection.itemId,
+      ])));
+      setComboRmksDraft(Object.fromEntries((line.comboRmks ?? []).map((entry) => [entry.plate, entry.remark])));
+      setModal("set-menu");
+      return;
+    }
+    if (line.openItm === "Y") {
+      setOpenItemNameDraft(line.openItemDes || line.product.name);
+      setOpenItemPriceDraft(String(line.unitPrice));
+      setModal("open-item");
+      return;
+    }
+    const assignedPeople = [...(line.people ?? [])];
+    setDiningPersonDraft(assignedPeople);
+    setExtraDiningPersonLimit((current) => Math.max(current, maxPersonNumber(assignedPeople)));
+    setModal("quantity");
   };
 
   const addProduct = (product: Product, qty: number, remark = "", options: CartLineOptions = {}) => {
     const cleanRemark = remark.trim();
     const isSpecialLine = options.openItm === "Y" || options.isSetMenu === true;
     const unitPrice = Number.isFinite(options.unitPrice) ? Number(options.unitPrice) : product.price;
+    const people = [...new Set((options.people ?? []).map((person) => person.trim()).filter(Boolean))];
     const lineId = isSpecialLine
       ? `${product.id}::${options.openItm === "Y" ? "open-item" : "set-menu"}::${++cartLineSequence.current}`
-      : `${product.id}::${cleanRemark.toLocaleLowerCase() || "no-remark"}`;
+      : regularCartLineId(product.id, cleanRemark, people);
     const newLine: CartLine = {
       id: lineId,
       product,
       qty,
       unitPrice,
       remark: cleanRemark,
+      ...(people.length ? { people } : {}),
       ...(options.openItm === "Y" ? { openItm: "Y" as const, openItemDes: options.openItemDes?.trim() || product.name } : {}),
       ...(options.isSetMenu ? {
         isSetMenu: true,
@@ -1054,6 +1346,7 @@ export default function PosWorkspace() {
       return [...current, newLine];
     });
     setSelectedLineId(lineId);
+    setOpenCartActionsLineId(null);
     setOrderStatus("New");
   };
 
@@ -1077,9 +1370,45 @@ export default function PosWorkspace() {
   const confirmQuantity = () => {
     if (!selectedProduct) return;
     const qty = Math.max(1, Math.min(999, Math.floor(Number(quantity) || 1)));
-    addProduct(selectedProduct, qty, itemRemark);
-    setModal(null);
-    setSelectedProduct(null);
+    const cleanRemark = itemRemark.trim();
+    const people = serviceType === "Dining" && selectedTable
+      ? [...new Set(diningPersonDraft.map((person) => person.trim()).filter(Boolean))]
+      : [];
+
+    if (editingCartLineId) {
+      const line = cart.find((candidate) => candidate.id === editingCartLineId);
+      if (line) {
+        const updatedLine: CartLine = { ...line, qty, remark: cleanRemark };
+        if (people.length) updatedLine.people = people;
+        else delete updatedLine.people;
+        const matchingLine = cart.find((candidate) =>
+          candidate.id !== line.id && !candidate.openItm && !candidate.isSetMenu
+          && cartLineMergeKey(candidate) === cartLineMergeKey(updatedLine),
+        );
+        if (matchingLine) {
+          setCart(cart.filter((candidate) => candidate.id !== line.id).map((candidate) =>
+            candidate.id === matchingLine.id ? { ...candidate, qty: candidate.qty + qty } : candidate,
+          ));
+          setSelectedLineId(matchingLine.id);
+        } else {
+          const baseId = regularCartLineId(line.product.id, cleanRemark, people);
+          const nextId = cart.some((candidate) => candidate.id !== line.id && candidate.id === baseId)
+            ? `${baseId}::edit-${++cartLineSequence.current}`
+            : baseId;
+          updatedLine.id = nextId;
+          setCart(cart.map((candidate) => candidate.id === line.id ? updatedLine : candidate));
+          setSelectedLineId(nextId);
+        }
+        setOrderStatus("New");
+        setOpenCartActionsLineId(null);
+        closeItemEditor();
+        notify(`${selectedProduct.name} updated in the order.`);
+        return;
+      }
+    }
+
+    addProduct(selectedProduct, qty, cleanRemark, { people });
+    closeItemEditor();
     setItemRemark("");
     notify(`${selectedProduct.name} added to the order.`);
   };
@@ -1098,9 +1427,20 @@ export default function PosWorkspace() {
       return;
     }
     const qty = Math.max(1, Math.min(999, Math.floor(Number(quantity) || 1)));
+    if (editingCartLineId) {
+      setCart(cart.map((line) => line.id === editingCartLineId
+        ? { ...line, qty, unitPrice: price, remark: itemRemark.trim(), openItemDes: name }
+        : line));
+      setSelectedLineId(editingCartLineId);
+      setOrderStatus("New");
+      setOpenCartActionsLineId(null);
+      closeItemEditor();
+      setItemRemark("");
+      notify(`${name} updated in the order.`);
+      return;
+    }
     addProduct(selectedProduct, qty, itemRemark, { unitPrice: price, openItm: "Y", openItemDes: name });
-    setModal(null);
-    setSelectedProduct(null);
+    closeItemEditor();
     setItemRemark("");
     notify(`${name} added to the order.`);
   };
@@ -1112,17 +1452,53 @@ export default function PosWorkspace() {
       .map(([plate, remark]) => ({ plate: Number(plate), remark: remark.trim() }))
       .filter((entry) => Number.isInteger(entry.plate) && entry.plate >= 1 && entry.plate <= qty && entry.remark)
       .sort((left, right) => left.plate - right.plate);
+    if (editingCartLineId) {
+      setCart(cart.map((line) => line.id === editingCartLineId
+        ? { ...line, qty, unitPrice: selectedProduct.price, remark: "", comboSelections: setMenuDraftSelections, comboRmks }
+        : line));
+      setSelectedLineId(editingCartLineId);
+      setOrderStatus("New");
+      setOpenCartActionsLineId(null);
+      closeItemEditor();
+      setComboSelectionDraft({});
+      setComboRmksDraft({});
+      notify(`Set menu updated · ${qty} plate${qty === 1 ? "" : "s"} · ${money(setMenuDraftTotal)}.`);
+      return;
+    }
     addProduct(selectedProduct, qty, "", {
       unitPrice: selectedProduct.price,
       isSetMenu: true,
       comboSelections: setMenuDraftSelections,
       comboRmks,
     });
-    setModal(null);
-    setSelectedProduct(null);
+    closeItemEditor();
     setComboSelectionDraft({});
     setComboRmksDraft({});
     notify(`Set menu added · ${qty} plate${qty === 1 ? "" : "s"} · ${money(setMenuDraftTotal)}.`);
+  };
+
+  const toggleDiningPerson = (person: string) => {
+    setDiningPersonDraft((current) => current.includes(person)
+      ? current.filter((candidate) => candidate !== person)
+      : [...current, person]);
+  };
+
+  const addExtraDiningPerson = () => {
+    if (!selectedTable) {
+      notify("Select a dining table before assigning people.");
+      return;
+    }
+    if (diningPeopleLimit >= 99) {
+      notify("The person list is limited to 99 people for this order.");
+      return;
+    }
+    const nextPerson = `P${diningPeopleLimit + 1}`;
+    setExtraDiningPersonLimit((current) => Math.max(current, diningPeopleLimit + 1));
+    setDiningPersonDraft((current) => current.includes(nextPerson) ? current : [...current, nextPerson]);
+  };
+
+  const stepQuantity = (delta: number) => {
+    setQuantity((current) => String(Math.max(1, Math.min(999, (Number(current) || 0) + delta))));
   };
 
   const openTablePicker = (targetAreaName = areaName, continueDiningSetup = false) => {
@@ -1162,7 +1538,9 @@ export default function PosWorkspace() {
       return;
     }
     const label = tableLabel(selectedMapTableData.number);
-    setSelectedTable(`${label} · ${areaName}`);
+    const nextTableContext = `${label} · ${areaName}`;
+    if (nextTableContext !== selectedTable) setExtraDiningPersonLimit(0);
+    setSelectedTable(nextTableContext);
     if (diningSetupInProgress) {
       setModal("stewards");
       notify(`${label} · ${areaName} selected. Choose a steward to continue.`);
@@ -1172,24 +1550,101 @@ export default function PosWorkspace() {
     notify(`${label} · ${areaName} selected.`);
   };
 
-  const chooseServiceType = (type: ServiceType) => {
+  const startCleanServiceOrder = (
+    type: ServiceType,
+    details: {
+      table?: string;
+      area?: string;
+      localPax?: number;
+      foreignPax?: number;
+      stewardId?: string;
+      customer?: CustomerDetails;
+    } = {},
+  ) => {
+    const localPax = type === "Dining" ? details.localPax ?? 1 : 1;
+    const foreignPax = type === "Dining" ? details.foreignPax ?? 0 : 0;
+    const nextCustomer = type === "Pick Up" || type === "Delivery"
+      ? { ...(details.customer ?? EMPTY_CUSTOMER) }
+      : { ...EMPTY_CUSTOMER };
+    setCart([]);
+    setAddedQrOrderKeys(new Set());
+    setSelectedLineId(null);
+    setOpenCartActionsLineId(null);
+    setEditingCartLineId(null);
+    setDiningPersonDraft([]);
+    setExtraDiningPersonLimit(0);
     setServiceType(type);
+    setSelectedTable(type === "Dining" ? details.table ?? "" : "");
+    setAreaName(details.area ?? TABLE_AREAS[0].name);
+    setLocalPaxCount(localPax);
+    setForeignPaxCount(foreignPax);
+    setPaxDraft({ local: String(localPax), foreign: String(foreignPax) });
+    setDiningSetupInProgress(false);
+    setSteward(details.stewardId ?? steward);
+    setCustomer(nextCustomer);
+    setCustomerDraft({ ...nextCustomer });
+    setEditingOrderId(null);
+    setEditingReference("");
     setOrderStatus("New");
-    setActiveSection("registration");
     setOrderPanelTab("current");
     setOrderPanelOpen(false);
-    if (type === "Dining") {
-      openTablePicker(TABLE_AREAS[0].name, true);
-    } else if (type === "Pick Up" || type === "Delivery") {
-      setSelectedTable("");
-      setDiningSetupInProgress(false);
-      setCustomerDraft({ ...customer });
-      setModal("customer");
-    } else {
-      setSelectedTable("");
-      setDiningSetupInProgress(false);
-      setModal(null);
+    setActiveSection("registration");
+    setItemRemark("");
+    serviceSwitchSnapshotRef.current = null;
+    setPendingServiceType(null);
+    setModal(null);
+  };
+
+  const beginServiceSwitch = (type: ServiceType) => {
+    if (type === serviceType && pendingServiceType === null) return;
+    if (editingOrderId) {
+      notify("Start a new registration before changing the service for a sent ticket.");
+      return;
     }
+    serviceSwitchSnapshotRef.current = {
+      serviceType,
+      areaName,
+      selectedTable,
+      localPaxCount,
+      foreignPaxCount,
+      paxDraft: { ...paxDraft },
+      diningSetupInProgress,
+      selectedMapTable,
+      tableStatusFilter,
+      extraDiningPersonLimit,
+      steward,
+      customer: { ...customer },
+      customerDraft: { ...customerDraft },
+      cart: cart.map(cloneCartLine),
+      selectedLineId,
+      addedQrOrderKeys: new Set(addedQrOrderKeys),
+      orderStatus,
+      activeSection,
+      orderPanelTab,
+      orderPanelOpen,
+      editingOrderId,
+      editingReference,
+      itemRemark,
+    };
+    setPendingServiceType(type);
+    setActiveSection("registration");
+    setDiningSetupInProgress(false);
+    if (type === "Dining") {
+      setPaxDraft({ local: "1", foreign: "0" });
+      openTablePicker(TABLE_AREAS[0].name, true);
+      return;
+    }
+    if (type === "Pick Up" || type === "Delivery") {
+      setCustomerDraft({ ...EMPTY_CUSTOMER });
+      setModal("customer");
+      return;
+    }
+    setModal("service-confirm");
+  };
+
+  const chooseServiceType = (type: ServiceType) => {
+    if (type === serviceType && pendingServiceType === null) return;
+    beginServiceSwitch(type);
   };
 
   const openDiningPaxEntry = (continueDiningSetup = false) => {
@@ -1217,13 +1672,14 @@ export default function PosWorkspace() {
 
   const saveCustomer = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const targetService = pendingServiceType ?? serviceType;
     const digits = customerDraft.phone.replace(/\D/g, "");
-    const requiresContact = serviceType === "Pick Up" || serviceType === "Delivery";
+    const requiresContact = targetService === "Pick Up" || targetService === "Delivery";
     if ((requiresContact || digits.length > 0) && digits.length < 9) {
       notify("Enter a valid contact number.");
       return;
     }
-    if (serviceType === "Delivery" && !customerDraft.address.trim()) {
+    if (targetService === "Delivery" && !customerDraft.address.trim()) {
       notify("Enter a delivery address.");
       return;
     }
@@ -1233,6 +1689,11 @@ export default function PosWorkspace() {
       name: customerDraft.name.trim() || (requiresContact || digits.length > 0 ? "Customer" : ""),
       address: customerDraft.address.trim(),
     };
+    if (pendingServiceType) {
+      startCleanServiceOrder(pendingServiceType, { customer: savedCustomer });
+      notify(`${targetService} confirmed. A clean order is ready.`);
+      return;
+    }
     setCustomer(savedCustomer);
     setCustomerDraft(savedCustomer);
     setModal(null);
@@ -1251,6 +1712,27 @@ export default function PosWorkspace() {
     }
     if (local + foreign < 1) {
       notify("At least one local or foreign guest is required.");
+      return;
+    }
+    if (pendingServiceType === "Dining") {
+      if (!selectedTable) {
+        notify("Choose a table before confirming Dining.");
+        setModal("tables");
+        return;
+      }
+      if (!steward) {
+        notify("Choose a steward before confirming Dining.");
+        setModal("stewards");
+        return;
+      }
+      startCleanServiceOrder("Dining", {
+        table: selectedTable,
+        area: areaName,
+        localPax: local,
+        foreignPax: foreign,
+        stewardId: steward,
+      });
+      notify("Dining confirmed. A clean order is ready.");
       return;
     }
     setLocalPaxCount(local);
@@ -1279,12 +1761,39 @@ export default function PosWorkspace() {
         return { ...line, qty };
       })
       .filter((line) => line.qty > 0));
+    setOpenCartActionsLineId((current) => current === lineId ? null : current);
     setOrderStatus("New");
+  };
+
+  const revealCartLineActions = (lineId: string) => {
+    setSelectedLineId(lineId);
+    setOpenCartActionsLineId((current) => current === lineId ? null : lineId);
+  };
+
+  const handleCartItemPointerDown = (lineId: string, event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType !== "touch") return;
+    const now = Date.now();
+    const previousTap = lastCartItemTapRef.current;
+    if (previousTap?.lineId === lineId && now - previousTap.timestamp <= 450) {
+      lastCartItemTapRef.current = null;
+      lastTouchDoubleTapAtRef.current = now;
+      setSelectedLineId(lineId);
+      setOpenCartActionsLineId((current) => current === lineId ? null : lineId);
+      event.preventDefault();
+      return;
+    }
+    lastCartItemTapRef.current = { lineId, timestamp: now };
+  };
+
+  const handleCartItemDoubleClick = (lineId: string) => {
+    if (Date.now() - lastTouchDoubleTapAtRef.current <= 500) return;
+    revealCartLineActions(lineId);
   };
 
   const removeLine = (lineId: string) => {
     setCart((current) => current.filter((line) => line.id !== lineId));
     setSelectedLineId((current) => current === lineId ? null : current);
+    setOpenCartActionsLineId((current) => current === lineId ? null : current);
     setOrderStatus("New");
   };
 
@@ -1292,12 +1801,18 @@ export default function PosWorkspace() {
     setCart([]);
     setAddedQrOrderKeys(new Set());
     setSelectedLineId(null);
+    setOpenCartActionsLineId(null);
+    setEditingCartLineId(null);
+    setDiningPersonDraft([]);
+    setExtraDiningPersonLimit(0);
     setServiceType("Take Away");
     setSelectedTable("");
     setLocalPaxCount(1);
     setForeignPaxCount(0);
     setPaxDraft({ local: "1", foreign: "0" });
     setDiningSetupInProgress(false);
+    setPendingServiceType(null);
+    serviceSwitchSnapshotRef.current = null;
     setCustomer(EMPTY_CUSTOMER);
     setCustomerDraft(EMPTY_CUSTOMER);
     setSteward(stewards[0]?.id ?? "");
@@ -1339,17 +1854,22 @@ export default function PosWorkspace() {
       return;
     }
 
-    const reference = currentReference;
+    const existingOrder = editingOrderId ? orders.find((order) => order.id === editingOrderId) : undefined;
+    const orderId = editingOrderId ?? `pos-${orderIdSequence}`;
+    const reference = existingOrder?.reference || currentReference;
+    const ticketLines = mergeTicketLines(existingOrder?.lines ?? [], cart);
+    const ticketTotal = ticketLines.reduce((sum, line) => sum + cartLineAmount(line), 0);
+    const ticketItemCount = ticketLines.reduce((sum, line) => sum + line.qty, 0);
     const now = new Date().toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" });
     const savedOrder: PosOrder = {
-      id: editingOrderId ?? `pos-${orderIdSequence}`,
+      id: orderId,
       reference,
       serviceType,
       time: now,
       steward: currentSteward,
-      lines: cart.map((line) => ({ ...line })),
-      total: orderTotal,
-      items: totalItems,
+      lines: ticketLines,
+      total: ticketTotal,
+      items: ticketItemCount,
       status: "Preparing",
       tableContext: serviceType === "Dining" ? selectedTable : "",
       localPax: serviceType === "Dining" ? localPaxCount : 0,
@@ -1357,35 +1877,41 @@ export default function PosWorkspace() {
       customer: { ...customer },
     };
 
-    if (editingOrderId) {
-      setOrders((current) => current.map((order) => order.id === editingOrderId ? savedOrder : order));
-    } else {
-      setOrders((current) => [savedOrder, ...current]);
+    setOrders((current) => current.some((order) => order.id === orderId)
+      ? current.map((order) => order.id === orderId ? savedOrder : order)
+      : [savedOrder, ...current]);
+    if (!editingOrderId) {
       setOrderIdSequence((current) => current + 1);
       if (serviceType === "Take Away") setTakeawaySequence((current) => current + 1);
     }
 
     setOrderServiceFilter(serviceType);
     setOrdersSearch("");
-    setEditingOrderId(null);
-    setEditingReference("");
+    setEditingOrderId(orderId);
+    setEditingReference(reference);
     setCart([]);
     setAddedQrOrderKeys(new Set());
     setSelectedLineId(null);
-    setOrderStatus("New");
-    setActiveSection("orders");
+    setOrderStatus("Preparing");
+    setActiveSection("registration");
+    setOrderPanelTab("current");
     setOrderPanelOpen(false);
     setModal(null);
-    notify(editingOrderId
-      ? `KOT / BOT sent · ${reference} updated in Orders.`
-      : `KOT / BOT sent · ${reference} added to Orders.`);
+    notify(existingOrder
+      ? `KOT / BOT sent · new lines merged into ${reference}.`
+      : `KOT / BOT sent · ${reference} saved in Previous Orders.`);
   };
 
   const addMoreToOrder = (order: PosOrder) => {
+    const orderTableContext = order.tableContext || (order.serviceType === "Dining" ? order.reference : "");
     setEditingOrderId(order.id);
     setEditingReference(order.reference);
     setServiceType(order.serviceType);
-    setSelectedTable(order.tableContext || (order.serviceType === "Dining" ? order.reference : ""));
+    setSelectedTable(orderTableContext);
+    setExtraDiningPersonLimit(maxAssignedPersonNumber(order.lines));
+    setOpenCartActionsLineId(null);
+    setEditingCartLineId(null);
+    setDiningPersonDraft([]);
     setLocalPaxCount(order.localPax);
     setForeignPaxCount(order.foreignPax);
     setPaxDraft({ local: String(order.localPax), foreign: String(order.foreignPax) });
@@ -1398,8 +1924,8 @@ export default function PosWorkspace() {
     setCustomerDraft({ ...order.customer });
     setSteward(order.steward.id);
     setAddedQrOrderKeys(new Set());
-    setCart(order.lines.map((line) => ({ ...line })));
-    setSelectedLineId(order.lines[0]?.id ?? null);
+    setCart([]);
+    setSelectedLineId(null);
     setOrderStatus("New");
     setActiveSection("registration");
     setOrderPanelTab("current");
@@ -1469,7 +1995,7 @@ export default function PosWorkspace() {
     for (const addition of additions) {
       const normalizedRemark = addition.remark.toLocaleLowerCase();
       const existingIndex = nextCart.findIndex((line) =>
-        !line.openItm && !line.isSetMenu
+        !line.openItm && !line.isSetMenu && !line.people?.length
         && line.product.id.toLocaleUpperCase() === addition.product.id.toLocaleUpperCase()
         && line.remark.trim().toLocaleLowerCase() === normalizedRemark
         && Math.abs(line.unitPrice - addition.unitPrice) < 0.005,
@@ -1481,7 +2007,7 @@ export default function PosWorkspace() {
         continue;
       }
 
-      const baseId = `${addition.product.id}::${normalizedRemark || "no-remark"}`;
+      const baseId = regularCartLineId(addition.product.id, addition.remark);
       let lineId = baseId;
       if (nextCart.some((line) => line.id === lineId)) {
         const priceTag = `${baseId}::qr-${addition.unitPrice.toFixed(2)}`;
@@ -1528,6 +2054,7 @@ export default function PosWorkspace() {
       ? "Service Type"
       : "Customer";
   const currentRegistrationLabel = editingOrderId ? "Add More to Order" : "Registration";
+  const customerModalService = pendingServiceType ?? serviceType;
 
   const returnToMenuRoot = () => {
     setCategory("All");
@@ -1543,6 +2070,47 @@ export default function PosWorkspace() {
     setSelectedLevelNumber(index < 0 ? 1 : (nextLevels[index]?.level ?? 0) + 1);
     setSearch("");
   };
+
+  const renderRemarkPickerPanel = (panelId: string) => (
+    <aside
+      className="pos-remark-picker-panel"
+      id={panelId}
+      aria-label="Preset item remarks"
+      ref={remarkPickerPanelRef}
+      onBlurCapture={handleRemarkPickerFocusExit}
+      hidden={!remarkPickerOpen}
+    >
+      <header>
+        <div><strong>Item remark presets</strong><small>{selectedRemarkSuggestionCount} selected · tap to add or remove</small></div>
+      </header>
+      <div className="pos-remark-picker-source"><span aria-hidden="true">●</span> All enabled database presets</div>
+      <label className="pos-remark-picker-search">
+        <span className="pos-sr-only">Search preset remarks</span>
+        <input type="search" value={remarkSearch} onChange={(event) => setRemarkSearch(event.target.value)} placeholder="Search preset remarks" />
+      </label>
+      {remarkSuggestionsLoading ? (
+        <p className="pos-remark-picker-empty">Loading enabled presets…</p>
+      ) : remarkSuggestionsError ? (
+        <p className="pos-remark-picker-empty">{remarkSuggestionsError}</p>
+      ) : !remarkSuggestions.openItem.length ? (
+        <p className="pos-remark-picker-empty">No enabled item remark presets were returned.</p>
+      ) : !visibleRemarkSuggestions.length ? (
+        <p className="pos-remark-picker-empty">No preset remarks match this search.</p>
+      ) : (
+        <div className="pos-remark-picker-list">
+          {visibleRemarkSuggestions.map((suggestion) => {
+            const isSelected = hasRemarkSuggestion(itemRemark, suggestion);
+            return (
+              <button key={suggestion} type="button" className={isSelected ? "is-selected" : ""} aria-pressed={isSelected} onClick={() => setItemRemark((current) => toggleRemarkSuggestion(current, suggestion))}>
+                <span aria-hidden="true">{isSelected ? "✓" : "+"}</span><strong>{suggestion}</strong>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <p className="pos-remark-picker-hint">Selected presets are added to the editable Item Remark field.</p>
+    </aside>
+  );
 
   return (
     <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""}`} ref={pageRef}>
@@ -1700,16 +2268,20 @@ export default function PosWorkspace() {
                     onClick={() => handleProductTap(product)}
                     aria-label={`${product.askForPrice ? "Open Ask for Price editor for" : product.setMenu ? "Open Set Menu editor for" : "Add one"} ${product.name}, ${product.askForPrice ? "ask for price" : money(product.price)}`}
                   >
-                    {product.imageUrl ? <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={28} height={28} unoptimized /> : <span className="pos-food-icon"><Icon name="plate" size={17} /></span>}
-                    <span className="pos-product-name">{product.name}</span>
-                    <span className="pos-product-price">{product.askForPrice ? "Ask for price" : money(product.price)}</span>
+                    <span className="pos-product-image-area" aria-hidden="true">
+                      {product.imageUrl && <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={480} height={180} unoptimized onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                    </span>
+                    <span className="pos-product-content">
+                      <span className="pos-product-name">{product.name}</span>
+                      <span className="pos-product-price">{product.askForPrice ? "Ask for price" : money(product.price)}</span>
+                    </span>
                   </button>
                   <button
                     type="button"
                     className="pos-product-plus"
                     onClick={() => openQuantity(product)}
-                    aria-label={`Quick-add ${product.name}; set quantity and remark, skipping item editors`}
-                    title="Quick-add route: set quantity and item remark; skips Ask for Price and Set Menu editors"
+                    aria-label={`Quick-add ${product.name}; set quantity and remark, with Dining person assignment`}
+                    title="Quick-add: set quantity and item remark; Dining orders can assign this item to people. Skips Ask for Price and Set Menu editors."
                   ><Icon name="plus" size={15} /></button>
                 </div>
               ))
@@ -1736,7 +2308,7 @@ export default function PosWorkspace() {
                 className="pos-footer-button pos-footer-quick pos-options-mobile-trigger"
                 type="button"
                 onClick={(event) => { optionsTriggerRef.current = event.currentTarget; setOptionsOpen(true); }}
-                aria-controls="pos-options-drawer"
+                aria-controls="pos-options-screen"
                 aria-expanded={optionsOpen}
                 aria-haspopup="dialog"
               >Options</button>
@@ -1744,24 +2316,26 @@ export default function PosWorkspace() {
           </footer>
         </section>
 
-        <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={orderPanelTab === "current" ? "Current order" : "Previous order history"}>
+        <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={visibleOrderPanelTab === "current" ? "Current order" : "Previous order history"}>
           <header className="pos-order-header">
             <div className="pos-order-heading-copy">
               <div className="pos-order-tabs" role="tablist" aria-label="Order panel">
-                <button id="pos-current-order-tab" className={`pos-order-tab ${orderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={orderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>Current Order</button>
-                <button id="pos-previous-order-tab" className={`pos-order-tab ${orderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={orderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")}>Previous Order</button>
+                <button id="pos-current-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>Current Order</button>
+                <button id="pos-previous-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")}>Previous Orders</button>
               </div>
-              <div className="pos-order-number">{orderPanelTab === "current" ? currentRegistrationLabel : "Matching order history"}</div>
+              <div className="pos-order-number">{visibleOrderPanelTab === "current" ? currentRegistrationLabel : editingReference ? `Sent ticket · ${editingReference}` : "Matching order history"}</div>
             </div>
             <div className="pos-order-header-right">
-              {orderPanelTab === "current" && <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>}
+              {visibleOrderPanelTab === "current"
+                ? <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>
+                : <span className="pos-order-status is-history">{previousHistoryCount ? `${previousHistoryCount} order${previousHistoryCount === 1 ? "" : "s"}` : "No history"}</span>}
               <button className="pos-icon-button pos-order-close" type="button" onClick={() => setOrderPanelOpen(false)} aria-label="Close order panel">
                 <Icon name="close" size={16} />
               </button>
             </div>
           </header>
 
-          {orderPanelTab === "current" ? (
+          {visibleOrderPanelTab === "current" ? (
           <div className="pos-order-scroll" id="pos-order-panel-content" role="tabpanel" aria-labelledby="pos-current-order-tab">
             <div className="pos-meta-grid">
               <div className="pos-steward-field">
@@ -1816,20 +2390,40 @@ export default function PosWorkspace() {
 
             <div className="pos-cart-table-wrap">
               <table className="pos-cart-table">
-                <thead><tr><th>Item Name</th><th>Qty</th><th>Amount</th><th><span className="pos-sr-only">Remove</span></th></tr></thead>
+                <thead><tr><th>Item Name</th><th>Qty</th><th>Amount</th><th><span className="pos-sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {cart.length === 0 ? (
-                    <tr><td colSpan={4}><div className="pos-empty-cart">No items yet.<br />Tap a menu item to add it.</div></td></tr>
+                    <tr><td colSpan={4}><div className="pos-empty-cart">{editingOrderId ? <>Current Order is ready for new items.<br />Previously sent lines stay in Previous Orders.</> : <>No items yet.<br />Tap a menu item to add it.</>}</div></td></tr>
                   ) : cart.map((line) => (
                     <tr key={line.id} className={selectedLineId === line.id ? "is-selected" : ""}>
-                      <td className="pos-cart-item"><button type="button" onClick={() => setSelectedLineId(line.id)}>
-                        <strong>{cartLineName(line)}</strong>
-                        <small>{line.isSetMenu ? `Set Menu · ${money(line.unitPrice)} per plate` : `${money(line.unitPrice)} each`}</small>
-                        {line.openItm === "Y" && <small className="pos-cart-item-flag">Open Item</small>}
-                        {line.remark && <em>{line.remark}</em>}
-                        {line.comboSelections?.map((selection, index) => <small className="pos-cart-combo-detail" key={`${selection.plate}-${selection.comboTypeCode}-${selection.itemId}-${index}`}>Plate {selection.plate} · {selection.comboTypeName}: {selection.itemName} (+{money(selection.price)})</small>)}
-                        {line.comboRmks?.map((entry) => <em className="pos-cart-combo-remark" key={`plate-note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</em>)}
-                      </button></td>
+                      <td className="pos-cart-item">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLineId(line.id)}
+                          onPointerDown={(event) => handleCartItemPointerDown(line.id, event)}
+                          onDoubleClick={() => handleCartItemDoubleClick(line.id)}
+                          aria-label={`${cartLineName(line)}. Double-click or double-tap to show Edit and Delete.`}
+                          title="Double-click or double-tap to show Edit and Delete"
+                        >
+                          <strong>{cartLineName(line)}</strong>
+                          <small>{line.isSetMenu ? `Set Menu · ${money(line.unitPrice)} per plate` : `${money(line.unitPrice)} each`}</small>
+                          {line.openItm === "Y" && <small className="pos-cart-item-flag">Open Item</small>}
+                          {line.remark && <em>{line.remark}</em>}
+                          {line.comboSelections?.map((selection, index) => <small className="pos-cart-combo-detail" key={`${selection.plate}-${selection.comboTypeCode}-${selection.itemId}-${index}`}>Plate {selection.plate} · {selection.comboTypeName}: {selection.itemName} (+{money(selection.price)})</small>)}
+                          {line.comboRmks?.map((entry) => <em className="pos-cart-combo-remark" key={`plate-note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</em>)}
+                        </button>
+                        {serviceType === "Dining" && line.people?.length ? (
+                          <div className="pos-cart-people" aria-label={`Assigned to ${line.people.join(", ")}`}>
+                            {line.people.map((person) => <span className="pos-cart-person-tag" key={person}>{person}</span>)}
+                          </div>
+                        ) : null}
+                        {openCartActionsLineId === line.id && (
+                          <div className="pos-cart-line-actions">
+                            <button type="button" className="pos-cart-line-edit" onClick={() => openCartLineEditor(line)}>Edit</button>
+                            <button type="button" className="pos-cart-line-delete" onClick={() => removeLine(line.id)}>Delete</button>
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <div className="pos-qty-control">
                           <button type="button" onClick={() => { setSelectedLineId(line.id); changeLineQty(line.id, -1); }} aria-label={`Remove one ${cartLineName(line)}`}>−</button>
@@ -1838,7 +2432,7 @@ export default function PosWorkspace() {
                         </div>
                       </td>
                       <td className="pos-cart-amount">{money(cartLineAmount(line))}</td>
-                      <td><button className="pos-remove-line" type="button" onClick={() => removeLine(line.id)} aria-label={`Remove ${cartLineName(line)}`}><Icon name="trash" size={14} /></button></td>
+                      <td><span className="pos-sr-only">Double-click or double-tap the item name for Edit or Delete.</span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1858,13 +2452,21 @@ export default function PosWorkspace() {
                     <article className="pos-previous-order-card" key={order.id}>
                       <header>
                         <div><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}</small></div>
-                        <b>{money(order.total)}</b>
+                        <div className="pos-previous-order-summary">
+                          <span className={`pos-order-status pos-previous-status is-${order.status.toLocaleLowerCase()}`}>{order.status}</span>
+                          <b>{money(order.total)}</b>
+                        </div>
                       </header>
                       {order.tableContext && <p className="pos-previous-order-context">{order.tableContext}</p>}
                       <div className="pos-previous-order-lines">
-                        {order.lines.map((line) => <div key={line.id}><span>{line.qty}×</span><strong>{cartLineName(line)}</strong><b>{money(cartLineAmount(line))}</b></div>)}
+                        {order.lines.map((line) => (
+                          <div key={line.id}>
+                            <span>{line.qty}×</span>
+                            <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.join(" · ")}</small> : null}</div>
+                            <b>{money(cartLineAmount(line))}</b>
+                          </div>
+                        ))}
                       </div>
-                      <footer>{order.items} item{order.items === 1 ? "" : "s"} · {order.status}</footer>
                     </article>
                   ))}
                 </div>
@@ -1888,10 +2490,9 @@ export default function PosWorkspace() {
             </div>
           )}
 
-          {orderPanelTab === "current" && (
+          {visibleOrderPanelTab === "current" && (
             <footer className="pos-order-actions">
               <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length}>KOT / BOT</button>
-              <button className="pos-order-new" type="button" onClick={() => resetOrder()} disabled={!cart.length}>New Order</button>
             </footer>
           )}
         </aside>
@@ -1902,7 +2503,7 @@ export default function PosWorkspace() {
             type="button"
             onClick={(event) => { optionsTriggerRef.current = event.currentTarget; setOptionsOpen(true); }}
             aria-label="Open POS Options"
-            aria-controls="pos-options-drawer"
+            aria-controls="pos-options-screen"
             aria-expanded={optionsOpen}
             aria-haspopup="dialog"
             title="Options"
@@ -1999,8 +2600,23 @@ export default function PosWorkspace() {
       </section>
       )}
 
+      {modal === "service-confirm" && pendingServiceType === "Take Away" && (
+        <ModalFrame
+          title="Start a fresh Take Away order?"
+          description="Confirming starts a clean order. Cancelling keeps the current service and its items."
+          className="pos-modal-narrow"
+          onClose={cancelServiceSwitch}
+        >
+          <p className="pos-modal-copy">Your current order stays unchanged unless you confirm this service switch.</p>
+          <div className="pos-modal-actions">
+            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={() => { startCleanServiceOrder("Take Away"); notify("Take Away confirmed. A clean order is ready."); }}>Start Take Away</button>
+          </div>
+        </ModalFrame>
+      )}
+
       {modal === "stewards" && (
-        <ModalFrame title="Choose Steward" description="Choose the POS user responsible for this order." className="pos-modal-steward" fullScreen onClose={() => { setDiningSetupInProgress(false); setModal(null); }}>
+        <ModalFrame title="Choose Steward" description="Choose the POS user responsible for this order." className="pos-modal-steward" fullScreen onClose={cancelServiceSwitch}>
           <label className="pos-steward-search">
             <Icon name="search" size={16} />
             <input type="search" value={stewardSearch} onChange={(event) => setStewardSearch(event.target.value)} placeholder="Search by User ID or User Name…" aria-label="Search stewards by User ID or User Name" />
@@ -2033,6 +2649,9 @@ export default function PosWorkspace() {
             ))}
             {!stewardsLoading && !stewardsError && filteredStewards.length === 0 && <div className="pos-steward-empty">No users match that search.</div>}
           </div>
+          <div className="pos-modal-actions">
+            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
+          </div>
         </ModalFrame>
       )}
 
@@ -2041,7 +2660,7 @@ export default function PosWorkspace() {
           title="Dining Pax Details"
           description="Enter local and foreign guest counts separately to complete dining registration."
           className="pos-modal-narrow pos-modal-pax"
-          onClose={() => { setDiningSetupInProgress(false); setModal(null); }}
+          onClose={cancelServiceSwitch}
         >
           <div className="pos-pax-context">
             <span>Table</span><strong>{selectedTable || "Not selected"}</strong>
@@ -2063,8 +2682,8 @@ export default function PosWorkspace() {
           </div>
           <div className="pos-modal-actions">
             {diningSetupInProgress && <button className="pos-button" type="button" onClick={() => setModal("stewards")}>Back to Steward</button>}
-            <button className="pos-button" type="button" onClick={() => { setDiningSetupInProgress(false); setModal(null); }}>Cancel</button>
-            <button className="pos-button pos-button-primary" type="button" onClick={confirmPaxCounts}>Continue to Menu</button>
+            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={confirmPaxCounts}>{pendingServiceType === "Dining" ? "Confirm Dining · Start New Order" : "Continue to Menu"}</button>
           </div>
         </ModalFrame>
       )}
@@ -2160,60 +2779,66 @@ export default function PosWorkspace() {
 
       {modal === "open-item" && selectedProduct && (
         <ModalFrame
-          title="Open Item"
+          title={editingCartLineId ? "Edit Open Item" : "Open Item"}
           description="Set the item description, starting price, portions, and remarks before adding it."
-          className="pos-modal-open-item"
-          onClose={() => setModal(null)}
+          className={`pos-modal-open-item ${remarkPickerOpen ? "is-remark-picker-open" : ""}`}
+          onClose={closeItemEditor}
         >
-          <div className="pos-editor-product-summary">
-            <span>Menu item</span>
-            <strong>{selectedProduct.name}</strong>
-            <small>Starting price: {money(selectedProduct.price)}</small>
-          </div>
-          <div className="pos-open-item-fields">
-            <label className="pos-field">
-              <span>Item name</span>
-              <input autoFocus value={openItemNameDraft} onChange={(event) => setOpenItemNameDraft(event.target.value)} maxLength={120} placeholder="Enter item description" />
-            </label>
-            <label className="pos-field">
-              <span>Price per item</span>
-              <input type="number" min="0" step="0.01" inputMode="decimal" value={openItemPriceDraft} onChange={(event) => setOpenItemPriceDraft(event.target.value)} />
-            </label>
-            <label className="pos-field">
-              <span>Quantity</span>
-              <input type="number" min="1" max="999" step="1" inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} onBlur={() => setQuantity(String(editorQuantity))} />
-            </label>
-          </div>
-          <label className="pos-field pos-editor-remark">
-            <span>Item remarks</span>
-            <textarea rows={3} value={itemRemark} onChange={(event) => setItemRemark(event.target.value)} maxLength={500} placeholder="Add a preparation note or special request" />
-          </label>
-          <div className="pos-remark-suggestions">
-            <div className="pos-remark-suggestions-heading"><strong>Remark suggestions</strong><span>Tap to add or remove</span></div>
-            {remarkSuggestions.openItem.length ? (
-              <div className="pos-remark-suggestion-list">
-                {remarkSuggestions.openItem.map((suggestion) => (
-                  <button key={suggestion} type="button" className={hasRemarkSuggestion(itemRemark, suggestion) ? "is-selected" : ""} aria-pressed={hasRemarkSuggestion(itemRemark, suggestion)} onClick={() => setItemRemark((current) => toggleRemarkSuggestion(current, suggestion))}>{suggestion}</button>
-                ))}
+          <div className={`pos-open-item-editor-layout ${remarkPickerOpen ? "has-remark-picker" : ""}`}>
+            <div className="pos-open-item-editor-main">
+              <div className="pos-editor-product-summary">
+                <span>Menu item</span>
+                <strong>{selectedProduct.name}</strong>
+                <small>Starting price: {money(selectedProduct.price)}</small>
               </div>
-            ) : (
-              <p className="pos-remark-empty">{remarkSuggestionsLoading ? "Loading suggestions…" : remarkSuggestionsError ? "Suggestions are unavailable; you can still enter a custom remark." : "No enabled Open Item suggestions. Enter a custom remark if needed."}</p>
-            )}
+              <div className="pos-open-item-fields">
+                <label className="pos-field">
+                  <span>Item name</span>
+                  <input autoFocus value={openItemNameDraft} onChange={(event) => setOpenItemNameDraft(event.target.value)} maxLength={120} placeholder="Enter item description" />
+                </label>
+                <label className="pos-field">
+                  <span>Price per item</span>
+                  <input type="number" min="0" step="0.01" inputMode="decimal" value={openItemPriceDraft} onChange={(event) => setOpenItemPriceDraft(event.target.value)} />
+                </label>
+                <label className="pos-field">
+                  <span>Quantity</span>
+                  <input type="number" min="1" max="999" step="1" inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} onBlur={() => setQuantity(String(editorQuantity))} />
+                </label>
+              </div>
+              <div className="pos-item-remark-editor pos-open-item-remark-editor">
+                <div className="pos-item-remark-toolbar">
+                  <label htmlFor="pos-open-item-remark">Item remarks <small>Click to show presets · text remains editable</small></label>
+                </div>
+                <textarea
+                  id="pos-open-item-remark"
+                  ref={itemRemarkInputRef}
+                  aria-controls="pos-open-item-remark-picker-panel"
+                  rows={3}
+                  value={itemRemark}
+                  onFocus={() => setRemarkPickerOpen(true)}
+                  onBlur={handleRemarkPickerFocusExit}
+                  onChange={(event) => setItemRemark(event.target.value)}
+                  maxLength={500}
+                  placeholder="Add a preparation note or special request"
+                />
+              </div>
+            </div>
+            {renderRemarkPickerPanel("pos-open-item-remark-picker-panel")}
           </div>
           <div className="pos-editor-total"><span>Line total</span><strong>{money(openItemDraftTotal)}</strong></div>
           <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button>
-            <button className="pos-button pos-button-primary" type="button" onClick={confirmOpenItem}>Add Open Item</button>
+            <button className="pos-button" type="button" onClick={closeItemEditor}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={confirmOpenItem}>{editingCartLineId ? "Save Changes" : "Add Open Item"}</button>
           </div>
         </ModalFrame>
       )}
 
       {modal === "set-menu" && selectedProduct && (
         <ModalFrame
-          title="Set Menu"
+          title={editingCartLineId ? "Edit Set Menu" : "Set Menu"}
           description="Choose optional combo items and add a note to each plate."
           className="pos-modal-set-menu"
-          onClose={() => setModal(null)}
+          onClose={closeItemEditor}
         >
           <div className="pos-set-menu-header">
             <div className="pos-editor-product-summary">
@@ -2268,25 +2893,79 @@ export default function PosWorkspace() {
           </div>
           <div className="pos-editor-total"><span>Set-menu total · {editorPlateCount} plate{editorPlateCount === 1 ? "" : "s"} + selected combos</span><strong>{money(setMenuDraftTotal)}</strong></div>
           <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button>
-            <button className="pos-button pos-button-primary" type="button" onClick={confirmSetMenu}>Add Set Menu</button>
+            <button className="pos-button" type="button" onClick={closeItemEditor}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={confirmSetMenu}>{editingCartLineId ? "Save Changes" : "Add Set Menu"}</button>
           </div>
         </ModalFrame>
       )}
 
       {modal === "quantity" && selectedProduct && (
-        <ModalFrame title="Item Quantity" description="Quick add: set portions and remarks; this skips Ask for Price and Set Menu editors." className="pos-modal-narrow" onClose={() => setModal(null)}>
-          <div className="pos-qty-product">
-            <strong>{selectedProduct.name}</strong><span>Unit price</span><b>{money(selectedProduct.price)}</b>
+        <ModalFrame
+          title={editingCartLineId ? "Edit Item" : "Item Quantity"}
+          description="Set quantity, add editable remarks, and assign diners for Dining orders."
+          className={`pos-modal-item-quantity ${remarkPickerOpen ? "is-remark-picker-open" : ""}`}
+          onClose={closeItemEditor}
+        >
+          <div className={`pos-item-quantity-layout ${remarkPickerOpen ? "has-remark-picker" : ""}`}>
+            <div className="pos-item-quantity-details">
+              <div className="pos-qty-product">
+                <strong>{selectedProduct.name}</strong><span>Unit price</span><b>{money(selectedProduct.price)}</b>
+              </div>
+              <div className="pos-item-remark-editor">
+                <div className="pos-item-remark-toolbar">
+                  <label htmlFor="pos-quick-item-remark">Item Remark <small>Tap or focus to show presets · text remains editable</small></label>
+                </div>
+                <textarea
+                  id="pos-quick-item-remark"
+                  ref={itemRemarkInputRef}
+                  aria-controls="pos-quantity-remark-picker-panel"
+                  rows={3}
+                  value={itemRemark}
+                  onFocus={() => setRemarkPickerOpen(true)}
+                  onBlur={handleRemarkPickerFocusExit}
+                  onChange={(event) => setItemRemark(event.target.value)}
+                  placeholder="Add a preparation note or special request"
+                  maxLength={500}
+                />
+              </div>
+              {serviceType === "Dining" && selectedTable ? (
+                <section className="pos-dining-person-picker" aria-label="Assign item to diners">
+                  <header>
+                    <div><strong>Assign to person(s)</strong><small>Choose one or more diners from this table.</small></div>
+                    <span>{selectedDiningCapacity} seat{selectedDiningCapacity === 1 ? "" : "s"}</span>
+                  </header>
+                  <div className="pos-dining-person-options">
+                    {diningPeople.map((person) => (
+                      <button key={person} type="button" className={diningPersonDraft.includes(person) ? "is-selected" : ""} aria-pressed={diningPersonDraft.includes(person)} onClick={() => toggleDiningPerson(person)}>{person}</button>
+                    ))}
+                    <button className="pos-dining-person-add" type="button" onClick={addExtraDiningPerson} disabled={diningPeopleLimit >= 99} aria-label={`Add a person beyond table capacity${diningPeopleLimit < 99 ? `, P${diningPeopleLimit + 1}` : ""}`} title={diningPeopleLimit < 99 ? `Add P${diningPeopleLimit + 1} beyond capacity` : "Person limit reached"}>+</button>
+                  </div>
+                  <div className="pos-dining-assigned-summary"><span>Assigned to</span><strong>{diningPersonDraft.length ? diningPersonDraft.join(" · ") : "No person selected"}</strong></div>
+                  {tableConfigurationError && <p className="pos-table-capacity-note">Live capacity could not be loaded; the POS floor-plan chair count is being used.</p>}
+                </section>
+              ) : serviceType === "Dining" ? (
+                <p className="pos-dining-assignment-note">Select a dining table to enable person assignment.</p>
+              ) : (
+                <p className="pos-dining-assignment-note">Person assignment is available for Dining orders only.</p>
+              )}
+            </div>
+            <aside className="pos-item-quantity-controls" aria-label="Quantity controls">
+              <div className="pos-qty-control-heading"><span>Quantity</span><small>Tap a number or adjust</small></div>
+              <div className="pos-qty-adjust-row">
+                <button type="button" onClick={() => stepQuantity(-1)} aria-label="Decrease quantity">−</button>
+                <div className="pos-qty-display" aria-live="polite">{quantity}</div>
+                <button type="button" onClick={() => stepQuantity(1)} aria-label="Increase quantity">+</button>
+              </div>
+              <div className="pos-numpad">
+                {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((key) => (
+                  <button key={key} className={key === "Clear" ? "is-clear" : ""} type="button" onClick={() => handleNumpad(key)}>{key}</button>
+                ))}
+              </div>
+              <div className="pos-item-quantity-total"><span>Line total</span><strong>{money(selectedProduct.price * editorQuantity)}</strong></div>
+            </aside>
+            {renderRemarkPickerPanel("pos-quantity-remark-picker-panel")}
           </div>
-          <div className="pos-qty-display" aria-live="polite">{quantity}</div>
-          <label className="pos-field pos-item-remark"><span>Item Remark</span><textarea rows={2} value={itemRemark} onChange={(event) => setItemRemark(event.target.value)} placeholder="e.g. No onions, sauce on the side" maxLength={160} /></label>
-          <div className="pos-numpad">
-            {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((key) => (
-              <button key={key} className={key === "Clear" ? "is-clear" : ""} type="button" onClick={() => handleNumpad(key)}>{key}</button>
-            ))}
-          </div>
-          <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={confirmQuantity}>Add to Order</button></div>
+          <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={closeItemEditor}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={confirmQuantity}>{editingCartLineId ? "Save Changes" : "Add to Order"}</button></div>
         </ModalFrame>
       )}
 
@@ -2296,7 +2975,7 @@ export default function PosWorkspace() {
           description="Choose an available table from its position in the dining area."
           className="pos-modal-floorplan"
           fullScreen
-          onClose={() => { setDiningSetupInProgress(false); setModal(null); }}
+          onClose={cancelServiceSwitch}
         >
           <div className="pos-floorplan-toolbar">
             <div className="pos-area-tabs" role="tablist" aria-label="Dining areas">
@@ -2317,7 +2996,7 @@ export default function PosWorkspace() {
             <span><b>{currentArea.count}</b> tables</span>
             <span><i className="pos-floorplan-status-dot is-available" />{currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number)).length} available</span>
             <span><i className="pos-floorplan-status-dot is-occupied" />{currentArea.occupied.length} occupied</span>
-            <span>{currentArea.layout.reduce((sum, table) => sum + table.chairs, 0)} chairs</span>
+            <span>{currentAreaTotalSeatingCapacity} seats</span>
             <strong>{currentArea.shape}</strong>
           </div>
 
@@ -2331,17 +3010,18 @@ export default function PosWorkspace() {
                 {visibleMapTables.map((table) => {
                   const occupied = currentArea.occupied.includes(table.number);
                   const selected = selectedMapTable === table.number;
+                  const seatCapacity = capacityForMapTable(areaName, table);
                   return (
                     <div key={`${areaName}-${table.number}`} className={`pos-floor-table ${selected ? "is-selected" : ""}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
-                      {Array.from({ length: table.chairs }, (_, seatIndex) => {
-                        const angle = -90 + (360 / table.chairs) * seatIndex;
+                      {Array.from({ length: seatCapacity }, (_, seatIndex) => {
+                        const angle = -90 + (360 / Math.max(1, seatCapacity)) * seatIndex;
                         const radians = angle * Math.PI / 180;
                         const left = 50 + Math.cos(radians) * 42;
                         const top = 50 + Math.sin(radians) * 42;
                         return <span key={seatIndex} className="pos-floorplan-chair" aria-hidden="true" style={{ left: `${left}%`, top: `${top}%`, transform: `translate(-50%, -50%) rotate(${angle + 90}deg)` }} />;
                       })}
-                      <button className="pos-floor-table-button" type="button" data-status={occupied ? "occupied" : "available"} aria-pressed={selected} aria-label={`${tableLabel(table.number)}, ${table.chairs} chairs, ${occupied ? "occupied" : "available"}`} onClick={() => setSelectedMapTable(table.number)}>
-                        <strong>{tableLabel(table.number)}</strong><small>{table.chairs} chairs</small>
+                      <button className="pos-floor-table-button" type="button" data-status={occupied ? "occupied" : "available"} aria-pressed={selected} aria-label={`${tableLabel(table.number)}, seating capacity ${seatCapacity}, ${occupied ? "occupied" : "available"}`} onClick={() => setSelectedMapTable(table.number)}>
+                        <strong>{tableLabel(table.number)}</strong><small>{seatCapacity} seats</small>
                       </button>
                     </div>
                   );
@@ -2365,11 +3045,11 @@ export default function PosWorkspace() {
                   <dl className="pos-floorplan-detail-list">
                     <div><dt>Area</dt><dd>{areaName}</dd></div>
                     <div><dt>Table shape</dt><dd>{tableShapeLabel(selectedMapTableData.shape)}</dd></div>
-                    <div><dt>Chairs</dt><dd>{selectedMapTableData.chairs}</dd></div>
+                    <div><dt>Seating capacity</dt><dd>{selectedMapTableCapacity}</dd></div>
                     <div><dt>Position</dt><dd>{selectedMapTableData.x}%, {selectedMapTableData.y}%</dd></div>
                   </dl>
                   <div className="pos-floorplan-detail-shape" aria-hidden="true">
-                    <div className={`pos-floorplan-mini-table is-${selectedMapTableData.shape}`}><strong>{tableLabel(selectedMapTableData.number)}</strong><small>{selectedMapTableData.chairs} chairs</small></div>
+                    <div className={`pos-floorplan-mini-table is-${selectedMapTableData.shape}`}><strong>{tableLabel(selectedMapTableData.number)}</strong><small>{selectedMapTableCapacity} seats</small></div>
                   </div>
                 </>
               ) : <p className="pos-floorplan-no-selection">Select a table to see its layout details.</p>}
@@ -2377,25 +3057,35 @@ export default function PosWorkspace() {
           </div>
 
           <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={() => { setDiningSetupInProgress(false); setModal(null); }}>Cancel</button>
+            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
             <button className="pos-button pos-button-primary" type="button" disabled={!selectedMapTableData || selectedMapTableIsOccupied} onClick={confirmTableSelection}>{selectedMapTableData ? `Select ${tableLabel(selectedMapTableData.number)}` : "Select Table"}</button>
           </div>
         </ModalFrame>
       )}
 
       {modal === "customer" && (
-        <ModalFrame title={serviceType === "Pick Up" ? "Pick Up Order" : serviceType === "Delivery" ? "Delivery Order" : "Customer Details"} description={serviceType === "Pick Up" || serviceType === "Delivery" ? "Enter contact details and review previous orders." : "Add optional customer details to this order."} className="pos-modal-wide pos-modal-customer" fullScreen onClose={() => setModal(null)}>
+        <ModalFrame
+          title={customerModalService === "Pick Up" ? "Pick Up Order" : customerModalService === "Delivery" ? "Delivery Order" : "Customer Details"}
+          description={pendingServiceType
+            ? `Confirming starts a clean ${pendingServiceType} order. Cancelling keeps ${serviceType} and its current order.`
+            : customerModalService === "Pick Up" || customerModalService === "Delivery"
+              ? "Enter contact details and review previous orders."
+              : "Add optional customer details to this order."}
+          className="pos-modal-wide pos-modal-customer"
+          fullScreen
+          onClose={pendingServiceType ? cancelServiceSwitch : () => setModal(null)}
+        >
           <form className="pos-customer-form" onSubmit={saveCustomer}>
             <div className="pos-customer-layout">
               <section className="pos-form-card">
                 <div className="pos-form-two">
-                  <label className="pos-field"><span>Contact Number {serviceType === "Pick Up" || serviceType === "Delivery" ? "*" : "(optional)"}</span><input required={serviceType === "Pick Up" || serviceType === "Delivery"} inputMode="tel" value={customerDraft.phone} onChange={(event) => setCustomerDraft((value) => ({ ...value, phone: event.target.value }))} placeholder="077 123 4567" /></label>
+                  <label className="pos-field"><span>Contact Number {customerModalService === "Pick Up" || customerModalService === "Delivery" ? "*" : "(optional)"}</span><input required={customerModalService === "Pick Up" || customerModalService === "Delivery"} inputMode="tel" value={customerDraft.phone} onChange={(event) => setCustomerDraft((value) => ({ ...value, phone: event.target.value }))} placeholder="077 123 4567" /></label>
                   <label className="pos-field"><span>Name</span><input value={customerDraft.name} onChange={(event) => setCustomerDraft((value) => ({ ...value, name: event.target.value }))} placeholder="Customer name" /></label>
                 </div>
-                {serviceType === "Delivery" && <label className="pos-field"><span>Delivery Address *</span><input required value={customerDraft.address} onChange={(event) => setCustomerDraft((value) => ({ ...value, address: event.target.value }))} placeholder="Street, area and landmark" /></label>}
-                <label className="pos-field"><span>{serviceType} Remarks</span><textarea rows={2} value={customerDraft.remarks} onChange={(event) => setCustomerDraft((value) => ({ ...value, remarks: event.target.value }))} placeholder="Order notes" /></label>
+                {customerModalService === "Delivery" && <label className="pos-field"><span>Delivery Address *</span><input required value={customerDraft.address} onChange={(event) => setCustomerDraft((value) => ({ ...value, address: event.target.value }))} placeholder="Street, area and landmark" /></label>}
+                <label className="pos-field"><span>{customerModalService} Remarks</span><textarea rows={2} value={customerDraft.remarks} onChange={(event) => setCustomerDraft((value) => ({ ...value, remarks: event.target.value }))} placeholder="Order notes" /></label>
                 <div className="pos-form-two">
-                  <label className="pos-field"><span>{serviceType} Time</span><input type="time" value={customerDraft.time} onChange={(event) => setCustomerDraft((value) => ({ ...value, time: event.target.value }))} /></label>
+                  <label className="pos-field"><span>{customerModalService} Time</span><input type="time" value={customerDraft.time} onChange={(event) => setCustomerDraft((value) => ({ ...value, time: event.target.value }))} /></label>
                   <label className="pos-field"><span>Customer Remarks</span><input value={customerDraft.customerRemarks} onChange={(event) => setCustomerDraft((value) => ({ ...value, customerRemarks: event.target.value }))} placeholder="Optional" /></label>
                 </div>
                 <div className="pos-behaviour-label">Customer Behaviour</div>
@@ -2412,39 +3102,32 @@ export default function PosWorkspace() {
                 <p className="pos-history-hint">Enter a contact number to check previous orders.</p>
               </section>
             </div>
-            <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button><button className="pos-button" type="button" onClick={() => { setCustomerDraft(EMPTY_CUSTOMER); }}>Reset</button><button className="pos-button pos-button-primary" type="submit">Save &amp; Return to Menu</button></div>
+            <div className="pos-modal-actions">
+              <button className="pos-button" type="button" onClick={pendingServiceType ? cancelServiceSwitch : () => setModal(null)}>Cancel</button>
+              <button className="pos-button" type="button" onClick={() => { setCustomerDraft(EMPTY_CUSTOMER); }}>Reset</button>
+              <button className="pos-button pos-button-primary" type="submit">{pendingServiceType ? `Confirm ${pendingServiceType} · Start New Order` : "Save &amp; Return to Menu"}</button>
+            </div>
           </form>
         </ModalFrame>
       )}
 
-      <div
-        className={`pos-options-backdrop ${optionsOpen ? "is-open" : ""}`}
-        aria-hidden="true"
-        onClick={() => setOptionsOpen(false)}
-      />
-      <aside
-        id="pos-options-drawer"
-        className={`pos-options-drawer ${optionsOpen ? "is-open" : ""}`}
+      <section
+        id="pos-options-screen"
+        className={`pos-options-screen ${optionsOpen ? "is-open" : ""}`}
         role="dialog"
-        aria-modal="true"
+        aria-modal={optionsOpen}
         aria-labelledby="pos-options-title"
         aria-hidden={!optionsOpen}
       >
-        <header className="pos-options-head">
-          <div>
-            <div className="pos-options-eyebrow">MILA MIRISSA · POS CONTROLS</div>
-            <h2 id="pos-options-title">Options</h2>
-            <p>Order tools and terminal controls</p>
+        <aside className="pos-options-rail">
+          <div className="pos-options-brand">
+            <span className="pos-options-brand-seal" aria-hidden="true">M</span>
+            <span>Mila Mirissa<small>Point of Sale</small></span>
           </div>
-          <button
-            ref={optionsCloseRef}
-            className="pos-options-close"
-            type="button"
-            onClick={() => setOptionsOpen(false)}
-            aria-label="Close options"
-          ><Icon name="close" size={15} /></button>
-        </header>
-        <div className="pos-options-content">
+          <div className="pos-options-rail-heading">
+            <h2 id="pos-options-title">Options</h2>
+            <p>Order tools and terminal controls, all in one place.</p>
+          </div>
           <div className="pos-options-keyboard-setting">
             <div className="pos-options-keyboard-copy">
               <span className="pos-options-keyboard-icon" aria-hidden="true">⌨</span>
@@ -2463,37 +3146,63 @@ export default function PosWorkspace() {
               <span className="pos-options-switch-state">{onScreenKeyboardEnabled ? "ON" : "OFF"}</span>
             </button>
           </div>
-          <div className="pos-options-content-title"><span>Controls</span><span>15 actions</span></div>
-          <div className="pos-options-action-grid">
-            {POS_OPTION_ACTIONS.map((action) => (
-              <button
-                className="pos-options-action"
-                key={action.label}
-                type="button"
-                onClick={() => {
-                  if (action.label === "Table Configuration") {
-                    setOptionsOpen(false);
-                    router.push("/pos/table-configuration");
-                    return;
-                  }
-                  notify(`${action.label} is not connected yet.`);
-                }}
-                title={action.label === "Table Configuration" ? "Open the full-screen floor layout editor" : `${action.label} is not connected yet`}
-              >
-                <span className="pos-options-action-icon" aria-hidden="true">{action.icon}</span>
-                <span className="pos-options-action-label">{action.label}</span>
-                <span className="pos-options-action-arrow" aria-hidden="true">›</span>
+          <div className="pos-options-navigation">
+            <button ref={optionsCloseRef} className="pos-options-back" type="button" onClick={() => setOptionsOpen(false)}>
+              <span aria-hidden="true">←</span> Back to POS
+            </button>
+            <button className="pos-options-cancel" type="button" onClick={() => setOptionsOpen(false)}>Cancel</button>
+          </div>
+        </aside>
+
+        <main className="pos-options-main">
+          <header className="pos-options-main-head">
+            <div>
+              <div className="pos-options-eyebrow">MILA MIRISSA · POS CONTROLS</div>
+              <p>Choose an action for this terminal.</p>
+            </div>
+            <div className="pos-options-main-head-actions">
+              <span className="pos-options-total">{POS_OPTION_ACTION_COUNT} actions</span>
+              <button className="pos-options-close" type="button" onClick={() => setOptionsOpen(false)} aria-label="Return to Point of Sale" title="Return to Point of Sale">
+                <Icon name="close" size={15} />
               </button>
+            </div>
+          </header>
+          <div className="pos-options-groups">
+            {POS_OPTION_GROUPS.map((group) => (
+              <section className={`pos-options-group is-${group.tone}`} key={group.title}>
+                <header className="pos-options-group-head">
+                  <h3>{group.title}</h3>
+                  <span>{group.actions.length} actions</span>
+                </header>
+                <div className="pos-options-action-grid">
+                  {group.actions.map((action) => (
+                    <button
+                      className="pos-options-action"
+                      key={action.label}
+                      type="button"
+                      onClick={() => {
+                        if (action.label === "Table Configuration") {
+                          setOptionsOpen(false);
+                          router.push("/pos/table-configuration");
+                          return;
+                        }
+                        notify(`${action.label} is not connected yet.`);
+                      }}
+                      title={action.label === "Table Configuration" ? "Open the full-screen floor layout editor" : `${action.label} is not connected yet`}
+                    >
+                      <span className="pos-options-action-icon" aria-hidden="true">{action.icon}</span>
+                      <span className="pos-options-action-label"><strong>{action.label}</strong><small>{action.description}</small></span>
+                      <span className="pos-options-action-arrow" aria-hidden="true">›</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
             ))}
           </div>
-        </div>
-        <footer className="pos-options-footer">
-          <span>Mila Mirissa · Point of Sale</span>
-          <button type="button" onClick={() => setOptionsOpen(false)}><span aria-hidden="true">×</span> Cancel</button>
-        </footer>
-      </aside>
+        </main>
+      </section>
 
-      {onScreenKeyboardEnabled && keyboardTarget?.isConnected && (
+      {onScreenKeyboardEnabled && keyboardTarget?.isConnected && !optionsOpen && (
         <TouchKeyboard
           mode={getTouchKeyboardMode(keyboardTarget)}
           multiline={keyboardTarget instanceof HTMLTextAreaElement}

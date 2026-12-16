@@ -13,7 +13,8 @@ function safeCssColor(value: unknown, index: number): string {
   return ["#A95B3D", "#4E7890", "#71834F", "#906A9E", "#B07A35"][index % 5];
 }
 
-const ENABLED_SQL = "UPPER(LTRIM(RTRIM(CONVERT(nvarchar(12), ISNULL([Enable], 0))))) IN ('1', 'Y', 'YES', 'TRUE', 'T')";
+const ENABLED_SQL = `UPPER(LTRIM(RTRIM(CONVERT(nvarchar(20), ISNULL([Enable], 0)))))
+  IN ('1', 'Y', 'YES', 'TRUE', 'T', 'ON', 'ENABLE', 'ENABLED')`;
 
 /** Uses the confirmed dbo.Tbl_ComboTypes schema supplied for this POS. */
 export async function getPosComboTypes(): Promise<PosComboType[]> {
@@ -42,17 +43,19 @@ export async function getPosComboTypes(): Promise<PosComboType[]> {
   });
 }
 
-async function loadOrderDescriptionSuggestions(comboOnly: boolean): Promise<string[]> {
+async function loadOrderDescriptionSuggestions(comboOnly: boolean | null): Promise<string[]> {
   const pool = await getPool();
   const request = pool.request();
-  request.input("comboOnly", comboOnly ? 1 : 0);
-  const comboOnlySql = "CASE WHEN UPPER(LTRIM(RTRIM(CONVERT(nvarchar(12), ISNULL([ComboOnly], 0))))) IN ('1', 'Y', 'YES', 'TRUE', 'T') THEN 1 ELSE 0 END";
+  if (comboOnly !== null) request.input("comboOnly", comboOnly ? 1 : 0);
+  const comboOnlySql = `CASE WHEN UPPER(LTRIM(RTRIM(CONVERT(nvarchar(20), ISNULL([ComboOnly], 0)))))
+    IN ('1', 'Y', 'YES', 'TRUE', 'T', 'ON', 'ENABLE', 'ENABLED') THEN 1 ELSE 0 END`;
+  const comboFilter = comboOnly === null ? "" : `AND ${comboOnlySql} = @comboOnly`;
   const result = await request.query(`
     SELECT TOP (100)
       LTRIM(RTRIM(CONVERT(nvarchar(500), [DESCRIPTIONS]))) AS Description
-    FROM dbo.Tbl_OrderDescriptions WITH (NOLOCK)
+    FROM [MMRESTAURANTNEW].[dbo].[Tbl_OrderDescriptions] WITH (NOLOCK)
     WHERE ${ENABLED_SQL}
-      AND ${comboOnlySql} = @comboOnly
+      ${comboFilter}
       AND NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(500), [DESCRIPTIONS]))), '') IS NOT NULL
     ORDER BY [OrderDesID];
   `);
@@ -66,12 +69,12 @@ async function loadOrderDescriptionSuggestions(comboOnly: boolean): Promise<stri
   });
 }
 
-/** Uses confirmed dbo.Tbl_OrderDescriptions columns. ComboOnly=0 is for
- * Open Item remarks; ComboOnly=1 is for per-plate combo notes. */
+/** Reads all enabled presets for general item remarks; ComboOnly=1 presets
+ * are also supplied separately for per-plate combo notes. */
 export async function getPosOrderDescriptionSuggestions(): Promise<{ openItem: string[]; combo: string[] }> {
   if (!isDbConfigured()) throw new Error("ORDER_DESCRIPTIONS_DB_UNAVAILABLE");
   const [openItem, combo] = await Promise.all([
-    loadOrderDescriptionSuggestions(false),
+    loadOrderDescriptionSuggestions(null),
     loadOrderDescriptionSuggestions(true),
   ]);
   return { openItem, combo };
