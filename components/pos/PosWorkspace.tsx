@@ -9,6 +9,7 @@ import type { LiveOrder } from "@/lib/orderService";
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
+type OrderPanelTab = "current" | "previous";
 type OrderStatus = "Preparing" | "Ready" | "Completed";
 type Product = PosMenuItem;
 type ComboSelection = {
@@ -93,10 +94,10 @@ const EMPTY_CUSTOMER: CustomerDetails = {
 const CATEGORY_FILTERS = [
   { value: "All", label: "All Items" },
   { value: "Beverage", label: "Beverage" },
+  { value: "FastMoving", label: "Fast Moving Items" },
   { value: "Food", label: "Food" },
   { value: "Other", label: "Other" },
   { value: "Siga", label: "Siga" },
-  { value: "FastMoving", label: "Fast Moving Items" },
 ] as const;
 type CategoryFilter = (typeof CATEGORY_FILTERS)[number]["value"];
 
@@ -477,6 +478,7 @@ export default function PosWorkspace() {
   const [modal, setModal] = useState<ModalName>(null);
   const [toast, setToast] = useState("");
   const [orderPanelOpen, setOrderPanelOpen] = useState(false);
+  const [orderPanelTab, setOrderPanelTab] = useState<OrderPanelTab>("current");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [onScreenKeyboardEnabled, setOnScreenKeyboardEnabled] = useState(false);
   const [keyboardTarget, setKeyboardTarget] = useState<TouchKeyboardField | null>(null);
@@ -739,6 +741,7 @@ export default function PosWorkspace() {
     ? selectedLevelNumber
     : availableLevelNumbers[0] ?? selectedLevelNumber;
   const levelOptions = useMemo(() => {
+    if (activeCategory === "FastMoving") return [];
     const groups = new Map<string, MenuLevelNode>();
     for (const item of pathItems) {
       const level = item.levels.find((entry) => entry.level === activeLevelNumber);
@@ -750,17 +753,18 @@ export default function PosWorkspace() {
     return Array.from(groups.values()).sort((left, right) =>
       compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }),
     );
-  }, [activeLevelNumber, pathItems, selectedLevels]);
+  }, [activeCategory, activeLevelNumber, pathItems, selectedLevels]);
   const currentViewDepth = Math.max(
     activeLevelNumber - 1,
     selectedLevels[selectedLevels.length - 1]?.level ?? 0,
   );
   const visibleProducts = useMemo(() => {
+    if (activeCategory === "FastMoving") return pathItems;
     if (levelOptions.length) return [];
     return pathItems
       .filter((item) => !item.levels.some((level) => level.level > currentViewDepth))
       .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }));
-  }, [currentViewDepth, levelOptions.length, pathItems]);
+  }, [activeCategory, currentViewDepth, levelOptions.length, pathItems]);
   const comboGroups = useMemo<ComboTypeGroup[]>(() => {
     const itemsByType = new Map<string, Map<string, Product>>();
     for (const item of menuItems) {
@@ -844,6 +848,16 @@ export default function PosWorkspace() {
     "Pick Up": orders.filter((order) => order.serviceType === "Pick Up").length,
     Delivery: orders.filter((order) => order.serviceType === "Delivery").length,
   }), [orders]);
+  const currentCustomerDigits = customer.phone.replace(/\D/g, "");
+  const previousOrders = useMemo(() => orders.filter((order) => {
+    if (order.id === editingOrderId) return false;
+    if (serviceType === "Dining" && selectedTable) {
+      return order.serviceType === "Dining" && order.tableContext === selectedTable;
+    }
+    if (!currentCustomerDigits) return false;
+    return order.customer.phone.replace(/\D/g, "") === currentCustomerDigits;
+  }), [currentCustomerDigits, editingOrderId, orders, selectedTable, serviceType]);
+  const showSamplePreviousHistory = currentCustomerDigits.length >= 9 && currentCustomerDigits.endsWith("1234567");
   const qrIndicatorStatus = qrOrdersLoading && qrOrders.length === 0
     ? "Checking…"
     : qrOrdersError && qrOrders.length === 0
@@ -1162,6 +1176,7 @@ export default function PosWorkspace() {
     setServiceType(type);
     setOrderStatus("New");
     setActiveSection("registration");
+    setOrderPanelTab("current");
     setOrderPanelOpen(false);
     if (type === "Dining") {
       openTablePicker(TABLE_AREAS[0].name, true);
@@ -1183,14 +1198,18 @@ export default function PosWorkspace() {
     setModal("pax");
   };
 
+  const openCustomerDetails = () => {
+    setActiveSection("registration");
+    setOrderPanelOpen(false);
+    setCustomerDraft({ ...customer });
+    setModal("customer");
+  };
+
   const openCurrentContext = () => {
     if (serviceType === "Dining") {
       openTablePicker(areaName, true);
     } else if (serviceType === "Pick Up" || serviceType === "Delivery") {
-      setActiveSection("registration");
-      setOrderPanelOpen(false);
-      setCustomerDraft({ ...customer });
-      setModal("customer");
+      openCustomerDetails();
     } else {
       notify("This order is set to Take Away.");
     }
@@ -1199,7 +1218,8 @@ export default function PosWorkspace() {
   const saveCustomer = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const digits = customerDraft.phone.replace(/\D/g, "");
-    if (digits.length < 9) {
+    const requiresContact = serviceType === "Pick Up" || serviceType === "Delivery";
+    if ((requiresContact || digits.length > 0) && digits.length < 9) {
       notify("Enter a valid contact number.");
       return;
     }
@@ -1210,7 +1230,7 @@ export default function PosWorkspace() {
     const savedCustomer = {
       ...customerDraft,
       phone: customerDraft.phone.trim(),
-      name: customerDraft.name.trim() || "Customer",
+      name: customerDraft.name.trim() || (requiresContact || digits.length > 0 ? "Customer" : ""),
       address: customerDraft.address.trim(),
     };
     setCustomer(savedCustomer);
@@ -1284,21 +1304,10 @@ export default function PosWorkspace() {
     setEditingOrderId(null);
     setEditingReference("");
     setOrderStatus("New");
+    setOrderPanelTab("current");
     setOrderPanelOpen(false);
     setItemRemark("");
     if (showMessage) notify("A new order is ready.");
-  };
-
-  const clearAndReturnToStart = () => {
-    resetOrder(false);
-    setActiveSection("registration");
-    setCategory("All");
-    setSearch("");
-    setSelectedLevels([]);
-    setSelectedLevelNumber(1);
-    setSelectedProduct(null);
-    setModal(null);
-    notify("Current order cleared. POS is back at the start.");
   };
 
   const sendKitchenTicket = () => {
@@ -1393,6 +1402,7 @@ export default function PosWorkspace() {
     setSelectedLineId(order.lines[0]?.id ?? null);
     setOrderStatus("New");
     setActiveSection("registration");
+    setOrderPanelTab("current");
     setOrderPanelOpen(false);
     setModal(null);
     notify(`Add more items to ${order.reference}.`);
@@ -1492,6 +1502,7 @@ export default function PosWorkspace() {
     setAddedQrOrderKeys((current) => new Set(current).add(qrOrderKey(order)));
     setModal(null);
     setActiveSection("registration");
+    setOrderPanelTab("current");
     setOrderPanelOpen(true);
     notify(`${additions.length} item line${additions.length === 1 ? "" : "s"} from ${order.invoiceNo} added. Existing cart items were kept.`);
   };
@@ -1531,30 +1542,6 @@ export default function PosWorkspace() {
     setSelectedLevels(nextLevels);
     setSelectedLevelNumber(index < 0 ? 1 : (nextLevels[index]?.level ?? 0) + 1);
     setSearch("");
-  };
-
-  const addBack = () => {
-    if (search) {
-      setSearch("");
-      return;
-    }
-    if (selectedLevels.length) {
-      const lastSelectedLevel = selectedLevels[selectedLevels.length - 1];
-      setSelectedLevels((current) => current.slice(0, -1));
-      setSelectedLevelNumber(lastSelectedLevel.level);
-      return;
-    }
-    if (activeLevelNumber > 1) {
-      const previousLevels = availableLevelNumbers.filter((levelNumber) => levelNumber < activeLevelNumber);
-      setSelectedLevelNumber(previousLevels[previousLevels.length - 1] ?? availableLevelNumbers[0] ?? 1);
-      return;
-    }
-    if (activeCategory !== "All") {
-      setCategory("All");
-      setSelectedLevelNumber(1);
-      return;
-    }
-    notify("You are already at the main menu.");
   };
 
   return (
@@ -1739,14 +1726,8 @@ export default function PosWorkspace() {
 
           <footer className="pos-menu-footer">
             <div className="pos-footer-main-actions">
-              <button className="pos-footer-button pos-footer-back" type="button" onClick={addBack}>
-                <Icon name="arrow" size={15} /> Back
-              </button>
               <button className="pos-footer-button pos-footer-home" type="button" onClick={returnToMenuRoot} title="Return to the menu root without changing the current order">
                 <Icon name="home" size={14} /> Home
-              </button>
-              <button className="pos-footer-button pos-footer-clear" type="button" onClick={clearAndReturnToStart}>
-                <Icon name="trash" size={14} /> Clear
               </button>
             </div>
             <span className="pos-footer-spacer" aria-hidden="true" />
@@ -1760,44 +1741,55 @@ export default function PosWorkspace() {
                 aria-haspopup="dialog"
               >Options</button>
             </div>
-            <button className="pos-footer-button pos-footer-pay" type="button" disabled aria-disabled="true" aria-label="Pay" title="Payment is not wired yet">
-              Pay
-            </button>
           </footer>
         </section>
 
-        <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label="Current order">
+        <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={orderPanelTab === "current" ? "Current order" : "Previous order history"}>
           <header className="pos-order-header">
-            <div>
-              <div className="pos-order-title">Current Order</div>
-              <div className="pos-order-number">{currentRegistrationLabel}</div>
+            <div className="pos-order-heading-copy">
+              <div className="pos-order-tabs" role="tablist" aria-label="Order panel">
+                <button id="pos-current-order-tab" className={`pos-order-tab ${orderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={orderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>Current Order</button>
+                <button id="pos-previous-order-tab" className={`pos-order-tab ${orderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={orderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")}>Previous Order</button>
+              </div>
+              <div className="pos-order-number">{orderPanelTab === "current" ? currentRegistrationLabel : "Matching order history"}</div>
             </div>
             <div className="pos-order-header-right">
-              <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>
-              <button className="pos-icon-button pos-order-close" type="button" onClick={() => setOrderPanelOpen(false)} aria-label="Close current order">
+              {orderPanelTab === "current" && <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>}
+              <button className="pos-icon-button pos-order-close" type="button" onClick={() => setOrderPanelOpen(false)} aria-label="Close order panel">
                 <Icon name="close" size={16} />
               </button>
             </div>
           </header>
 
-          <div className="pos-order-scroll">
+          {orderPanelTab === "current" ? (
+          <div className="pos-order-scroll" id="pos-order-panel-content" role="tabpanel" aria-labelledby="pos-current-order-tab">
             <div className="pos-meta-grid">
               <div className="pos-steward-field">
-                <span className="pos-steward-field-label">User Name</span>
+                <span className="pos-steward-field-label">Steward</span>
                 <button className="pos-steward-trigger" type="button" onClick={openStewardPicker} aria-haspopup="dialog" aria-controls="pos-modal-title">
                   <StewardAvatar person={currentSteward} />
                   <span className="pos-steward-trigger-copy"><strong>{currentSteward?.name ?? (stewardsLoading ? "Loading stewards…" : "Select steward")}</strong><small>{currentSteward ? `User ID: ${currentSteward.id}` : stewardsError || "No steward selected"}</small></span>
                   <span className="pos-steward-chevron" aria-hidden="true">⌄</span>
                 </button>
               </div>
+              <div className="pos-customer-field">
+                <span className="pos-steward-field-label">Customer</span>
+                <button className="pos-steward-trigger pos-customer-trigger" type="button" onClick={openCustomerDetails} aria-haspopup="dialog" aria-controls="pos-modal-title" aria-label={customer.name ? `Edit customer ${customer.name}` : "Add customer details"}>
+                  <span className="pos-customer-avatar" aria-hidden="true">{customer.name.trim() ? customer.name.trim().slice(0, 1).toLocaleUpperCase() : <Icon name="plus" size={15} />}</span>
+                  <span className="pos-steward-trigger-copy"><strong>{customer.name || "Add customer"}</strong><small>{customer.phone || "Customer details"}</small></span>
+                  <span className="pos-steward-chevron" aria-hidden="true">⌄</span>
+                </button>
+              </div>
             </div>
 
-            <div className="pos-context-row">
-              <span>{contextCaption}</span>
-              <button type="button" onClick={openCurrentContext}>
-                {currentContext}<span aria-hidden="true">›</span>
-              </button>
-            </div>
+            {serviceType !== "Take Away" && (
+              <div className="pos-context-row">
+                <span>{contextCaption}</span>
+                <button type="button" onClick={openCurrentContext}>
+                  {currentContext}<span aria-hidden="true">›</span>
+                </button>
+              </div>
+            )}
             {serviceType === "Dining" && selectedTable && (
               <div className="pos-pax-summary">
                 <span className="pos-pax-summary-label">Guests</span>
@@ -1858,11 +1850,50 @@ export default function PosWorkspace() {
               <div className="pos-total-row"><span>Net Total</span><strong>{money(orderTotal)}</strong></div>
             </div>
           </div>
+          ) : (
+            <div className="pos-order-scroll pos-previous-order-panel" id="pos-order-panel-content" role="tabpanel" aria-labelledby="pos-previous-order-tab">
+              {previousOrders.length ? (
+                <div className="pos-previous-order-list">
+                  {previousOrders.map((order) => (
+                    <article className="pos-previous-order-card" key={order.id}>
+                      <header>
+                        <div><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}</small></div>
+                        <b>{money(order.total)}</b>
+                      </header>
+                      {order.tableContext && <p className="pos-previous-order-context">{order.tableContext}</p>}
+                      <div className="pos-previous-order-lines">
+                        {order.lines.map((line) => <div key={line.id}><span>{line.qty}×</span><strong>{cartLineName(line)}</strong><b>{money(cartLineAmount(line))}</b></div>)}
+                      </div>
+                      <footer>{order.items} item{order.items === 1 ? "" : "s"} · {order.status}</footer>
+                    </article>
+                  ))}
+                </div>
+              ) : showSamplePreviousHistory ? (
+                <div className="pos-previous-sample-history">
+                  <div className="pos-previous-history-heading"><strong>Order History</strong><span>{SAMPLE_HISTORY.length} previous orders</span></div>
+                  <div className="pos-history-table-wrap">
+                    <table className="pos-history-table">
+                      <thead><tr><th>Invoice</th><th>Amount</th><th>Date</th><th>Visits</th></tr></thead>
+                      <tbody>{SAMPLE_HISTORY.map((row) => <tr key={row.invoice}><td>{row.invoice}</td><td>{money(row.amount)}</td><td>{row.date}</td><td>{row.visits}</td></tr>)}</tbody>
+                    </table>
+                  </div>
+                  <div className="pos-history-total"><span>Total</span><strong>{money(SAMPLE_HISTORY.reduce((sum, row) => sum + row.amount, 0))}</strong></div>
+                </div>
+              ) : (
+                <div className="pos-previous-empty">
+                  <strong>{serviceType === "Dining" && !selectedTable ? "Select a table to check previous orders" : currentCustomerDigits ? "No previous orders found" : "Add a customer or select a table to see previous orders"}</strong>
+                  <span>Matching customer or table order history will appear here.</span>
+                </div>
+              )}
+            </div>
+          )}
 
-          <footer className="pos-order-actions">
-            <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length}>KOT / BOT</button>
-            <button className="pos-order-new" type="button" onClick={() => resetOrder()} disabled={!cart.length}>New Order</button>
-          </footer>
+          {orderPanelTab === "current" && (
+            <footer className="pos-order-actions">
+              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length}>KOT / BOT</button>
+              <button className="pos-order-new" type="button" onClick={() => resetOrder()} disabled={!cart.length}>New Order</button>
+            </footer>
+          )}
         </aside>
 
         <div className="pos-options-edge-rail">
@@ -2137,7 +2168,7 @@ export default function PosWorkspace() {
           <div className="pos-editor-product-summary">
             <span>Menu item</span>
             <strong>{selectedProduct.name}</strong>
-            
+            <small>Starting price: {money(selectedProduct.price)}</small>
           </div>
           <div className="pos-open-item-fields">
             <label className="pos-field">
@@ -2353,12 +2384,12 @@ export default function PosWorkspace() {
       )}
 
       {modal === "customer" && (
-        <ModalFrame title={serviceType === "Pick Up" ? "Pick Up Order" : "Delivery Order"} description="Enter contact details and review previous orders." className="pos-modal-wide pos-modal-customer" fullScreen onClose={() => setModal(null)}>
+        <ModalFrame title={serviceType === "Pick Up" ? "Pick Up Order" : serviceType === "Delivery" ? "Delivery Order" : "Customer Details"} description={serviceType === "Pick Up" || serviceType === "Delivery" ? "Enter contact details and review previous orders." : "Add optional customer details to this order."} className="pos-modal-wide pos-modal-customer" fullScreen onClose={() => setModal(null)}>
           <form className="pos-customer-form" onSubmit={saveCustomer}>
             <div className="pos-customer-layout">
               <section className="pos-form-card">
                 <div className="pos-form-two">
-                  <label className="pos-field"><span>Contact Number *</span><input required inputMode="tel" value={customerDraft.phone} onChange={(event) => setCustomerDraft((value) => ({ ...value, phone: event.target.value }))} placeholder="077 123 4567" /></label>
+                  <label className="pos-field"><span>Contact Number {serviceType === "Pick Up" || serviceType === "Delivery" ? "*" : "(optional)"}</span><input required={serviceType === "Pick Up" || serviceType === "Delivery"} inputMode="tel" value={customerDraft.phone} onChange={(event) => setCustomerDraft((value) => ({ ...value, phone: event.target.value }))} placeholder="077 123 4567" /></label>
                   <label className="pos-field"><span>Name</span><input value={customerDraft.name} onChange={(event) => setCustomerDraft((value) => ({ ...value, name: event.target.value }))} placeholder="Customer name" /></label>
                 </div>
                 {serviceType === "Delivery" && <label className="pos-field"><span>Delivery Address *</span><input required value={customerDraft.address} onChange={(event) => setCustomerDraft((value) => ({ ...value, address: event.target.value }))} placeholder="Street, area and landmark" /></label>}
