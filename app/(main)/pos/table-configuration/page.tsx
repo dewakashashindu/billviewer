@@ -1,9 +1,9 @@
-import TableConfigurationWorkspace from "@/components/pos/TableConfigurationWorkspace";
+import TableLayoutDesignerWorkspace from "@/components/pos/TableLayoutDesignerWorkspace";
 import { renderScreenAccess } from "@/lib/screenAccess";
-import "../table-configuration.css";
+import "../table-layout-designer.css";
 
 export const dynamic = "force-dynamic";
 
 export default async function TableConfigurationPage() {
-  return renderScreenAccess("pos:VIEW", <TableConfigurationWorkspace />);
+  return renderScreenAccess("pos:VIEW", <TableLayoutDesignerWorkspace />);
 }

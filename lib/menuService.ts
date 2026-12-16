@@ -82,6 +82,7 @@ interface MenuColumns {
   setMenu: ColSrc;
   comboItem: ColSrc;
   comboTypeCode: ColSrc;
+  fastMoving: ColSrc;
 }
 let menuColsCache: MenuColumns | null = null;
 
@@ -107,6 +108,7 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
     setMenu: pick("SetMenu"),
     comboItem: pick("ComboItem"),
     comboTypeCode: pick("ComboTypeCode"),
+    fastMoving: viewCols.has("fastmoving") ? "a" : null,
   };
   console.log("Menu columns resolved:", menuColsCache);
   return menuColsCache;
@@ -340,6 +342,7 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
   const setMenuCol = col(cols.setMenu, "SetMenu");
   const comboCol = col(cols.comboItem, "ComboItem");
   const comboTypeCol = col(cols.comboTypeCode, "ComboTypeCode");
+  const fastMovingCol = col(cols.fastMoving, "FastMoving");
 
   const res = await pool.request().query(`
     SELECT
@@ -352,6 +355,7 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
       ${desCol ? `${desCol}` : "CAST('' AS nvarchar(500))"} AS DisplayItemDes,
       a.SalesPrice,
       a.Category,
+      ${fastMovingCol ? `CASE WHEN ${fastMovingCol} = 1 THEN 1 ELSE 0 END` : "CAST(0 AS int)"} AS FastMoving,
       a.Level1, a.Level2, a.Level3, a.Level4, a.Level5, a.Level6, a.Level7,
       a.L1Des, a.L2Des, a.L3Des, a.L4Des, a.L5Des, a.L6Des, a.L7Des,
       a.L1LitingOrder,
@@ -421,6 +425,7 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
       levels,
       description: s(row.DisplayItemDes),
       available: !isFlagEnabled(row.ItemNotAvailable),
+      fastMoving: isFlagEnabled(row.FastMoving),
       imageUrl: isFlagEnabled(row.HasImage) ? `/api/menu/image/${encodeURIComponent(id)}` : null,
       listOrder: n(row.LISTINGORDER),
       askForPrice: isFlagEnabled(row.AskForPrice),

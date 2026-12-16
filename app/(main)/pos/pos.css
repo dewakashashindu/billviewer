@@ -1750,3 +1750,571 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
   .pos-floorplan-detail-shape { min-height: 74px; }
   .pos-floorplan-legend { gap: 8px; }
 }
+
+/* The LEVELS panel is now a prominent, clickable breadcrumb path. */
+.pos-level-filter-half { min-height: 72px; }
+.pos-level-path {
+  display: flex;
+  min-width: 0;
+  min-height: 36px;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 0 1px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-color: #D6C4A9 transparent;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.pos-level-path .pos-breadcrumb {
+  display: inline-flex;
+  min-height: 32px;
+  max-width: min(35vw, 220px);
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 5px 9px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #765E48;
+  font-size: 11px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.pos-level-path .pos-breadcrumb:hover {
+  border-color: #D7C1A2;
+  background: #F8F0E5;
+  color: #684830;
+  text-decoration: none;
+}
+.pos-level-path .pos-breadcrumb.is-current {
+  border-color: #D8C5AA;
+  background: #F5EADD;
+  color: #684830;
+  box-shadow: inset 0 0 0 1px rgba(104,72,48,.04);
+}
+.pos-level-path .pos-breadcrumb-root { max-width: min(42vw, 250px); }
+.pos-level-path .pos-breadcrumb-part { flex: 0 0 auto; gap: 4px; }
+.pos-level-path .pos-subcategory-chevron { flex: none; color: #A18D79; font-size: 16px; font-weight: 700; }
+
+/* Steward and customer dialogs occupy the whole viewport on every device. */
+.pos-modal-backdrop.is-fullscreen {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+}
+.pos-modal.pos-modal-fullscreen {
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  max-height: none;
+  flex-direction: column;
+  padding: calc(16px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.pos-modal-fullscreen .pos-modal-header { flex: 0 0 auto; }
+.pos-modal-fullscreen.pos-modal-steward .pos-steward-search,
+.pos-modal-fullscreen.pos-modal-steward .pos-steward-hint { flex: 0 0 auto; }
+.pos-modal-fullscreen.pos-modal-steward .pos-steward-grid {
+  max-height: none;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(auto-fill,minmax(145px,1fr));
+  align-content: start;
+  overscroll-behavior: contain;
+}
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-form {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-layout {
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0,1.1fr) minmax(0,.9fr);
+}
+.pos-modal-fullscreen.pos-modal-customer .pos-form-card,
+.pos-modal-fullscreen.pos-modal-customer .pos-history-card {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pos-modal-fullscreen.pos-modal-customer .pos-history-card { max-height: none; }
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-actions {
+  flex: 0 0 auto;
+  margin-top: 12px;
+  padding-bottom: 1px;
+}
+.pos-filter-split .pos-category-tab[data-category="FastMoving"] { min-width: 122px; flex: 0 0 auto; }
+@media (max-width: 767px) {
+  .pos-level-filter-half { min-height: 68px; }
+  .pos-level-path { min-height: 34px; gap: 2px; }
+  .pos-level-path .pos-breadcrumb { min-height: 30px; max-width: min(34vw, 180px); padding-inline: 7px; font-size: 10px; }
+  .pos-level-path .pos-breadcrumb-root { max-width: min(43vw, 210px); }
+  .pos-modal.pos-modal-fullscreen { padding: calc(12px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px)); }
+  .pos-modal-fullscreen.pos-modal-steward .pos-steward-grid { grid-template-columns: repeat(auto-fill,minmax(132px,1fr)); }
+  .pos-modal-fullscreen.pos-modal-customer .pos-customer-layout {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: minmax(0,1.15fr) minmax(0,.85fr);
+    gap: 8px;
+  }
+}
+
+/* Touch keyboard toggle in the Options drawer. */
+.pos-options-keyboard-setting {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid #E7DAC8;
+  border-radius: 12px;
+  background: linear-gradient(145deg,#FFFEFC,#F8F1E7);
+  box-shadow: 0 3px 10px rgba(69,48,29,.045);
+}
+.pos-options-keyboard-copy { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.pos-options-keyboard-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border: 1px solid #E5D7C3;
+  border-radius: 10px;
+  background: #F4EADB;
+  color: #684830;
+  font-size: 18px;
+}
+.pos-options-keyboard-copy > span:last-child { display: grid; min-width: 0; gap: 3px; }
+.pos-options-keyboard-copy strong { color: #493521; font-size: 10px; }
+.pos-options-keyboard-copy small { color: #8E7B68; font-size: 8px; line-height: 1.4; }
+.pos-options-switch {
+  display: inline-flex;
+  min-height: 40px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid #D8C7B2;
+  border-radius: 10px;
+  background: #F4F0EA;
+  color: #8A7967;
+  font-size: 8px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: border-color .16s,background .16s,color .16s;
+}
+.pos-options-switch.is-on { border-color: #6D865D; background: #EEF5EC; color: #3C7048; }
+.pos-options-switch-track {
+  position: relative;
+  display: block;
+  width: 34px;
+  height: 20px;
+  flex: 0 0 34px;
+  border: 1px solid #CBBBA7;
+  border-radius: 99px;
+  background: #E4DCD1;
+  transition: border-color .16s,background .16s;
+}
+.pos-options-switch-track > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(39,28,18,.22);
+  transition: transform .16s;
+}
+.pos-options-switch.is-on .pos-options-switch-track { border-color: #527348; background: #66885A; }
+.pos-options-switch.is-on .pos-options-switch-track > span { transform: translateX(14px); }
+
+/* POS Split touch keyboard: QWERTY plus a dedicated keypad. */
+.pos-touch-keyboard {
+  position: fixed;
+  z-index: 168;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-height: min(48dvh,430px);
+  padding: 9px clamp(10px,1.5vw,22px) calc(10px + env(safe-area-inset-bottom,0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid #D7C8B4;
+  background: linear-gradient(180deg,#F8F4EF,#EDE5DB);
+  color: #45301D;
+  box-shadow: 0 -10px 30px rgba(44,31,20,.19);
+  scrollbar-color: #CBB99F transparent;
+  scrollbar-width: thin;
+}
+.pos-touch-keyboard-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 7px; }
+.pos-touch-keyboard-header > div { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
+.pos-touch-keyboard-header strong { color: #4D3522; font-size: 10px; font-weight: 900; }
+.pos-touch-keyboard-header small { overflow: hidden; color: #907B64; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.pos-touch-keyboard-close {
+  display: inline-flex;
+  min-height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid #D8C7B2;
+  border-radius: 8px;
+  background: #FFFEFC;
+  color: #684830;
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pos-touch-keyboard-close > span { font-size: 15px; line-height: 1; }
+.pos-touch-layout { display: grid; grid-template-columns: minmax(0,1fr) 250px; align-items: stretch; gap: 9px; }
+.pos-touch-alpha { min-width: 0; }
+.pos-touch-key-row { display: flex; justify-content: center; gap: 4px; margin-top: 4px; }
+.pos-touch-key-row.is-indent { padding-inline: 4%; }
+.pos-touch-key-row.is-indent-wide { padding-inline: 9%; }
+.pos-touch-key {
+  display: grid;
+  min-width: 0;
+  min-height: 35px;
+  flex: 1 1 0;
+  place-items: center;
+  padding: 0 4px;
+  border: 1px solid #D4C7B8;
+  border-radius: 7px;
+  background: linear-gradient(#fff,#FBF8F4);
+  color: #4E3A29;
+  box-shadow: 0 2px 0 #CFC2B3;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  touch-action: manipulation;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pos-touch-key:active { transform: translateY(1px); box-shadow: 0 1px 0 #CFC2B3; }
+.pos-touch-key.is-number { background: linear-gradient(#FFFEFC,#F8F2E9); }
+.pos-touch-key.is-utility { background: #EDE2D3; color: #684830; }
+.pos-touch-key.is-wide { flex: 1.45 1 0; }
+.pos-touch-key.is-small { flex: .9 1 0; }
+.pos-touch-key.is-space { flex: 3.8 1 0; }
+.pos-touch-key.is-clear { border-color: #DCC3B0; background: #F7ECE4; color: #885642; }
+.pos-touch-key.is-done { border-color: #543720; background: linear-gradient(145deg,#79573A,#51351F); color: #fff; box-shadow: 0 2px 0 #462C19; }
+.pos-touch-pad { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-content: start; gap: 4px; }
+.pos-touch-pad .pos-touch-key { min-height: 35px; font-size: 12px; }
+.pos-touch-keyboard:not(.is-numeric-only) .pos-touch-pad .pos-touch-key.is-clear,
+.pos-touch-keyboard:not(.is-numeric-only) .pos-touch-pad .pos-touch-key.is-done { grid-column: span 3; }
+.pos-touch-keyboard.is-numeric-only .pos-touch-layout { grid-template-columns: minmax(0,1fr); }
+.pos-touch-keyboard.is-numeric-only .pos-touch-pad { width: min(600px,100%); grid-template-columns: repeat(4,minmax(0,1fr)); margin: 0 auto; }
+.pos-touch-keyboard.is-numeric-only .pos-touch-pad .pos-touch-key.is-clear,
+.pos-touch-keyboard.is-numeric-only .pos-touch-pad .pos-touch-key.is-done { grid-column: span 2; }
+
+@media (max-width: 760px) {
+  .pos-touch-keyboard { max-height: min(58dvh,470px); padding-right: 9px; padding-left: 9px; }
+  .pos-touch-layout { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .pos-touch-keyboard:not(.is-numeric-only) .pos-touch-pad { display: none; }
+  .pos-touch-key { min-height: 38px; padding-inline: 2px; font-size: 10px; }
+  .pos-touch-key.is-wide { flex: 1.4 1 0; }
+  .pos-touch-key.is-space { flex: 2.7 1 0; }
+  .pos-touch-keyboard.is-numeric-only .pos-touch-pad { width: min(480px,100%); grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .pos-touch-pad .pos-touch-key { min-height: 43px; font-size: 14px; }
+  .pos-touch-keyboard.is-numeric-only .pos-touch-pad .pos-touch-key.is-clear,
+  .pos-touch-keyboard.is-numeric-only .pos-touch-pad .pos-touch-key.is-done { grid-column: span 1; }
+}
+@media (max-width: 420px) {
+  .pos-options-keyboard-setting { align-items: flex-start; flex-direction: column; }
+  .pos-options-switch { align-self: flex-end; }
+  .pos-touch-keyboard { max-height: min(62dvh,480px); }
+  .pos-touch-keyboard-header > div { align-items: flex-start; flex-direction: column; gap: 1px; }
+  .pos-touch-key-row { gap: 3px; margin-top: 3px; }
+  .pos-touch-key-row.is-indent { padding-inline: 2%; }
+  .pos-touch-key-row.is-indent-wide { padding-inline: 4%; }
+  .pos-touch-key { min-height: 35px; font-size: 9.5px; }
+  .pos-touch-key-row.pos-touch-bottom-row .pos-touch-key { min-height: 34px; font-size: 8px; }
+}
+
+/* Dining pax summary and local/foreign guest entry. */
+.pos-pax-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  margin: -2px 12px 8px;
+  padding: 7px 9px;
+  border: 1px solid #E3D5C1;
+  border-radius: 8px;
+  background: #FCF9F5;
+}
+.pos-pax-summary-label { color: var(--pos-mid); font-size: 8px; font-weight: 800; text-transform: uppercase; }
+.pos-pax-summary-count { min-width: 0; color: #725237; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.pos-pax-summary-count strong { color: var(--pos-ink); font-variant-numeric: tabular-nums; }
+.pos-pax-summary-count i { margin: 0 2px; color: var(--pos-muted); font-style: normal; }
+.pos-pax-summary > button {
+  min-height: 27px;
+  padding: 0 8px;
+  border: 1px solid #DCC9AD;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--pos-brown);
+  font-size: 8px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pos-pax-summary > button:hover { background: var(--pos-warm); }
+.pos-modal.pos-modal-pax { width: min(430px, 100%); }
+.pos-pax-context {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+  padding: 10px 11px;
+  border: 1px solid var(--pos-line-2);
+  border-radius: 9px;
+  background: #FCF9F5;
+}
+.pos-pax-context > span { color: var(--pos-muted); font-size: 9px; font-weight: 800; text-transform: uppercase; }
+.pos-pax-context > strong { min-width: 0; color: var(--pos-ink); font-size: 10px; overflow-wrap: anywhere; }
+.pos-pax-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pos-pax-fields .pos-field { margin-bottom: 0; }
+.pos-pax-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 11px;
+  padding: 9px 11px;
+  border: 1px solid #DCCAB0;
+  border-radius: 9px;
+  background: #F8F2E9;
+  color: var(--pos-mid);
+  font-size: 9px;
+  font-weight: 750;
+}
+.pos-pax-total strong { color: var(--pos-brown); font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* Warm sand category cards contrast clearly with paper-white menu item cards. */
+.pos-category-tile {
+  border-color: #D7BE9C;
+  background: linear-gradient(145deg, #F1E2CC 0%, #F8F1E6 100%);
+  box-shadow: inset 3px 0 0 #B58A5D;
+}
+.pos-category-tile:hover {
+  border-color: #A98156;
+  background: linear-gradient(145deg, #EAD7BB 0%, #F3E6D4 100%);
+  box-shadow: inset 3px 0 0 #8C603C, 0 3px 10px rgba(69, 48, 29, .08);
+}
+.pos-category-tile .pos-food-icon { background: #E7D2B4; color: #684830; }
+.pos-category-count { color: #725237; }
+.pos-category-arrow { color: #684830; }
+.pos-product-tile { border-color: #E9DED0; background: #FFFEFC; }
+.pos-product-tile:hover { border-color: #C6A982; background: #FCF8F2; }
+
+/* Widen the desktop order panel and align the tall Options tab to its card. */
+@media (min-width: 768px) {
+  .pos-workspace {
+    grid-template-columns: minmax(0, 1fr) 400px 44px;
+    grid-template-areas: "menu order options";
+    gap: 14px;
+  }
+  .pos-workspace.is-reversed {
+    grid-template-columns: 400px minmax(0, 1fr) 44px;
+    grid-template-areas: "order menu options";
+  }
+  .pos-options-edge-rail {
+    position: sticky;
+    z-index: 130;
+    top: 12px;
+    right: auto;
+    bottom: auto;
+    left: auto;
+    display: flex;
+    grid-area: options;
+    align-self: stretch;
+    width: 44px;
+    height: auto;
+    min-width: 44px;
+    min-height: 620px;
+    transform: none;
+    align-items: stretch;
+    justify-content: stretch;
+    overflow: hidden;
+  }
+  .pos-options-edge-trigger {
+    flex: 1 1 auto;
+    width: 44px;
+    height: 100%;
+    min-height: 620px;
+    border-radius: 12px;
+  }
+  .pos-options-edge-icon {
+    top: 10px;
+    left: 50%;
+    width: 18px;
+    height: 18px;
+    transform: translateX(-50%);
+    border-radius: 6px;
+  }
+  .pos-options-edge-icon svg { width: 12px; height: 12px; }
+  .pos-options-edge-label {
+    top: calc(50% + 9px);
+    left: 50%;
+    width: 82px;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    font-size: 9px;
+    letter-spacing: 1.1px;
+  }
+}
+@media (max-width: 1180px) and (min-width: 981px) {
+  .pos-workspace { grid-template-columns: minmax(0, 1fr) 360px 44px; gap: 10px; }
+  .pos-workspace.is-reversed { grid-template-columns: 360px minmax(0, 1fr) 44px; }
+}
+@media (max-width: 980px) and (min-width: 768px) {
+  .pos-workspace,
+  .pos-workspace.is-reversed { grid-template-columns: minmax(0, 1fr) 330px 44px; grid-template-areas: "menu order options"; gap: 10px; }
+  .pos-workspace.is-reversed { grid-template-columns: 330px minmax(0, 1fr) 44px; grid-template-areas: "order menu options"; }
+}
+
+/* Desktop keyboards stay comfortably centered and gain a little vertical key travel. */
+@media (min-width: 1200px) {
+  .pos-touch-keyboard {
+    right: auto;
+    left: 50%;
+    width: min(1080px, calc(100vw - 64px));
+    max-height: min(54dvh, 480px);
+    padding: 12px 20px calc(14px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    border-right: 1px solid #D7C8B4;
+    border-left: 1px solid #D7C8B4;
+    border-radius: 14px 14px 0 0;
+  }
+  .pos-touch-keyboard-header { margin-bottom: 9px; }
+  .pos-touch-key-row { margin-top: 6px; }
+  .pos-touch-key,
+  .pos-touch-pad .pos-touch-key { min-height: 39px; }
+}
+
+/* Touch-friendly Pick Up / Delivery customer details. */
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-header { align-items: center; margin-bottom: 16px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-header h2 { font-size: 22px; line-height: 1.2; }
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-header p { margin-top: 5px; font-size: 13px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-header .pos-icon-button { width: 44px; height: 44px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-layout { gap: 14px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-form-card,
+.pos-modal-fullscreen.pos-modal-customer .pos-history-card { padding: 18px; border-radius: 13px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-form-two { gap: 12px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-form .pos-field { margin-bottom: 12px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-form .pos-field > span { margin-bottom: 6px; font-size: 12px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-form .pos-field input,
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-form .pos-field textarea {
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+.pos-modal-fullscreen.pos-modal-customer .pos-customer-form .pos-field textarea { min-height: 76px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-behaviour-label { margin: 10px 0 7px; font-size: 12px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-behaviour-scale { gap: 8px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-behaviour-scale button {
+  width: 46px;
+  min-width: 46px;
+  height: 44px;
+  border-radius: 9px;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+.pos-modal-fullscreen.pos-modal-customer .pos-history-card h3 { margin-bottom: 10px; font-size: 12px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-history-table { font-size: 11px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-history-table th,
+.pos-modal-fullscreen.pos-modal-customer .pos-history-table td { padding: 9px 7px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-history-table th { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-history-total { margin-top: 12px; font-size: 12px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-history-hint { margin-top: 10px; font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-actions .pos-button { min-height: 46px; padding: 0 18px; font-size: 12px; touch-action: manipulation; }
+.pos-modal-fullscreen.pos-modal-customer .pos-modal-actions .pos-button-primary { min-width: 190px; }
+@media (max-width: 767px) {
+  .pos-modal-fullscreen.pos-modal-customer .pos-form-card,
+  .pos-modal-fullscreen.pos-modal-customer .pos-history-card { padding: 13px; }
+  .pos-modal-fullscreen.pos-modal-customer .pos-form-two { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .pos-modal-fullscreen.pos-modal-customer .pos-modal-actions .pos-button { min-height: 44px; padding-inline: 12px; }
+  .pos-modal-fullscreen.pos-modal-customer .pos-modal-actions .pos-button-primary { min-width: 0; }
+}
+
+/* Table Layout now occupies the viewport and uses larger touch targets. */
+.pos-modal.pos-modal-fullscreen.pos-modal-floorplan { gap: 0; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-modal-header { flex: 0 0 auto; align-items: center; margin-bottom: 13px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-modal-header h2 { font-size: 22px; line-height: 1.2; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-modal-header p { margin-top: 5px; font-size: 13px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-modal-header .pos-icon-button { width: 44px; height: 44px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-toolbar { flex: 0 0 auto; gap: 12px; margin: 0 0 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-area-tabs { gap: 8px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-area-tabs button { min-height: 44px; padding: 8px 14px; font-size: 12px; touch-action: manipulation; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-area-table-count { min-width: 22px; height: 22px; font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-filters { gap: 5px; padding: 4px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-filters button { min-height: 42px; padding: 0 11px; font-size: 10px; touch-action: manipulation; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-filters button b { min-width: 20px; height: 20px; font-size: 9px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-summary { flex: 0 0 auto; gap: 10px 16px; margin-bottom: 11px; padding: 10px 12px; font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-summary > span:first-child b,
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-summary > strong { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-layout {
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 320px);
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
+}
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-map-panel { display: flex; min-height: 0; flex-direction: column; overflow: auto; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-board { flex: 1 1 auto; width: 100%; height: auto; min-height: 440px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-legend { flex: 0 0 auto; gap: 14px; padding: 10px 12px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-legend > span { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-area-label { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-fixture,
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-entry { font-size: 9px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table { width: 128px; height: 116px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table-button { width: 78px; height: 58px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table[data-shape="round"] .pos-floor-table-button { width: 66px; height: 66px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table[data-shape="square"] .pos-floor-table-button { width: 64px; height: 62px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table[data-shape="rect"] .pos-floor-table-button { width: 86px; height: 56px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table[data-shape="long"] .pos-floor-table-button { width: 96px; height: 54px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table-button strong { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floor-table-button small { font-size: 8px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-details { padding: 16px; overflow: auto; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-details-head span { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-details-head strong { font-size: 21px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-status-card { min-height: 36px; padding: 8px 10px; font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-detail-list dt,
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-detail-list dd { font-size: 10px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-detail-list > div { padding: 9px 0; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-no-selection { font-size: 11px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-modal-actions { flex: 0 0 auto; margin-top: 12px; }
+.pos-modal-fullscreen.pos-modal-floorplan .pos-modal-actions .pos-button { min-height: 46px; padding: 0 20px; font-size: 12px; touch-action: manipulation; }
+@media (max-width: 920px) {
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(320px, 1fr) minmax(150px, auto);
+    overflow: auto;
+  }
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-map-panel { min-height: 340px; }
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-board { flex: 0 0 auto; height: min(52dvh, 520px); min-height: 340px; }
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-details { max-height: 210px; }
+}
+@media (max-width: 767px) {
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-toolbar { gap: 8px; }
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-toolbar .pos-area-tabs { width: 100%; }
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-summary { gap: 7px 10px; }
+  .pos-modal-fullscreen.pos-modal-floorplan .pos-modal-actions .pos-button { min-height: 44px; padding-inline: 14px; }
+}
+

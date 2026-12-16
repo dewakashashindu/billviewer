@@ -14,6 +14,7 @@ export interface PosMenuItem {
   levels: MenuLevelNode[];
   description: string;
   available: boolean;
+  fastMoving: boolean;
   imageUrl: string | null;
   listOrder: number;
   askForPrice: boolean;

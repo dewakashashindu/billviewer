@@ -7,7 +7,7 @@ import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
-type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "qr-orders" | null;
+type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderStatus = "Preparing" | "Ready" | "Completed";
 type Product = PosMenuItem;
@@ -53,6 +53,11 @@ type CustomerDetails = {
   behaviour: number;
 };
 
+type PaxDraft = { local: string; foreign: string };
+
+type TouchKeyboardField = HTMLInputElement | HTMLTextAreaElement;
+type TouchKeyboardMode = "text" | "numeric" | "decimal" | "tel";
+
 type Steward = {
   id: string;
   name: string;
@@ -70,6 +75,8 @@ type PosOrder = {
   items: number;
   status: OrderStatus;
   tableContext: string;
+  localPax: number;
+  foreignPax: number;
   customer: CustomerDetails;
 };
 
@@ -85,10 +92,11 @@ const EMPTY_CUSTOMER: CustomerDetails = {
 
 const CATEGORY_FILTERS = [
   { value: "All", label: "All Items" },
-  { value: "Food", label: "Food" },
   { value: "Beverage", label: "Beverage" },
-  { value: "Siga", label: "Siga" },
+  { value: "Food", label: "Food" },
   { value: "Other", label: "Other" },
+  { value: "Siga", label: "Siga" },
+  { value: "FastMoving", label: "Fast Moving Items" },
 ] as const;
 type CategoryFilter = (typeof CATEGORY_FILTERS)[number]["value"];
 
@@ -110,7 +118,7 @@ const POS_OPTION_ACTIONS = [
   { label: "PDR Reservation", icon: "▣" },
 ] as const;
 
-type MenuCategoryBucket = Exclude<CategoryFilter, "All">;
+type MenuCategoryBucket = Exclude<CategoryFilter, "All" | "FastMoving">;
 
 const getCategoryBucket = (category: string): MenuCategoryBucket => {
   const value = category.trim().toLocaleUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -122,6 +130,9 @@ const getCategoryBucket = (category: string): MenuCategoryBucket => {
 
 const getCategoryLabel = (category: CategoryFilter) =>
   CATEGORY_FILTERS.find((filter) => filter.value === category)?.label ?? "All Items";
+
+const compareMenuNames = (left: string, right: string) =>
+  left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
 
 type TableShape = "round" | "square" | "rect" | "long";
 type TableLayoutPoint = { number: number; x: number; y: number; shape: TableShape; chairs: number };
@@ -273,23 +284,25 @@ function ModalFrame({
   description,
   onClose,
   className = "",
+  fullScreen = false,
   children,
 }: {
   title: string;
   description?: string;
   onClose: () => void;
   className?: string;
+  fullScreen?: boolean;
   children: ReactNode;
 }) {
   return (
     <div
-      className="pos-modal-backdrop"
+      className={`pos-modal-backdrop ${fullScreen ? "is-fullscreen" : ""}`}
       onMouseDown={(event) => {
         if (event.currentTarget === event.target) onClose();
       }}
     >
       <section
-        className={`pos-modal ${className}`}
+        className={`pos-modal ${className} ${fullScreen ? "pos-modal-fullscreen" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="pos-modal-title"
@@ -307,6 +320,101 @@ function ModalFrame({
         {children}
       </section>
     </div>
+  );
+}
+
+const TOUCH_KEYBOARD_PREFERENCE = "mila-pos-on-screen-keyboard";
+
+const isTouchKeyboardField = (target: EventTarget | null): target is TouchKeyboardField => {
+  if (target instanceof HTMLTextAreaElement) return !target.disabled && !target.readOnly;
+  if (!(target instanceof HTMLInputElement)) return false;
+  return !target.disabled && !target.readOnly && ["text", "search", "tel", "number", "email", "url", "password"].includes(target.type.toLowerCase());
+};
+
+const getTouchKeyboardMode = (field: TouchKeyboardField): TouchKeyboardMode => {
+  const type = field instanceof HTMLInputElement ? field.type.toLowerCase() : "text";
+  const inputMode = (field.dataset.posOriginalInputMode ?? field.getAttribute("inputmode") ?? "").toLowerCase();
+  if (type === "tel" || inputMode === "tel") return "tel";
+  if (inputMode === "numeric") return "numeric";
+  if (type === "number" || inputMode === "decimal") return "decimal";
+  return "text";
+};
+
+function TouchKeyboard({
+  mode,
+  multiline,
+  fieldLabel,
+  shifted,
+  symbols,
+  onKey,
+  onClose,
+}: {
+  mode: TouchKeyboardMode;
+  multiline: boolean;
+  fieldLabel: string;
+  shifted: boolean;
+  symbols: boolean;
+  onKey: (key: string) => void;
+  onClose: () => void;
+}) {
+  const alphaRows = symbols
+    ? ["!@#$%^&*()", "_+-=/:;'\"", "[]{}<>?\\|"]
+    : ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
+  const numberKeys = mode === "tel"
+    ? ["1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "0", "Backspace"]
+    : mode === "decimal"
+      ? ["1", "2", "3", "4", "5", "6", "7", "8", "9", "-", "0", ".", "Backspace"]
+      : ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Backspace"];
+  const modeLabel = mode === "text" ? "QWERTY + number pad" : mode === "tel" ? "phone number pad" : "number pad";
+  const renderKey = (label: string, action: string, extraClass = "") => (
+    <button
+      key={`${action}-${label}`}
+      className={`pos-touch-key ${extraClass}`}
+      type="button"
+      aria-label={action === "Backspace" ? "Backspace" : action === "Space" ? "Space" : action === "Done" ? "Done" : action === "Enter" ? "New line" : label}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => onKey(action)}
+    >{label}</button>
+  );
+
+  return (
+    <section className={`pos-touch-keyboard ${mode === "text" ? "" : "is-numeric-only"}`} role="group" aria-label={`On-screen keyboard for ${fieldLabel}`}>
+      <header className="pos-touch-keyboard-header">
+        <div><strong>POS Split Keyboard</strong><small>{fieldLabel} · {modeLabel}</small></div>
+        <button className="pos-touch-keyboard-close" type="button" onPointerDown={(event) => event.preventDefault()} onClick={onClose} aria-label="Hide on-screen keyboard">Hide <span aria-hidden="true">×</span></button>
+      </header>
+      <div className="pos-touch-layout">
+        {mode === "text" && (
+          <div className="pos-touch-alpha" aria-label="Letter keys">
+            <div className="pos-touch-key-row pos-touch-number-row">
+              {Array.from("1234567890").map((key) => renderKey(key, key, "is-number"))}
+            </div>
+            {alphaRows.map((row, rowIndex) => (
+              <div className={`pos-touch-key-row ${rowIndex === 1 ? "is-indent" : rowIndex === 2 ? "is-indent-wide" : ""}`} key={`alpha-row-${rowIndex}`}>
+                {rowIndex === 2 && renderKey("⇧", "Shift", "is-utility is-wide")}
+                {Array.from(row).map((key) => {
+                  const value = symbols ? key : shifted ? key : key.toLowerCase();
+                  return renderKey(value, value, "is-letter");
+                })}
+                {rowIndex === 2 && renderKey("⌫", "Backspace", "is-utility is-wide")}
+              </div>
+            ))}
+            <div className="pos-touch-key-row pos-touch-bottom-row">
+              {renderKey(symbols ? "ABC" : "?123", "Symbols", "is-utility is-wide")}
+              {renderKey(",", ",", "is-small")}
+              {renderKey("Space", "Space", "is-space")}
+              {multiline ? renderKey("↵", "Enter", "is-small is-utility") : renderKey(".", ".", "is-small")}
+              {renderKey("Done", "Done", "is-done")}
+            </div>
+          </div>
+        )}
+        <div className="pos-touch-pad" aria-label="Number and action keys">
+          {numberKeys.map((key) => renderKey(key === "Backspace" ? "⌫" : key, key, key === "Backspace" ? "is-utility" : "is-number"))}
+          {renderKey("Clear", "Clear", "is-clear")}
+          {renderKey("Done", "Done", "is-done")}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -343,6 +451,10 @@ export default function PosWorkspace() {
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
   const [areaName, setAreaName] = useState<string>(TABLE_AREAS[0].name);
   const [selectedTable, setSelectedTable] = useState("");
+  const [localPaxCount, setLocalPaxCount] = useState(1);
+  const [foreignPaxCount, setForeignPaxCount] = useState(0);
+  const [paxDraft, setPaxDraft] = useState<PaxDraft>({ local: "1", foreign: "0" });
+  const [diningSetupInProgress, setDiningSetupInProgress] = useState(false);
   const [selectedMapTable, setSelectedMapTable] = useState(1);
   const [tableStatusFilter, setTableStatusFilter] = useState<"all" | "available" | "occupied">("all");
   const [stewards, setStewards] = useState<Steward[]>([]);
@@ -366,11 +478,92 @@ export default function PosWorkspace() {
   const [toast, setToast] = useState("");
   const [orderPanelOpen, setOrderPanelOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [onScreenKeyboardEnabled, setOnScreenKeyboardEnabled] = useState(false);
+  const [keyboardTarget, setKeyboardTarget] = useState<TouchKeyboardField | null>(null);
+  const [keyboardShifted, setKeyboardShifted] = useState(true);
+  const [keyboardSymbols, setKeyboardSymbols] = useState(false);
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const optionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const optionsCloseRef = useRef<HTMLButtonElement | null>(null);
   const toastTimer = useRef<number | null>(null);
   const qrRequestSequence = useRef(0);
   const cartLineSequence = useRef(0);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        setOnScreenKeyboardEnabled(window.localStorage.getItem(TOUCH_KEYBOARD_PREFERENCE) === "on");
+      } catch {
+        setOnScreenKeyboardEnabled(false);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!onScreenKeyboardEnabled) return;
+    const root = pageRef.current;
+    if (!root) return;
+
+    const adjustedFields = new Set<TouchKeyboardField>();
+    const setInputModeNone = (field: TouchKeyboardField) => {
+      if (!adjustedFields.has(field)) {
+        field.dataset.posOriginalInputMode = field.getAttribute("inputmode") ?? "";
+        adjustedFields.add(field);
+      }
+      field.setAttribute("inputmode", "none");
+    };
+    const prepareInputs = () => {
+      root.querySelectorAll("input, textarea").forEach((element) => {
+        if (isTouchKeyboardField(element)) setInputModeNone(element);
+      });
+    };
+    const isKeyboardControl = (target: EventTarget | null) =>
+      target instanceof Element && Boolean(target.closest(".pos-touch-keyboard"));
+    const handleFocusIn = (event: FocusEvent) => {
+      if (isKeyboardControl(event.target)) return;
+      const field = isTouchKeyboardField(event.target) ? event.target : null;
+      if (field) {
+        setInputModeNone(field);
+        setKeyboardTarget(field);
+        setKeyboardShifted(true);
+        setKeyboardSymbols(false);
+        window.requestAnimationFrame(() => field.scrollIntoView({ block: "center", behavior: "smooth" }));
+      } else {
+        setKeyboardTarget(null);
+      }
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (isKeyboardControl(event.target)) return;
+      const field = isTouchKeyboardField(event.target) ? event.target : null;
+      if (field) {
+        setInputModeNone(field);
+        setKeyboardTarget(field);
+        setKeyboardShifted(true);
+        setKeyboardSymbols(false);
+        window.requestAnimationFrame(() => field.scrollIntoView({ block: "center", behavior: "smooth" }));
+      } else {
+        setKeyboardTarget(null);
+      }
+    };
+
+    prepareInputs();
+    const observer = new MutationObserver(prepareInputs);
+    observer.observe(root, { childList: true, subtree: true });
+    root.addEventListener("focusin", handleFocusIn, true);
+    root.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("focusin", handleFocusIn, true);
+      root.removeEventListener("pointerdown", handlePointerDown, true);
+      adjustedFields.forEach((field) => {
+        const originalInputMode = field.dataset.posOriginalInputMode ?? "";
+        if (originalInputMode) field.setAttribute("inputmode", originalInputMode);
+        else field.removeAttribute("inputmode");
+        delete field.dataset.posOriginalInputMode;
+      });
+    };
+  }, [onScreenKeyboardEnabled]);
 
   const refreshQrOrders = useCallback(async (showLoading = false) => {
     const requestSequence = ++qrRequestSequence.current;
@@ -525,9 +718,11 @@ export default function PosWorkspace() {
 
   const activeCategory: CategoryFilter = CATEGORY_FILTERS.some((filter) => filter.value === category) ? category : "All";
   const activeCategoryLabel = getCategoryLabel(activeCategory);
-  const categoryItems = useMemo(() => menuItems.filter((item) =>
-    activeCategory === "All" || getCategoryBucket(item.category) === activeCategory,
-  ), [menuItems, activeCategory]);
+  const categoryItems = useMemo(() => menuItems.filter((item) => {
+    if (activeCategory === "All") return true;
+    if (activeCategory === "FastMoving") return item.fastMoving === true;
+    return getCategoryBucket(item.category) === activeCategory;
+  }).sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true })), [menuItems, activeCategory]);
   const searchTerm = search.trim().toLocaleLowerCase();
   const pathItems = useMemo(() => {
     const inSelectedLevels = categoryItems.filter((item) =>
@@ -552,7 +747,9 @@ export default function PosWorkspace() {
       const key = `${level.level}:${level.id}`;
       if (!alreadySelected && !groups.has(key)) groups.set(key, level);
     }
-    return Array.from(groups.values());
+    return Array.from(groups.values()).sort((left, right) =>
+      compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }),
+    );
   }, [activeLevelNumber, pathItems, selectedLevels]);
   const currentViewDepth = Math.max(
     activeLevelNumber - 1,
@@ -560,7 +757,9 @@ export default function PosWorkspace() {
   );
   const visibleProducts = useMemo(() => {
     if (levelOptions.length) return [];
-    return pathItems.filter((item) => !item.levels.some((level) => level.level > currentViewDepth));
+    return pathItems
+      .filter((item) => !item.levels.some((level) => level.level > currentViewDepth))
+      .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }));
   }, [currentViewDepth, levelOptions.length, pathItems]);
   const comboGroups = useMemo<ComboTypeGroup[]>(() => {
     const itemsByType = new Map<string, Map<string, Product>>();
@@ -665,13 +864,91 @@ export default function PosWorkspace() {
     toastTimer.current = window.setTimeout(() => setToast(""), 2500);
   };
 
+  const toggleOnScreenKeyboard = () => {
+    const nextValue = !onScreenKeyboardEnabled;
+    setOnScreenKeyboardEnabled(nextValue);
+    try {
+      window.localStorage.setItem(TOUCH_KEYBOARD_PREFERENCE, nextValue ? "on" : "off");
+    } catch {
+      // Keep the control usable when browser storage is unavailable.
+    }
+    if (!nextValue) {
+      setKeyboardTarget(null);
+      setKeyboardSymbols(false);
+    }
+    notify(nextValue ? "On-screen keyboard enabled." : "On-screen keyboard disabled.");
+  };
+
+  const handleTouchKeyboardKey = (key: string) => {
+    const target = keyboardTarget;
+    if (!target || !target.isConnected) {
+      setKeyboardTarget(null);
+      return;
+    }
+    if (key === "Shift") { setKeyboardShifted((current) => !current); return; }
+    if (key === "Symbols") { setKeyboardSymbols((current) => !current); return; }
+    if (key === "Done") { target.blur(); setKeyboardTarget(null); return; }
+    if (key === "Enter" && !(target instanceof HTMLTextAreaElement)) { target.blur(); setKeyboardTarget(null); return; }
+
+    const mode = getTouchKeyboardMode(target);
+    const currentValue = target.value;
+    let start = currentValue.length;
+    let end = currentValue.length;
+    try {
+      if (target.selectionStart !== null && target.selectionEnd !== null) {
+        start = target.selectionStart;
+        end = target.selectionEnd;
+      }
+    } catch {
+      // Number inputs do not expose a selection range; use the value end.
+    }
+
+    let nextValue = currentValue;
+    let caret = start;
+    if (key === "Clear") {
+      nextValue = "";
+      caret = 0;
+    } else if (key === "Backspace") {
+      if (start === end && start > 0) start -= 1;
+      nextValue = currentValue.slice(0, start) + currentValue.slice(end);
+      caret = start;
+    } else {
+      const insertion = key === "Space" ? " " : key === "Enter" ? "\n" : key;
+      if (key === "Space" && mode !== "text") return;
+      if (mode === "tel" && !/^\d$/.test(insertion) && !(insertion === "+" && start === 0 && !currentValue.includes("+"))) return;
+      if (mode === "numeric" && !/^\d$/.test(insertion)) return;
+      if (mode === "decimal") {
+        if (!/^\d$/.test(insertion) && insertion !== "." && insertion !== "-") return;
+        if (insertion === "." && currentValue.includes(".")) return;
+        if (insertion === "-" && (start !== 0 || currentValue.includes("-"))) return;
+      }
+      nextValue = currentValue.slice(0, start) + insertion + currentValue.slice(end);
+      caret = start + insertion.length;
+    }
+
+    const valueSetter = target instanceof HTMLTextAreaElement
+      ? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set
+      : Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (!valueSetter) return;
+    valueSetter.call(target, nextValue);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    window.requestAnimationFrame(() => {
+      if (!target.isConnected) return;
+      try { target.setSelectionRange(caret, caret); } catch { /* Numeric inputs do not support selection ranges. */ }
+    });
+    if (/^[A-Za-z]$/.test(key)) setKeyboardShifted(false);
+  };
+
   useEffect(() => {
     if (!modal && !optionsOpen) return;
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (optionsOpen) setOptionsOpen(false);
-      else setModal(null);
+      else {
+        setDiningSetupInProgress(false);
+        setModal(null);
+      }
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", closeOnEscape);
@@ -679,7 +956,7 @@ export default function PosWorkspace() {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [modal, optionsOpen]);
+  }, [diningSetupInProgress, modal, optionsOpen]);
 
   useEffect(() => {
     if (!optionsOpen) {
@@ -701,6 +978,11 @@ export default function PosWorkspace() {
 
   const selectSteward = (person: Steward) => {
     setSteward(person.id);
+    if (serviceType === "Dining" && diningSetupInProgress) {
+      setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+      setModal("pax");
+      return;
+    }
     setModal(null);
     notify(`${person.name} selected as steward.`);
   };
@@ -829,12 +1111,19 @@ export default function PosWorkspace() {
     notify(`Set menu added · ${qty} plate${qty === 1 ? "" : "s"} · ${money(setMenuDraftTotal)}.`);
   };
 
-  const openTablePicker = (targetAreaName = areaName) => {
+  const openTablePicker = (targetAreaName = areaName, continueDiningSetup = false) => {
     const area = TABLE_AREAS.find((entry) => entry.name === targetAreaName) ?? TABLE_AREAS[0];
+    const [selectedTableLabel, selectedTableArea] = selectedTable.split(" · ");
+    const selectedTableNumber = Number(selectedTableLabel?.match(/^T-(\d+)$/)?.[1]);
+    const retainedTable = selectedTableArea === area.name
+      ? area.layout.find((table) => table.number === selectedTableNumber && !area.occupied.includes(table.number))
+      : undefined;
     const firstAvailable = area.layout.find((table) => !area.occupied.includes(table.number)) ?? area.layout[0];
     setAreaName(area.name);
     setTableStatusFilter("all");
-    setSelectedMapTable(firstAvailable?.number ?? 0);
+    setSelectedMapTable((retainedTable ?? firstAvailable)?.number ?? 0);
+    setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+    setDiningSetupInProgress(continueDiningSetup);
     setModal("tables");
   };
 
@@ -860,6 +1149,11 @@ export default function PosWorkspace() {
     }
     const label = tableLabel(selectedMapTableData.number);
     setSelectedTable(`${label} · ${areaName}`);
+    if (diningSetupInProgress) {
+      setModal("stewards");
+      notify(`${label} · ${areaName} selected. Choose a steward to continue.`);
+      return;
+    }
     setModal(null);
     notify(`${label} · ${areaName} selected.`);
   };
@@ -867,20 +1161,34 @@ export default function PosWorkspace() {
   const chooseServiceType = (type: ServiceType) => {
     setServiceType(type);
     setOrderStatus("New");
+    setActiveSection("registration");
+    setOrderPanelOpen(false);
     if (type === "Dining") {
-      openTablePicker(TABLE_AREAS[0].name);
+      openTablePicker(TABLE_AREAS[0].name, true);
     } else if (type === "Pick Up" || type === "Delivery") {
       setSelectedTable("");
+      setDiningSetupInProgress(false);
       setCustomerDraft({ ...customer });
+      setModal("customer");
     } else {
       setSelectedTable("");
+      setDiningSetupInProgress(false);
+      setModal(null);
     }
+  };
+
+  const openDiningPaxEntry = (continueDiningSetup = false) => {
+    setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+    setDiningSetupInProgress(continueDiningSetup);
+    setModal("pax");
   };
 
   const openCurrentContext = () => {
     if (serviceType === "Dining") {
-      openTablePicker(areaName);
+      openTablePicker(areaName, true);
     } else if (serviceType === "Pick Up" || serviceType === "Delivery") {
+      setActiveSection("registration");
+      setOrderPanelOpen(false);
       setCustomerDraft({ ...customer });
       setModal("customer");
     } else {
@@ -899,14 +1207,39 @@ export default function PosWorkspace() {
       notify("Enter a delivery address.");
       return;
     }
-    setCustomer({
+    const savedCustomer = {
       ...customerDraft,
       phone: customerDraft.phone.trim(),
       name: customerDraft.name.trim() || "Customer",
       address: customerDraft.address.trim(),
-    });
+    };
+    setCustomer(savedCustomer);
+    setCustomerDraft(savedCustomer);
     setModal(null);
-    notify("Customer details added to the order.");
+    setActiveSection("registration");
+    setOrderPanelOpen(false);
+    notify("Customer details saved. Add items from the Registration menu.");
+  };
+
+  const confirmPaxCounts = () => {
+    const local = Number(paxDraft.local);
+    const foreign = Number(paxDraft.foreign);
+    const validCount = (value: number, raw: string) => raw.trim() !== "" && Number.isInteger(value) && value >= 0 && value <= 99;
+    if (!validCount(local, paxDraft.local) || !validCount(foreign, paxDraft.foreign)) {
+      notify("Enter whole-number local and foreign pax counts from 0 to 99.");
+      return;
+    }
+    if (local + foreign < 1) {
+      notify("At least one local or foreign guest is required.");
+      return;
+    }
+    setLocalPaxCount(local);
+    setForeignPaxCount(foreign);
+    setDiningSetupInProgress(false);
+    setModal(null);
+    setActiveSection("registration");
+    setOrderPanelOpen(false);
+    notify("Dining setup complete. Add items from the Registration menu.");
   };
 
   const changeLineQty = (lineId: string, delta: number) => {
@@ -941,6 +1274,10 @@ export default function PosWorkspace() {
     setSelectedLineId(null);
     setServiceType("Take Away");
     setSelectedTable("");
+    setLocalPaxCount(1);
+    setForeignPaxCount(0);
+    setPaxDraft({ local: "1", foreign: "0" });
+    setDiningSetupInProgress(false);
     setCustomer(EMPTY_CUSTOMER);
     setCustomerDraft(EMPTY_CUSTOMER);
     setSteward(stewards[0]?.id ?? "");
@@ -970,7 +1307,7 @@ export default function PosWorkspace() {
       return;
     }
     if (serviceType === "Dining" && !selectedTable) {
-      openTablePicker(areaName);
+      openTablePicker(areaName, true);
       notify("Select a table before sending KOT / BOT.");
       return;
     }
@@ -983,6 +1320,10 @@ export default function PosWorkspace() {
     if (!currentSteward) {
       if (stewardsLoading) notify("The steward list is still loading.");
       else if (stewards.length) {
+        if (serviceType === "Dining") {
+          setDiningSetupInProgress(true);
+          setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+        }
         openStewardPicker();
         notify("Select a steward before sending KOT / BOT.");
       } else notify(stewardsError || "No enabled stewards were found for this location.");
@@ -1002,6 +1343,8 @@ export default function PosWorkspace() {
       items: totalItems,
       status: "Preparing",
       tableContext: serviceType === "Dining" ? selectedTable : "",
+      localPax: serviceType === "Dining" ? localPaxCount : 0,
+      foreignPax: serviceType === "Dining" ? foreignPaxCount : 0,
       customer: { ...customer },
     };
 
@@ -1034,6 +1377,10 @@ export default function PosWorkspace() {
     setEditingReference(order.reference);
     setServiceType(order.serviceType);
     setSelectedTable(order.tableContext || (order.serviceType === "Dining" ? order.reference : ""));
+    setLocalPaxCount(order.localPax);
+    setForeignPaxCount(order.foreignPax);
+    setPaxDraft({ local: String(order.localPax), foreign: String(order.foreignPax) });
+    setDiningSetupInProgress(false);
     if (order.tableContext) {
       const area = order.tableContext.split(" · ")[1];
       if (area && TABLE_AREAS.some((entry) => entry.name === area)) setAreaName(area);
@@ -1086,6 +1433,7 @@ export default function PosWorkspace() {
         levels: matched?.levels ?? [],
         description: matched?.description ?? "",
         available: matched?.available ?? true,
+        fastMoving: matched?.fastMoving ?? false,
         imageUrl: matched?.imageUrl ?? null,
         listOrder: matched?.listOrder ?? index,
         askForPrice: false,
@@ -1178,6 +1526,13 @@ export default function PosWorkspace() {
     notify("Returned to the menu root. The current order is unchanged.");
   };
 
+  const navigateToMenuPath = (index: number) => {
+    const nextLevels = selectedLevels.slice(0, index + 1);
+    setSelectedLevels(nextLevels);
+    setSelectedLevelNumber(index < 0 ? 1 : (nextLevels[index]?.level ?? 0) + 1);
+    setSearch("");
+  };
+
   const addBack = () => {
     if (search) {
       setSearch("");
@@ -1203,7 +1558,7 @@ export default function PosWorkspace() {
   };
 
   return (
-    <div className="pos-page">
+    <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""}`} ref={pageRef}>
       <header className="pos-page-heading">
         <div>
           <div className="pos-eyebrow">MILA MIRISSA · COUNTER</div>
@@ -1261,30 +1616,30 @@ export default function PosWorkspace() {
               <span className="pos-menu-count">{pathItems.length} items</span>
             </div>
             <div className="pos-filter-split" aria-label="Menu filters">
-              <section className="pos-filter-half pos-level-filter-half" aria-label="Levels">
+              <section className="pos-filter-half pos-level-filter-half" aria-label="Menu path">
                 <div className="pos-filter-heading">
                   <span>LEVELS</span>
                 </div>
-                <div className="pos-level-tabs" role="tablist" aria-label="Levels with menu data in this view">
-                  {availableLevelNumbers.length ? availableLevelNumbers.map((levelNumber) => (
-                    <button
-                      key={levelNumber}
-                      className={`pos-level-tab ${activeLevelNumber === levelNumber ? "is-active" : ""}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeLevelNumber === levelNumber}
-                      onClick={() => {
-                        setSelectedLevels((current) => current.filter((level) => level.level < levelNumber));
-                        setSelectedLevelNumber(levelNumber);
-                        setSearch("");
-                      }}
-                    >
-                      Level {levelNumber}
-                    </button>
-                  )) : (
-                    <span className="pos-level-empty">No levels in this view</span>
-                  )}
-                </div>
+                <nav className="pos-level-path" aria-label="Current menu path">
+                  <button
+                    className={`pos-breadcrumb pos-breadcrumb-root ${selectedLevels.length === 0 ? "is-current" : ""}`}
+                    type="button"
+                    aria-current={selectedLevels.length === 0 ? "page" : undefined}
+                    onClick={() => navigateToMenuPath(-1)}
+                  >{activeCategoryLabel}</button>
+                  {selectedLevels.map((level, index) => (
+                    <span className="pos-breadcrumb-part" key={`${level.level}-${level.id}`}>
+                      <span className="pos-subcategory-chevron" aria-hidden="true">›</span>
+                      <button
+                        type="button"
+                        className={`pos-breadcrumb ${index === selectedLevels.length - 1 ? "is-current" : ""}`}
+                        aria-current={index === selectedLevels.length - 1 ? "page" : undefined}
+                        onClick={() => navigateToMenuPath(index)}
+                        title={`Go to ${level.name}`}
+                      >{level.name}</button>
+                    </span>
+                  ))}
+                </nav>
               </section>
               <section className="pos-filter-half pos-category-filter-half" aria-label="Categories">
                 <div className="pos-filter-heading">
@@ -1319,16 +1674,6 @@ export default function PosWorkspace() {
                 />
               </label>
             </div>
-          </div>
-
-          <div className="pos-subcategory-row" aria-label="Menu location">
-            <strong>{activeCategoryLabel}</strong>
-            {selectedLevels.map((level, index) => (
-              <span className="pos-breadcrumb-part" key={`${level.level}-${level.id}`}>
-                <span className="pos-subcategory-chevron" aria-hidden="true">›</span>
-                <button type="button" className="pos-breadcrumb" onClick={() => { setSelectedLevels((current) => current.slice(0, index + 1)); setSelectedLevelNumber(level.level + 1); }}>{level.name}</button>
-              </span>
-            ))}
           </div>
 
           <div className="pos-product-grid">
@@ -1383,7 +1728,11 @@ export default function PosWorkspace() {
               ))
             ) : (
               <div className="pos-empty-menu">
-                {searchTerm ? "No items match your search." : "No items are available at this level."}
+                {searchTerm
+                  ? "No items match your search."
+                  : activeCategory === "FastMoving"
+                    ? "No menu items are flagged as fast moving."
+                    : "No items are available at this level."}
               </div>
             )}
           </div>
@@ -1402,7 +1751,6 @@ export default function PosWorkspace() {
             </div>
             <span className="pos-footer-spacer" aria-hidden="true" />
             <div className="pos-footer-quick-actions" role="group" aria-label="Additional menu buttons">
-              <button className="pos-footer-button pos-footer-quick" type="button" disabled aria-disabled="true" title="Not available yet">Fast Moving Items</button>
               <button
                 className="pos-footer-button pos-footer-quick pos-options-mobile-trigger"
                 type="button"
@@ -1450,6 +1798,13 @@ export default function PosWorkspace() {
                 {currentContext}<span aria-hidden="true">›</span>
               </button>
             </div>
+            {serviceType === "Dining" && selectedTable && (
+              <div className="pos-pax-summary">
+                <span className="pos-pax-summary-label">Guests</span>
+                <span className="pos-pax-summary-count"><strong>{localPaxCount}</strong> Local <i aria-hidden="true">·</i> <strong>{foreignPaxCount}</strong> Foreign</span>
+                <button type="button" onClick={() => openDiningPaxEntry(false)} aria-label="Edit local and foreign pax counts">Edit</button>
+              </div>
+            )}
 
             <div className="pos-service-modes" role="group" aria-label="Service type">
               {(["Take Away", "Dining", "Pick Up", "Delivery"] as const).map((mode) => (
@@ -1576,7 +1931,7 @@ export default function PosWorkspace() {
               <div className="pos-order-card-top">
                 <div className="pos-order-reference">
                   <span className="pos-order-reference-icon"><Icon name={order.serviceType === "Dining" ? "table" : "cart"} size={18} /></span>
-                  <span className="pos-order-reference-text"><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}</small></span>
+                  <span className="pos-order-reference-text"><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}{order.serviceType === "Dining" ? ` · ${order.localPax} local / ${order.foreignPax} foreign` : ""}</small></span>
                 </div>
                 <span className={`pos-order-card-status is-${order.status.toLocaleLowerCase()}`}>{order.status}</span>
               </div>
@@ -1614,7 +1969,7 @@ export default function PosWorkspace() {
       )}
 
       {modal === "stewards" && (
-        <ModalFrame title="Choose Steward" description="Choose the POS user responsible for this order." className="pos-modal-steward" onClose={() => setModal(null)}>
+        <ModalFrame title="Choose Steward" description="Choose the POS user responsible for this order." className="pos-modal-steward" fullScreen onClose={() => { setDiningSetupInProgress(false); setModal(null); }}>
           <label className="pos-steward-search">
             <Icon name="search" size={16} />
             <input type="search" value={stewardSearch} onChange={(event) => setStewardSearch(event.target.value)} placeholder="Search by User ID or User Name…" aria-label="Search stewards by User ID or User Name" />
@@ -1646,6 +2001,39 @@ export default function PosWorkspace() {
               </button>
             ))}
             {!stewardsLoading && !stewardsError && filteredStewards.length === 0 && <div className="pos-steward-empty">No users match that search.</div>}
+          </div>
+        </ModalFrame>
+      )}
+
+      {modal === "pax" && (
+        <ModalFrame
+          title="Dining Pax Details"
+          description="Enter local and foreign guest counts separately to complete dining registration."
+          className="pos-modal-narrow pos-modal-pax"
+          onClose={() => { setDiningSetupInProgress(false); setModal(null); }}
+        >
+          <div className="pos-pax-context">
+            <span>Table</span><strong>{selectedTable || "Not selected"}</strong>
+            <span>Steward</span><strong>{currentSteward?.name ?? "Not selected"}</strong>
+          </div>
+          <div className="pos-pax-fields">
+            <label className="pos-field">
+              <span>Local pax</span>
+              <input type="number" min="0" max="99" step="1" inputMode="numeric" value={paxDraft.local} onChange={(event) => setPaxDraft((current) => ({ ...current, local: event.target.value }))} />
+            </label>
+            <label className="pos-field">
+              <span>Foreign pax</span>
+              <input type="number" min="0" max="99" step="1" inputMode="numeric" value={paxDraft.foreign} onChange={(event) => setPaxDraft((current) => ({ ...current, foreign: event.target.value }))} />
+            </label>
+          </div>
+          <div className="pos-pax-total" aria-live="polite">
+            <span>Total guests</span>
+            <strong>{(Number(paxDraft.local) || 0) + (Number(paxDraft.foreign) || 0)}</strong>
+          </div>
+          <div className="pos-modal-actions">
+            {diningSetupInProgress && <button className="pos-button" type="button" onClick={() => setModal("stewards")}>Back to Steward</button>}
+            <button className="pos-button" type="button" onClick={() => { setDiningSetupInProgress(false); setModal(null); }}>Cancel</button>
+            <button className="pos-button pos-button-primary" type="button" onClick={confirmPaxCounts}>Continue to Menu</button>
           </div>
         </ModalFrame>
       )}
@@ -1749,7 +2137,7 @@ export default function PosWorkspace() {
           <div className="pos-editor-product-summary">
             <span>Menu item</span>
             <strong>{selectedProduct.name}</strong>
-            <small>Starting price: {money(selectedProduct.price)}</small>
+            
           </div>
           <div className="pos-open-item-fields">
             <label className="pos-field">
@@ -1876,7 +2264,8 @@ export default function PosWorkspace() {
           title="Table Layout"
           description="Choose an available table from its position in the dining area."
           className="pos-modal-floorplan"
-          onClose={() => setModal(null)}
+          fullScreen
+          onClose={() => { setDiningSetupInProgress(false); setModal(null); }}
         >
           <div className="pos-floorplan-toolbar">
             <div className="pos-area-tabs" role="tablist" aria-label="Dining areas">
@@ -1957,14 +2346,14 @@ export default function PosWorkspace() {
           </div>
 
           <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button>
+            <button className="pos-button" type="button" onClick={() => { setDiningSetupInProgress(false); setModal(null); }}>Cancel</button>
             <button className="pos-button pos-button-primary" type="button" disabled={!selectedMapTableData || selectedMapTableIsOccupied} onClick={confirmTableSelection}>{selectedMapTableData ? `Select ${tableLabel(selectedMapTableData.number)}` : "Select Table"}</button>
           </div>
         </ModalFrame>
       )}
 
       {modal === "customer" && (
-        <ModalFrame title={serviceType === "Pick Up" ? "Pick Up Order" : "Delivery Order"} description="Enter contact details and review previous orders." className="pos-modal-wide" onClose={() => setModal(null)}>
+        <ModalFrame title={serviceType === "Pick Up" ? "Pick Up Order" : "Delivery Order"} description="Enter contact details and review previous orders." className="pos-modal-wide pos-modal-customer" fullScreen onClose={() => setModal(null)}>
           <form className="pos-customer-form" onSubmit={saveCustomer}>
             <div className="pos-customer-layout">
               <section className="pos-form-card">
@@ -1992,7 +2381,7 @@ export default function PosWorkspace() {
                 <p className="pos-history-hint">Enter a contact number to check previous orders.</p>
               </section>
             </div>
-            <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button><button className="pos-button" type="button" onClick={() => { setCustomerDraft(EMPTY_CUSTOMER); }}>Reset</button><button className="pos-button pos-button-primary" type="submit">Confirm</button></div>
+            <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setModal(null)}>Cancel</button><button className="pos-button" type="button" onClick={() => { setCustomerDraft(EMPTY_CUSTOMER); }}>Reset</button><button className="pos-button pos-button-primary" type="submit">Save &amp; Return to Menu</button></div>
           </form>
         </ModalFrame>
       )}
@@ -2025,6 +2414,24 @@ export default function PosWorkspace() {
           ><Icon name="close" size={15} /></button>
         </header>
         <div className="pos-options-content">
+          <div className="pos-options-keyboard-setting">
+            <div className="pos-options-keyboard-copy">
+              <span className="pos-options-keyboard-icon" aria-hidden="true">⌨</span>
+              <span><strong>On-screen keyboard</strong><small id="pos-onscreen-keyboard-description">POS Split layout · shown when an editable field is focused.</small></span>
+            </div>
+            <button
+              className={`pos-options-switch ${onScreenKeyboardEnabled ? "is-on" : ""}`}
+              type="button"
+              role="switch"
+              aria-checked={onScreenKeyboardEnabled}
+              aria-label="On-screen keyboard"
+              aria-describedby="pos-onscreen-keyboard-description"
+              onClick={toggleOnScreenKeyboard}
+            >
+              <span className="pos-options-switch-track" aria-hidden="true"><span /></span>
+              <span className="pos-options-switch-state">{onScreenKeyboardEnabled ? "ON" : "OFF"}</span>
+            </button>
+          </div>
           <div className="pos-options-content-title"><span>Controls</span><span>15 actions</span></div>
           <div className="pos-options-action-grid">
             {POS_OPTION_ACTIONS.map((action) => (
@@ -2054,6 +2461,18 @@ export default function PosWorkspace() {
           <button type="button" onClick={() => setOptionsOpen(false)}><span aria-hidden="true">×</span> Cancel</button>
         </footer>
       </aside>
+
+      {onScreenKeyboardEnabled && keyboardTarget?.isConnected && (
+        <TouchKeyboard
+          mode={getTouchKeyboardMode(keyboardTarget)}
+          multiline={keyboardTarget instanceof HTMLTextAreaElement}
+          fieldLabel={keyboardTarget.getAttribute("aria-label") || keyboardTarget.getAttribute("placeholder") || keyboardTarget.name || "Touch input"}
+          shifted={keyboardShifted}
+          symbols={keyboardSymbols}
+          onKey={handleTouchKeyboardKey}
+          onClose={() => { keyboardTarget.blur(); setKeyboardTarget(null); }}
+        />
+      )}
 
       {toast && <div className="pos-toast" role="status" aria-live="polite">{toast}</div>}
     </div>
