@@ -2322,7 +2322,9 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
 /* Current / previous order tabs and paired Steward / Customer controls. */
 .pos-order-header { align-items: flex-start; }
 .pos-order-heading-copy { min-width: 0; flex: 1 1 auto; }
-.pos-order-tabs { display: flex; min-width: 0; max-width: 100%; align-items: center; gap: 3px; }
+.pos-order-tabs { display: flex; width: max-content; min-width: 0; max-width: 100%; align-items: center; gap: 3px; }
+.pos-order-tabs.has-previous { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 3px; border: 1px solid #E8DED3; border-radius: 10px; background: #F8F4EE; }
+.pos-order-tabs.has-previous .pos-order-tab { width: 100%; padding-inline: 4px; }
 .pos-order-tab {
   display: inline-flex;
   min-width: 0;

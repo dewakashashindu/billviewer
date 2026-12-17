@@ -640,6 +640,7 @@ export default function PosWorkspace() {
   const [paymentKeypadValue, setPaymentKeypadValue] = useState("");
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [editingReference, setEditingReference] = useState("");
+  const [isAddingMoreToExistingOrder, setIsAddingMoreToExistingOrder] = useState(false);
   const [modal, setModal] = useState<ModalName>(null);
   const [toast, setToast] = useState("");
   const [orderPanelOpen, setOrderPanelOpen] = useState(false);
@@ -1085,7 +1086,8 @@ export default function PosWorkspace() {
   }), [currentCustomerDigits, editingOrderId, orders, selectedTable, serviceType]);
   const showSamplePreviousHistory = currentCustomerDigits.length >= 9 && currentCustomerDigits.endsWith("1234567");
   const previousHistoryCount = previousOrders.length || (showSamplePreviousHistory ? SAMPLE_HISTORY.length : 0);
-  const visibleOrderPanelTab: OrderPanelTab = orderPanelTab;
+  const showPreviousOrderTab = isAddingMoreToExistingOrder && Boolean(editingOrderId);
+  const visibleOrderPanelTab: OrderPanelTab = showPreviousOrderTab ? orderPanelTab : "current";
   const qrIndicatorStatus = qrOrdersLoading && qrOrders.length === 0
     ? "Checking…"
     : qrOrdersError && qrOrders.length === 0
@@ -1349,6 +1351,7 @@ export default function PosWorkspace() {
 
   const addProduct = (product: Product, qty: number, remark = "", options: CartLineOptions = {}) => {
     const cleanRemark = remark.trim();
+    if (editingOrderId && editingSavedOrder) setIsAddingMoreToExistingOrder(true);
     const isSpecialLine = options.openItm === "Y" || options.isSetMenu === true;
     const unitPrice = Number.isFinite(options.unitPrice) ? Number(options.unitPrice) : product.price;
     const people = [...new Set((options.people ?? []).map((person) => person.trim()).filter(Boolean))];
@@ -1617,6 +1620,7 @@ export default function PosWorkspace() {
     setCustomerDraft({ ...nextCustomer });
     setEditingOrderId(null);
     setEditingReference("");
+    setIsAddingMoreToExistingOrder(false);
     setOrderStatus("New");
     setOrderPanelTab("current");
     setOrderPanelOpen(false);
@@ -1804,6 +1808,8 @@ export default function PosWorkspace() {
 
   const handleCartItemPointerDown = (lineId: string, event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.pointerType !== "touch") return;
+    // This event-time clock read is intentionally not part of render calculation.
+    // eslint-disable-next-line react-hooks/purity
     const now = Date.now();
     const previousTap = lastCartItemTapRef.current;
     if (previousTap?.lineId === lineId && now - previousTap.timestamp <= 450) {
@@ -1818,6 +1824,8 @@ export default function PosWorkspace() {
   };
 
   const handleCartItemDoubleClick = (lineId: string) => {
+    // This event-time clock read is intentionally not part of render calculation.
+    // eslint-disable-next-line react-hooks/purity
     if (Date.now() - lastTouchDoubleTapAtRef.current <= 500) return;
     revealCartLineActions(lineId);
   };
@@ -1850,6 +1858,7 @@ export default function PosWorkspace() {
     setSteward(stewards[0]?.id ?? "");
     setEditingOrderId(null);
     setEditingReference("");
+    setIsAddingMoreToExistingOrder(false);
     setOrderStatus("New");
     setOrderPanelTab("current");
     setOrderPanelOpen(false);
@@ -1889,9 +1898,13 @@ export default function PosWorkspace() {
     const existingOrder = editingOrderId ? orders.find((order) => order.id === editingOrderId) : undefined;
     const orderId = editingOrderId ?? `pos-${orderIdSequence}`;
     const reference = existingOrder?.reference || currentReference;
-    const ticketLines = mergeTicketLines(existingOrder?.lines ?? [], cart);
-    const ticketTotal = ticketLines.reduce((sum, line) => sum + cartLineAmount(line), 0);
-    const ticketItemCount = ticketLines.reduce((sum, line) => sum + line.qty, 0);
+    // Only this unsent cart batch belongs to the new KOT/BOT. Merge it into the
+    // in-session order summary separately so previously sent lines are not resent.
+    const currentTicketLines = cart.map(cloneCartLine);
+    const updatedOrderLines = mergeTicketLines(existingOrder?.lines ?? [], currentTicketLines);
+    const ticketTotal = updatedOrderLines.reduce((sum, line) => sum + cartLineAmount(line), 0);
+    const ticketItemCount = updatedOrderLines.reduce((sum, line) => sum + line.qty, 0);
+    const currentTicketItemCount = currentTicketLines.reduce((sum, line) => sum + line.qty, 0);
     const now = new Date().toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" });
     const savedOrder: PosOrder = {
       id: orderId,
@@ -1899,7 +1912,7 @@ export default function PosWorkspace() {
       serviceType,
       time: now,
       steward: currentSteward,
-      lines: ticketLines,
+      lines: updatedOrderLines,
       total: ticketTotal,
       items: ticketItemCount,
       status: "Preparing",
@@ -1933,14 +1946,15 @@ export default function PosWorkspace() {
     setOrderPanelOpen(false);
     setModal(null);
     notify(existingOrder
-      ? `KOT / BOT sent · new lines merged into ${reference}.`
-      : `KOT / BOT sent · ${reference} saved in Previous Orders.`);
+      ? `KOT / BOT batch recorded · ${currentTicketItemCount} new item${currentTicketItemCount === 1 ? "" : "s"} added to ${reference}; previous items were not resent.`
+      : `KOT / BOT batch recorded · ${reference} added to Orders.`);
   };
 
   const addMoreToOrder = (order: PosOrder) => {
     const orderTableContext = order.tableContext || (order.serviceType === "Dining" ? order.reference : "");
     setEditingOrderId(order.id);
     setEditingReference(order.reference);
+    setIsAddingMoreToExistingOrder(true);
     setServiceType(order.serviceType);
     setSelectedTable(orderTableContext);
     setExtraDiningPersonLimit(maxAssignedPersonNumber(order.lines));
@@ -2183,6 +2197,7 @@ export default function PosWorkspace() {
     }
 
     setCart(nextCart);
+    if (editingOrderId && editingSavedOrder) setIsAddingMoreToExistingOrder(true);
     setSelectedLineId(firstAddedId || null);
     setOrderStatus("New");
     setAddedQrOrderKeys((current) => new Set(current).add(qrOrderKey(order)));
@@ -2213,7 +2228,7 @@ export default function PosWorkspace() {
     : serviceType === "Take Away"
       ? "Service Type"
       : "Customer";
-  const currentRegistrationLabel = editingOrderId ? "Add More to Order" : "Registration";
+  const currentRegistrationLabel = isAddingMoreToExistingOrder ? "Add More to Order" : "Registration";
   const customerModalService = pendingServiceType ?? serviceType;
 
   const returnToMenuRoot = () => {
@@ -2489,16 +2504,18 @@ export default function PosWorkspace() {
         <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={visibleOrderPanelTab === "current" ? "Current order" : "Previous order history"}>
           <header className="pos-order-header">
             <div className="pos-order-heading-copy">
-              <div className="pos-order-tabs" role="tablist" aria-label="Order panel">
+              <div className={`pos-order-tabs ${showPreviousOrderTab ? "has-previous" : ""}`} role="tablist" aria-label="Order panel">
                 <button id="pos-current-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>Current Order</button>
-                <button id="pos-previous-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")}>Previous Orders</button>
+                {showPreviousOrderTab && (
+                  <button id="pos-previous-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")} title="View items already sent for this order">Previous Orders</button>
+                )}
               </div>
-              <div className="pos-order-number">{visibleOrderPanelTab === "current" ? currentRegistrationLabel : editingReference ? `Sent ticket · ${editingReference}` : "Matching order history"}</div>
+              <div className="pos-order-number">{visibleOrderPanelTab === "current" ? currentRegistrationLabel : editingReference ? `Previously sent items · ${editingReference}` : "Previous order items"}</div>
             </div>
             <div className="pos-order-header-right">
               {visibleOrderPanelTab === "current"
                 ? <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>
-                : <span className="pos-order-status is-history">{previousHistoryCount ? `${previousHistoryCount} order${previousHistoryCount === 1 ? "" : "s"}` : "No history"}</span>}
+                : <span className="pos-order-status is-history">{editingSavedOrder ? `${editingSavedOrder.items} sent item${editingSavedOrder.items === 1 ? "" : "s"}` : previousHistoryCount ? `${previousHistoryCount} order${previousHistoryCount === 1 ? "" : "s"}` : "No history"}</span>}
               <button className="pos-icon-button pos-order-close" type="button" onClick={() => setOrderPanelOpen(false)} aria-label="Close order panel">
                 <Icon name="close" size={16} />
               </button>
@@ -2563,7 +2580,7 @@ export default function PosWorkspace() {
                 <thead><tr><th>Item Name</th><th>Qty</th><th>Amount</th><th><span className="pos-sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {cart.length === 0 ? (
-                    <tr><td colSpan={4}><div className="pos-empty-cart">{editingOrderId ? <>Current Order is ready for new items.<br />Previously sent lines stay in Previous Orders.</> : <>No items yet.<br />Tap a menu item to add it.</>}</div></td></tr>
+                    <tr><td colSpan={4}><div className="pos-empty-cart">{isAddingMoreToExistingOrder ? <>No new items yet.<br />Add items here for the next KOT / BOT batch; sent items stay in Previous Orders.</> : editingOrderId ? <>Order saved in Orders.<br />Select Add More on that order to start another batch.</> : <>No items yet.<br />Tap a menu item to add it.</>}</div></td></tr>
                   ) : cart.map((line) => (
                     <tr key={line.id} className={selectedLineId === line.id ? "is-selected" : ""}>
                       <td className="pos-cart-item">
@@ -2616,7 +2633,30 @@ export default function PosWorkspace() {
           </div>
           ) : (
             <div className="pos-order-scroll pos-previous-order-panel" id="pos-order-panel-content" role="tabpanel" aria-labelledby="pos-previous-order-tab">
-              {previousOrders.length ? (
+              {editingSavedOrder ? (
+                <div className="pos-previous-order-list">
+                  <article className="pos-previous-order-card" key={editingSavedOrder.id}>
+                    <header>
+                      <div><strong>{editingSavedOrder.reference}</strong><small>{editingSavedOrder.serviceType} · {editingSavedOrder.time}</small></div>
+                      <div className="pos-previous-order-summary">
+                        <span className={`pos-order-status pos-previous-status is-${editingSavedOrder.status.toLocaleLowerCase()}`}>{editingSavedOrder.status}</span>
+                        <b>{money(editingSavedOrder.total)}</b>
+                      </div>
+                    </header>
+                    {editingSavedOrder.tableContext && <p className="pos-previous-order-context">{editingSavedOrder.tableContext}</p>}
+                    <div className="pos-previous-order-lines">
+                      {editingSavedOrder.lines.map((line) => (
+                        <div key={line.id}>
+                          <span>{line.qty}×</span>
+                          <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.join(" · ")}</small> : null}</div>
+                          <b>{money(cartLineAmount(line))}</b>
+                        </div>
+                      ))}
+                    </div>
+                    <footer>Previously sent lines · read only. The next KOT / BOT uses Current Order items only.</footer>
+                  </article>
+                </div>
+              ) : previousOrders.length ? (
                 <div className="pos-previous-order-list">
                   {previousOrders.map((order) => (
                     <article className="pos-previous-order-card" key={order.id}>
@@ -2662,7 +2702,7 @@ export default function PosWorkspace() {
 
           {visibleOrderPanelTab === "current" && (
             <footer className="pos-order-actions">
-              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length}>KOT / BOT</button>
+              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length} title={isAddingMoreToExistingOrder ? "Send only the new items in Current Order; previously sent items are not resent." : "Send the current order items as a KOT / BOT batch."} aria-label={isAddingMoreToExistingOrder ? "Send only new Current Order items as the next KOT / BOT batch" : "Send Current Order items as KOT / BOT"}>KOT / BOT</button>
             </footer>
           )}
         </aside>
