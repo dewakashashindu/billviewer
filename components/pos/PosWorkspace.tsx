@@ -1042,6 +1042,7 @@ export default function PosWorkspace() {
     ? tableSeatCapacity(selectedTable, tableRecords, selectedTableFallbackCapacity)
     : 0;
   const editingSavedOrder = editingOrderId ? orders.find((order) => order.id === editingOrderId) : undefined;
+  const editingCartLine = editingCartLineId ? cart.find((line) => line.id === editingCartLineId) ?? null : null;
   const diningPeopleLimit = Math.min(99, Math.max(
     selectedDiningCapacity,
     extraDiningPersonLimit,
@@ -1288,12 +1289,28 @@ export default function PosWorkspace() {
     setRemarkSearch("");
   };
 
+  const getMatchingRegularCartLines = (product: Product) => cart.filter((line) =>
+    !line.openItm && !line.isSetMenu
+    && line.product.id.trim().toLocaleUpperCase() === product.id.trim().toLocaleUpperCase(),
+  );
+  const getEditableRegularCartLine = (matchingLines: CartLine[]) => {
+    const defaultLine = matchingLines.find((line) => !line.remark.trim() && !line.people?.length);
+    return defaultLine ?? (matchingLines.length === 1 ? matchingLines[0] : undefined);
+  };
+
   const openQuantity = (product: Product) => {
-    setSelectedProduct(product);
-    setQuantity("1");
-    setItemRemark("");
-    setDiningPersonDraft([]);
-    setEditingCartLineId(null);
+    const matchingLines = getMatchingRegularCartLines(product);
+    const existingLine = getEditableRegularCartLine(matchingLines);
+    setSelectedProduct(existingLine?.product ?? product);
+    setQuantity(existingLine ? String(existingLine.qty) : "1");
+    setItemRemark(existingLine?.remark ?? "");
+    setDiningPersonDraft([...(existingLine?.people ?? [])]);
+    setEditingCartLineId(existingLine?.id ?? null);
+    if (existingLine) {
+      setSelectedLineId(existingLine.id);
+      setOpenCartActionsLineId(null);
+      setExtraDiningPersonLimit((current) => Math.max(current, maxPersonNumber(existingLine.people ?? [])));
+    }
     setRemarkPickerOpen(false);
     setRemarkSearch("");
     setModal("quantity");
@@ -2445,31 +2462,45 @@ export default function PosWorkspace() {
                 );
               })
             ) : visibleProducts.length ? (
-              visibleProducts.map((product, index) => (
-                <div key={`${product.id}-${product.category}-${product.levels.map((level) => `${level.level}:${level.id}`).join("/")}-${index}`} className="pos-product-tile">
-                  <button
-                    type="button"
-                    className="pos-product-main"
-                    onClick={() => handleProductTap(product)}
-                    aria-label={`${product.askForPrice ? "Open Ask for Price editor for" : product.setMenu ? "Open Set Menu editor for" : "Add one"} ${product.name}, ${product.askForPrice ? "ask for price" : money(product.price)}`}
-                  >
-                    <span className="pos-product-image-area" aria-hidden="true">
-                      {product.imageUrl && <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={480} height={180} unoptimized onError={(event) => { event.currentTarget.style.display = "none"; }} />}
-                    </span>
-                    <span className="pos-product-content">
-                      <span className="pos-product-name">{product.name}</span>
-                      <span className="pos-product-price">{product.askForPrice ? "Ask for price" : money(product.price)}</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="pos-product-plus"
-                    onClick={() => openQuantity(product)}
-                    aria-label={`Quick-add ${product.name}; set quantity and remark, with Dining person assignment`}
-                    title="Quick-add: set quantity and item remark; Dining orders can assign this item to people. Skips Ask for Price and Set Menu editors."
-                  ><Icon name="plus" size={15} /></button>
-                </div>
-              ))
+              visibleProducts.map((product, index) => {
+                const matchingCartLines = getMatchingRegularCartLines(product);
+                const editableCartLine = getEditableRegularCartLine(matchingCartLines);
+                const isAlreadyAdded = !product.askForPrice && !product.setMenu && matchingCartLines.length > 0;
+                const alreadyAddedLabel = editableCartLine ? `Already added · Qty ${editableCartLine.qty}` : "Already added";
+                const alreadyAddedAccessibleText = isAlreadyAdded
+                  ? `; already added${editableCartLine ? `, quantity ${editableCartLine.qty}` : ""}`
+                  : "";
+                return (
+                  <div key={`${product.id}-${product.category}-${product.levels.map((level) => `${level.level}:${level.id}`).join("/")}-${index}`} className="pos-product-tile">
+                    <button
+                      type="button"
+                      className="pos-product-main"
+                      onClick={() => handleProductTap(product)}
+                      aria-label={`${product.askForPrice ? "Open Ask for Price editor for" : product.setMenu ? "Open Set Menu editor for" : "Add one"} ${product.name}, ${product.askForPrice ? "ask for price" : money(product.price)}${alreadyAddedAccessibleText}`}
+                    >
+                      <span className="pos-product-image-area" aria-hidden="true">
+                        {product.imageUrl && <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={480} height={180} unoptimized onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                      </span>
+                      <span className="pos-product-content">
+                        <span className="pos-product-name">{product.name}</span>
+                        {isAlreadyAdded && (
+                          <span className="pos-qty-existing-badge pos-menu-item-added-badge">
+                            <span aria-hidden="true">✓</span>{alreadyAddedLabel}
+                          </span>
+                        )}
+                        <span className="pos-product-price">{product.askForPrice ? "Ask for price" : money(product.price)}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="pos-product-plus"
+                      onClick={() => openQuantity(product)}
+                      aria-label={`Quick-add ${product.name}; set quantity and remark, with Dining person assignment${alreadyAddedAccessibleText}`}
+                      title="Quick-add: set quantity and item remark; Dining orders can assign this item to people. Skips Ask for Price and Set Menu editors."
+                    ><Icon name="plus" size={15} /></button>
+                  </div>
+                );
+              })
             ) : (
               <div className="pos-empty-menu">
                 {searchTerm
@@ -2507,7 +2538,7 @@ export default function PosWorkspace() {
               <div className={`pos-order-tabs ${showPreviousOrderTab ? "has-previous" : ""}`} role="tablist" aria-label="Order panel">
                 <button id="pos-current-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>Current Order</button>
                 {showPreviousOrderTab && (
-                  <button id="pos-previous-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")} title="View items already sent for this order">Previous Orders</button>
+                  <button id="pos-previous-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")} title="View items already sent for this order">Previous Order</button>
                 )}
               </div>
               <div className="pos-order-number">{visibleOrderPanelTab === "current" ? currentRegistrationLabel : editingReference ? `Previously sent items · ${editingReference}` : "Previous order items"}</div>
@@ -2580,7 +2611,7 @@ export default function PosWorkspace() {
                 <thead><tr><th>Item Name</th><th>Qty</th><th>Amount</th><th><span className="pos-sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   {cart.length === 0 ? (
-                    <tr><td colSpan={4}><div className="pos-empty-cart">{isAddingMoreToExistingOrder ? <>No new items yet.<br />Add items here for the next KOT / BOT batch; sent items stay in Previous Orders.</> : editingOrderId ? <>Order saved in Orders.<br />Select Add More on that order to start another batch.</> : <>No items yet.<br />Tap a menu item to add it.</>}</div></td></tr>
+                    <tr><td colSpan={4}><div className="pos-empty-cart">{isAddingMoreToExistingOrder ? <>No new items yet.<br />Add items here for the next KOT / BOT batch; sent items stay in Previous Order.</> : editingOrderId ? <>Order saved in Orders.<br />Select Add More on that order to start another batch.</> : <>No items yet.<br />Tap a menu item to add it.</>}</div></td></tr>
                   ) : cart.map((line) => (
                     <tr key={line.id} className={selectedLineId === line.id ? "is-selected" : ""}>
                       <td className="pos-cart-item">
@@ -2777,30 +2808,29 @@ export default function PosWorkspace() {
               {visibleOrders.map((order) => {
                 const isSettled = settledOrderIds.has(order.id);
                 const isSelectedForPayment = paymentOrderId === order.id;
+                const orderIdentifier = order.serviceType === "Dining"
+                  ? order.tableContext.split(" · ")[0] || order.reference
+                  : order.reference;
+                const setMenuPlateCount = order.lines.reduce((sum, line) => sum + (line.isSetMenu ? line.qty : 0), 0);
                 return (
-                  <article className={`pos-order-card ${isSelectedForPayment ? "is-payment-selected" : ""}`} key={order.id}>
-                    <div className="pos-order-card-top">
-                      <div className="pos-order-reference">
-                        <span className="pos-order-reference-icon"><Icon name={order.serviceType === "Dining" ? "table" : "cart"} size={18} /></span>
-                        <span className="pos-order-reference-text"><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}{order.serviceType === "Dining" ? ` · ${order.localPax} local / ${order.foreignPax} foreign` : ""}</small></span>
+                  <article className={`pos-order-card ${isSelectedForPayment ? "is-payment-selected" : ""}`} data-service={order.serviceType} key={order.id}>
+                    <div className="pos-order-card-main">
+                      <div className="pos-order-card-top">
+                        <div className="pos-order-reference-text">
+                          <small>{order.serviceType === "Dining" ? "TABLE NO." : "ORDER NO."}</small>
+                          <strong>{orderIdentifier}</strong>
+                        </div>
+                        <span className={`pos-order-card-status is-${order.status.toLocaleLowerCase()}`}>{isSettled ? "Settled" : order.status}</span>
                       </div>
-                      <span className={`pos-order-card-status is-${order.status.toLocaleLowerCase()}`}>{isSettled ? "Settled" : order.status}</span>
-                    </div>
-                    <div className="pos-order-card-middle">
-                      <span className="pos-order-steward">
-                        <StewardAvatar person={order.steward} />
-                        <span><strong>{order.steward.name}</strong><small>User ID: {order.steward.id}</small></span>
-                      </span>
-                      <span className="pos-order-card-amount"><strong>{money(order.total)}</strong><small>{order.items} items</small></span>
-                    </div>
-                    <div className="pos-order-items-preview">
-                      {order.lines.slice(0, 2).map((line) => (
-                        <span className="pos-order-item-chip" key={line.id}>{cartLineName(line)}{line.qty > 1 ? ` ×${line.qty}` : ""}</span>
-                      ))}
-                      {order.lines.length > 2 && <span className="pos-order-item-chip is-more">+{order.lines.length - 2} more</span>}
+                      <div className="pos-order-card-context">
+                        <span>{order.serviceType}</span><small>{order.time}</small>
+                      </div>
+                      {setMenuPlateCount > 0 && (
+                        <span className="pos-order-set-menu-badge"><span aria-hidden="true">▦</span>Set Menu · {setMenuPlateCount} plate{setMenuPlateCount === 1 ? "" : "s"}</span>
+                      )}
+                      <div className="pos-order-card-total"><span>Order total</span><strong>{money(order.total)}</strong></div>
                     </div>
                     <div className="pos-order-card-bottom">
-                      <small>Entered today · {order.time}</small>
                       <span className="pos-order-card-actions">
                         <button className="pos-order-action is-add-more" type="button" onClick={() => addMoreToOrder(order)}><Icon name="plus" size={13} /> Add More</button>
                         <button className="pos-order-action is-pay" type="button" onClick={() => openPaymentForOrder(order)} disabled={isSettled} aria-pressed={isSelectedForPayment} title={isSettled ? "This order has been settled in this session" : `Pay ${order.reference}`}>{isSettled ? "Settled" : "Pay"}</button>
@@ -3256,15 +3286,20 @@ export default function PosWorkspace() {
 
       {modal === "quantity" && selectedProduct && (
         <ModalFrame
-          title={editingCartLineId ? "Edit Item" : "Item Quantity"}
-          description="Set quantity, add editable remarks, and assign diners for Dining orders."
+          title={editingCartLine ? "Edit Item" : "Item Quantity"}
+          description={editingCartLine ? "This item is already in the order. Adjust its total quantity and save changes." : "Set quantity, add editable remarks, and assign diners for Dining orders."}
           className={`pos-modal-item-quantity ${remarkPickerOpen ? "is-remark-picker-open" : ""}`}
           onClose={closeItemEditor}
         >
           <div className={`pos-item-quantity-layout ${remarkPickerOpen ? "has-remark-picker" : ""}`}>
             <div className="pos-item-quantity-details">
               <div className="pos-qty-product">
-                <strong>{selectedProduct.name}</strong><span>Unit price</span><b>{money(selectedProduct.price)}</b>
+                <div className="pos-qty-product-info">
+                  <strong>{selectedProduct.name}</strong>
+                  <span>Unit price</span>
+                  {editingCartLine && <span className="pos-qty-existing-badge"><span aria-hidden="true">✓</span>Already added · Qty {editingCartLine.qty}</span>}
+                </div>
+                <b>{money(selectedProduct.price)}</b>
               </div>
               <div className="pos-item-remark-editor">
                 <div className="pos-item-remark-toolbar">

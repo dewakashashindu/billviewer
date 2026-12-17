@@ -358,20 +358,64 @@
 .pos-orders-payment-layout.has-payment-selection.is-reversed .pos-orders-left { border-right: 0; border-left: 1px solid #E9E0D5; }
 .pos-page-heading .pos-swap-button:disabled { border-color: #E8DED3; background: #F7F4EF; color: #A29280; opacity: .72; cursor: not-allowed; }
 
-/* Compact order rows: keep three item previews on one line and reveal more orders. */
-.pos-orders-left .pos-order-card { min-height: 0; gap: 4px; padding: 7px 9px; }
-.pos-orders-left .pos-order-reference-icon { width: 30px; height: 30px; border-radius: 8px; }
-.pos-orders-left .pos-order-reference-text strong { font-size: 12px; }
-.pos-orders-left .pos-order-reference-text small { margin-top: 2px; font-size: 7px; }
-.pos-orders-left .pos-order-card-status { margin-top: 0; padding: 4px 7px; }
-.pos-orders-left .pos-order-card-middle { margin-top: 0; padding: 4px 0; }
-.pos-orders-left .pos-order-steward .pos-person-avatar { width: 25px; height: 25px; }
-.pos-orders-left .pos-order-card-amount strong { font-size: 11px; }
-.pos-orders-left .pos-order-items-preview { display: grid; min-height: 0; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; padding: 2px 0; overflow: hidden; }
-.pos-orders-left .pos-order-item-chip { width: 100%; min-width: 0; max-width: none; padding: 4px 5px; overflow: hidden; font-size: 7px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
-.pos-orders-left .pos-order-card-bottom { margin-top: 0; padding-top: 1px; }
-.pos-orders-left .pos-order-card-actions { gap: 5px; }
-.pos-orders-left .pos-order-action { min-height: 44px; }
+/* Compact service-colored order cards: 2–3 per row, no steward or item list. */
+.pos-orders-left .pos-order-grid { grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); gap: 9px; }
+.pos-orders-payment-layout.is-orders-fullscreen .pos-orders-left .pos-order-grid { grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); }
+/* auto-fill reserves the other columns so a single open order never stretches across the whole pane. */
+.pos-orders-payment-layout.has-payment-selection .pos-orders-left .pos-order-grid { grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); }
+.pos-orders-left .pos-order-card {
+  --pos-order-accent: #A76B26;
+  --pos-order-wash: #FAF2E7;
+  --pos-order-line: #E8CBA7;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--pos-order-line);
+  border-top: 4px solid var(--pos-order-accent);
+  border-radius: 11px;
+  background: linear-gradient(160deg,var(--pos-order-wash),#fff 48%);
+  box-shadow: 0 3px 10px rgba(60,42,24,.07);
+}
+.pos-orders-left .pos-order-card[data-service="Dining"] { --pos-order-accent: #5277A4; --pos-order-wash: #EEF3F9; --pos-order-line: #CAD7E6; }
+.pos-orders-left .pos-order-card[data-service="Take Away"] { --pos-order-accent: #A76B26; --pos-order-wash: #FAF2E7; --pos-order-line: #E8CBA7; }
+.pos-orders-left .pos-order-card[data-service="Pick Up"] { --pos-order-accent: #398A83; --pos-order-wash: #EDF7F5; --pos-order-line: #C2E0DB; }
+.pos-orders-left .pos-order-card[data-service="Delivery"] { --pos-order-accent: #765BA3; --pos-order-wash: #F3EFF9; --pos-order-line: #D8CCEB; }
+.pos-orders-left .pos-order-card:hover { border-color: var(--pos-order-line); box-shadow: 0 6px 15px color-mix(in srgb,var(--pos-order-accent) 15%,transparent); }
+.pos-orders-left .pos-order-card.is-payment-selected { border-color: var(--pos-order-accent); background: linear-gradient(160deg,var(--pos-order-wash),#fff 48%); box-shadow: inset 0 0 0 2px color-mix(in srgb,var(--pos-order-accent) 38%,transparent),0 5px 14px color-mix(in srgb,var(--pos-order-accent) 13%,transparent); }
+.pos-orders-left .pos-order-card-main { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 7px; padding: 9px 10px 7px; }
+.pos-orders-left .pos-order-card-top { align-items: flex-start; gap: 8px; }
+.pos-orders-left .pos-order-reference-text { min-width: 0; }
+.pos-orders-left .pos-order-reference-text small { display: block; color: var(--pos-order-accent); font-size: 7.5px; font-weight: 950; letter-spacing: .75px; }
+.pos-orders-left .pos-order-reference-text strong { display: block; margin-top: 3px; color: #3F2D1C; font-family: Inter,"Segoe UI",Arial,sans-serif; font-size: 17px; font-weight: 950; line-height: 1.15; }
+.pos-orders-left .pos-order-card-status { flex: none; margin-top: 0; padding: 5px 7px; border: 1px solid color-mix(in srgb,var(--pos-order-accent) 22%,white); border-radius: 99px; background: color-mix(in srgb,var(--pos-order-accent) 9%,white); color: var(--pos-order-accent); font-size: 7.5px; }
+.pos-orders-left .pos-order-card-context { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #806B56; font-size: 8.5px; }
+.pos-orders-left .pos-order-card-context > span { color: var(--pos-order-accent); font-weight: 900; }
+.pos-orders-left .pos-order-card-context small { color: #96826D; font-size: 8px; }
+.pos-orders-left .pos-order-set-menu-badge { display: inline-flex; max-width: 100%; align-self: flex-start; align-items: center; gap: 5px; padding: 4px 7px; border: 1px solid #E3D0A8; border-radius: 7px; background: #FBF4E4; color: #80612D; font-size: 7.5px; font-weight: 900; }
+.pos-orders-left .pos-order-set-menu-badge > span { display: grid; width: 15px; height: 15px; place-items: center; border-radius: 4px; background: #EAD8AD; color: #6F5529; font-size: 9px; }
+.pos-orders-left .pos-order-card-total { display: flex; align-items: baseline; justify-content: space-between; gap: 7px; margin-top: auto; padding-top: 6px; border-top: 1px solid color-mix(in srgb,var(--pos-order-accent) 16%,white); color: #8A7764; font-size: 8px; }
+.pos-orders-left .pos-order-card-total strong { color: #46321F; font-size: 13px; font-weight: 950; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pos-orders-left .pos-order-card-bottom { display: block; margin-top: 0; padding: 8px 9px 9px; border-top: 1px solid color-mix(in srgb,var(--pos-order-accent) 14%,white); background: color-mix(in srgb,var(--pos-order-wash) 78%,white); }
+.pos-orders-left .pos-order-card-actions { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+.pos-orders-left .pos-order-action { width: 100%; min-width: 0; min-height: 47px; justify-content: center; gap: 4px; padding: 0 5px; border: 1px solid var(--pos-order-line); border-radius: 9px; background: #fff; color: var(--pos-order-accent); font-size: 9px; }
+.pos-orders-left .pos-order-action.is-add-more { background: #fff; color: var(--pos-order-accent); }
+.pos-orders-left .pos-order-action.is-pay { min-width: 0; border-color: var(--pos-order-accent); background: var(--pos-order-accent); color: #fff; box-shadow: 0 2px 5px color-mix(in srgb,var(--pos-order-accent) 24%,transparent); }
+.pos-orders-left .pos-order-action.is-pay:disabled { border-color: #C9D9C8; background: #EEF5ED; color: #4B7350; opacity: 1; }
+@media (max-width: 767px) {
+  .pos-orders-payment-layout.is-orders-fullscreen .pos-orders-left .pos-order-grid,
+  .pos-orders-payment-layout.has-payment-selection .pos-orders-left .pos-order-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; padding: 0 8px 10px; }
+  .pos-orders-left .pos-order-card-main { gap: 6px; padding: 8px 8px 6px; }
+  .pos-orders-left .pos-order-reference-text strong { font-size: 15px; }
+  .pos-orders-left .pos-order-card-total strong { font-size: 11px; }
+  .pos-orders-left .pos-order-card-bottom { padding: 7px; }
+  .pos-orders-left .pos-order-card-actions { gap: 5px; }
+  .pos-orders-left .pos-order-action { min-height: 46px; padding-inline: 3px; font-size: 8px; }
+}
+@media (max-width: 420px) {
+  .pos-orders-left .pos-order-reference-text strong { font-size: 14px; }
+  .pos-orders-left .pos-order-action { font-size: 7.5px; }
+}
 
 /* The service filters have individual tab fills, not just tinted badges. */
 .pos-orders-left .pos-order-service-tab { border-color: var(--pos-service-color); background: var(--pos-service-color); color: #fff; box-shadow: 0 2px 6px rgba(54,38,23,.10); }
