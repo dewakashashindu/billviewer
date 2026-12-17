@@ -8,6 +8,12 @@ import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
+type PaymentMethod = "CASH" | "MASTER CARD" | "VISA CARD" | "AMEX";
+type PaymentAmounts = Record<PaymentMethod, number>;
+type PaymentBillType = "Standard" | "Cost" | "Complimentary";
+type PaymentGuestType = "Standard Guest" | "VAT Free";
+type PaymentCustomerMode = "credit" | "non-credit";
+type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount" };
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "service-confirm" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderPanelTab = "current" | "previous";
@@ -226,6 +232,11 @@ const SAMPLE_HISTORY = [
   { invoice: "INV-1042", amount: 6450, date: "02 Dec 2026", visits: 4 },
   { invoice: "INV-0988", amount: 2550, date: "20 Nov 2026", visits: 3 },
 ];
+
+const PAYMENT_METHODS: readonly PaymentMethod[] = ["CASH", "MASTER CARD", "VISA CARD", "AMEX"];
+const QUICK_CASH_DENOMINATIONS = [5000, 2000, 1000, 500, 100, 50, 20] as const;
+const MORE_CASH_DENOMINATIONS = [200, 10, 5, 2, 1, .5, .25] as const;
+const EMPTY_PAYMENT_AMOUNTS: PaymentAmounts = { CASH: 0, "MASTER CARD": 0, "VISA CARD": 0, AMEX: 0 };
 
 const money = (value: number) =>
   `Rs. ${Number(value || 0).toLocaleString("en-LK", {
@@ -615,6 +626,19 @@ export default function PosWorkspace() {
   const [orderServiceFilter, setOrderServiceFilter] = useState<ServiceType>("Dining");
   const [ordersSearch, setOrdersSearch] = useState("");
   const [orders, setOrders] = useState<PosOrder[]>([]);
+  const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const [paymentDrafts, setPaymentDrafts] = useState<Record<string, PaymentAmounts>>({});
+  const [paymentDiscounts, setPaymentDiscounts] = useState<Record<string, number>>({});
+  const [paymentBillTypes, setPaymentBillTypes] = useState<Record<string, PaymentBillType>>({});
+  const [paymentGuestTypes, setPaymentGuestTypes] = useState<Record<string, PaymentGuestType>>({});
+  const [paymentCustomerModes, setPaymentCustomerModes] = useState<Record<string, PaymentCustomerMode>>({});
+  const [paymentRemarks, setPaymentRemarks] = useState<Record<string, Partial<Record<PaymentMethod, string>>>>({});
+  const [activePaymentMethod, setActivePaymentMethod] = useState<PaymentMethod>("CASH");
+  const [settledOrderIds, setSettledOrderIds] = useState<Set<string>>(() => new Set());
+  const [mobilePaymentView, setMobilePaymentView] = useState<"orders" | "payment">("orders");
+  const [showMoreCashAmounts, setShowMoreCashAmounts] = useState(false);
+  const [paymentKeypadTarget, setPaymentKeypadTarget] = useState<PaymentKeypadTarget | null>(null);
+  const [paymentKeypadValue, setPaymentKeypadValue] = useState("");
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [editingReference, setEditingReference] = useState("");
   const [modal, setModal] = useState<ModalName>(null);
@@ -1042,6 +1066,15 @@ export default function PosWorkspace() {
     "Pick Up": orders.filter((order) => order.serviceType === "Pick Up").length,
     Delivery: orders.filter((order) => order.serviceType === "Delivery").length,
   }), [orders]);
+  const selectedPaymentOrder = paymentOrderId ? orders.find((order) => order.id === paymentOrderId) ?? null : null;
+  const selectedPaymentAmounts = selectedPaymentOrder ? paymentDrafts[selectedPaymentOrder.id] ?? EMPTY_PAYMENT_AMOUNTS : EMPTY_PAYMENT_AMOUNTS;
+  const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
+  const selectedPaymentDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
+  const selectedPaymentGross = selectedPaymentOrder?.total ?? 0;
+  const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : Math.max(0, selectedPaymentGross - selectedPaymentDiscount);
+  const selectedPaymentPaid = PAYMENT_METHODS.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
+  const selectedPaymentBalance = Math.max(0, selectedPaymentNet - selectedPaymentPaid);
+  const selectedPaymentChange = Math.max(0, selectedPaymentPaid - selectedPaymentNet);
   const currentCustomerDigits = customer.phone.replace(/\D/g, "");
   const previousOrders = useMemo(() => orders.filter((order) => {
     if (order.id === editingOrderId) return true;
@@ -1880,6 +1913,9 @@ export default function PosWorkspace() {
     setOrders((current) => current.some((order) => order.id === orderId)
       ? current.map((order) => order.id === orderId ? savedOrder : order)
       : [savedOrder, ...current]);
+    if (editingOrderId && settledOrderIds.has(orderId)) {
+      setSettledOrderIds((current) => { const next = new Set(current); next.delete(orderId); return next; });
+    }
     if (!editingOrderId) {
       setOrderIdSequence((current) => current + 1);
       if (serviceType === "Take Away") setTakeawaySequence((current) => current + 1);
@@ -1936,9 +1972,141 @@ export default function PosWorkspace() {
 
   const startNewRegistration = () => {
     resetOrder(false);
+    setPaymentKeypadTarget(null);
+    setPaymentOrderId(null);
+    setMobilePaymentView("orders");
     setActiveSection("registration");
     setModal(null);
     notify("Start a new order registration.");
+  };
+
+  const openPaymentForOrder = (order: PosOrder) => {
+    if (settledOrderIds.has(order.id)) return;
+    setPaymentOrderId(order.id);
+    setActivePaymentMethod("CASH");
+    setShowMoreCashAmounts(false);
+    setPaymentKeypadTarget(null);
+    setMobilePaymentView("payment");
+  };
+
+  const setPaymentMethodAmount = (orderId: string, method: PaymentMethod, value: number) => {
+    const amount = Number.isFinite(value) ? Math.max(0, Math.round(value * 100) / 100) : 0;
+    setPaymentDrafts((current) => ({
+      ...current,
+      [orderId]: { ...EMPTY_PAYMENT_AMOUNTS, ...current[orderId], [method]: amount },
+    }));
+  };
+
+  const addCashDenomination = (value: number) => {
+    if (!selectedPaymentOrder) return;
+    setPaymentMethodAmount(selectedPaymentOrder.id, "CASH", (selectedPaymentAmounts.CASH || 0) + value);
+    setActivePaymentMethod("CASH");
+  };
+
+  const fillExactCash = () => {
+    if (!selectedPaymentOrder) return;
+    const otherPaid = selectedPaymentPaid - (selectedPaymentAmounts.CASH || 0);
+    setPaymentMethodAmount(selectedPaymentOrder.id, "CASH", Math.max(0, selectedPaymentNet - otherPaid));
+    setActivePaymentMethod("CASH");
+  };
+
+  const openPaymentKeypad = (target: PaymentKeypadTarget) => {
+    const value = target.kind === "discount" ? selectedPaymentDiscount : selectedPaymentAmounts[target.method] || 0;
+    if (target.kind === "payment") setActivePaymentMethod(target.method);
+    setPaymentKeypadValue(value ? String(value) : "");
+    setPaymentKeypadTarget(target);
+  };
+
+  const pressPaymentKeypad = (key: string) => {
+    if (key === "clear") { setPaymentKeypadValue(""); return; }
+    if (key === "backspace") { setPaymentKeypadValue((current) => current.slice(0, -1)); return; }
+    setPaymentKeypadValue((current) => {
+      if (key === ".") return current.includes(".") ? current : `${current || "0"}.`;
+      const decimals = current.split(".")[1] ?? "";
+      if (current.includes(".") && decimals.length >= 2) return current;
+      if (current.replace(".", "").length >= 10) return current;
+      return current === "0" ? key : `${current}${key}`;
+    });
+  };
+
+  const closePaymentKeypad = (commit: boolean) => {
+    if (commit && paymentKeypadTarget && selectedPaymentOrder) {
+      const value = Number(paymentKeypadValue) || 0;
+      if (paymentKeypadTarget.kind === "discount") updatePaymentDiscount(value);
+      else setPaymentMethodAmount(selectedPaymentOrder.id, paymentKeypadTarget.method, value);
+    }
+    setPaymentKeypadTarget(null);
+  };
+
+  const fillPaymentBalance = () => {
+    if (!selectedPaymentOrder) return;
+    const otherPaid = selectedPaymentPaid - (selectedPaymentAmounts[activePaymentMethod] || 0);
+    setPaymentMethodAmount(selectedPaymentOrder.id, activePaymentMethod, Math.max(0, selectedPaymentNet - otherPaid));
+  };
+
+  const backspacePaymentAmount = () => {
+    if (!selectedPaymentOrder) return;
+    const amount = selectedPaymentAmounts[activePaymentMethod] || 0;
+    const previousDigits = String(amount).slice(0, -1);
+    setPaymentMethodAmount(selectedPaymentOrder.id, activePaymentMethod, Number(previousDigits) || 0);
+  };
+
+  const clearPaymentAmounts = () => {
+    if (!selectedPaymentOrder) return;
+    setPaymentDrafts((current) => ({ ...current, [selectedPaymentOrder.id]: { ...EMPTY_PAYMENT_AMOUNTS } }));
+    setPaymentRemarks((current) => ({ ...current, [selectedPaymentOrder.id]: {} }));
+    setActivePaymentMethod("CASH");
+  };
+
+  const updatePaymentDiscount = (value: number) => {
+    if (!selectedPaymentOrder) return;
+    const discount = Number.isFinite(value) ? Math.min(selectedPaymentGross, Math.max(0, value)) : 0;
+    setPaymentDiscounts((current) => ({ ...current, [selectedPaymentOrder.id]: discount }));
+  };
+
+  const updatePaymentRemark = (method: PaymentMethod, value: string) => {
+    if (!selectedPaymentOrder) return;
+    setPaymentRemarks((current) => ({
+      ...current,
+      [selectedPaymentOrder.id]: { ...current[selectedPaymentOrder.id], [method]: value.slice(0, 50) },
+    }));
+  };
+
+  const settleSelectedPayment = () => {
+    if (!selectedPaymentOrder) return;
+    if (selectedPaymentBalance > 0.005) {
+      notify(`Amount due: ${money(selectedPaymentBalance)}. Add payment before settling.`);
+      return;
+    }
+    const reference = selectedPaymentOrder.reference;
+    setSettledOrderIds((current) => new Set(current).add(selectedPaymentOrder.id));
+    setPaymentKeypadTarget(null);
+    setPaymentOrderId(null);
+    setMobilePaymentView("orders");
+    notify(`${reference} settled in this POS session. Connect a payment API to persist settlement.`);
+  };
+
+  const printCustomerSlip = () => {
+    if (!selectedPaymentOrder) return;
+    window.print();
+  };
+
+  const cancelSelectedPayment = () => {
+    if (selectedPaymentOrder) {
+      const hasDraft = selectedPaymentPaid > 0 || selectedPaymentDiscount > 0 || Object.values(paymentRemarks[selectedPaymentOrder.id] ?? {}).some((remark) => Boolean(remark?.trim()));
+      const message = hasDraft
+        ? `Cancel payment for ${selectedPaymentOrder.reference}? Entered payment amounts, remarks and discount will be cleared; the order will remain open.`
+        : `Close payment details for ${selectedPaymentOrder.reference}? The order will remain open.`;
+      if (!window.confirm(message)) return;
+      if (hasDraft) {
+        setPaymentDrafts((current) => { const next = { ...current }; delete next[selectedPaymentOrder.id]; return next; });
+        setPaymentRemarks((current) => { const next = { ...current }; delete next[selectedPaymentOrder.id]; return next; });
+        setPaymentDiscounts((current) => { const next = { ...current }; delete next[selectedPaymentOrder.id]; return next; });
+      }
+    }
+    setPaymentKeypadTarget(null);
+    setPaymentOrderId(null);
+    setMobilePaymentView("orders");
   };
 
   const retryMenu = () => {
@@ -2523,82 +2691,225 @@ export default function PosWorkspace() {
       </section>
       ) : (
       <section className="pos-orders-view" id="pos-orders-panel" role="tabpanel" aria-labelledby="pos-orders-tab">
-        <header className="pos-orders-header">
-          <div>
-            <div className="pos-orders-eyebrow">ORDERS</div>
-            <h2>Orders</h2>
-            <p>Orders entered from Registration · choose a service below.</p>
-          </div>
-          <button className="pos-new-registration" type="button" onClick={startNewRegistration}>
-            <Icon name="plus" size={15} /> New Registration
-          </button>
-        </header>
-        <div className="pos-order-service-tabs" role="tablist" aria-label="Filter orders by service">
-          {(["Dining", "Take Away", "Pick Up", "Delivery"] as const).map((service) => (
-            <button
-              key={service}
-              className={`pos-order-service-tab ${orderServiceFilter === service ? "is-active" : ""}`}
-              type="button"
-              role="tab"
-              aria-selected={orderServiceFilter === service}
-              onClick={() => setOrderServiceFilter(service)}
-            >
-              <span>{service}</span><b>{orderCounts[service]}</b>
-            </button>
-          ))}
+        <div className="pos-payment-mobile-tabs" role="tablist" aria-label="Orders and payment">
+          <button type="button" role="tab" aria-selected={mobilePaymentView === "orders"} className={mobilePaymentView === "orders" ? "is-active" : ""} onClick={() => setMobilePaymentView("orders")}>Orders <b>{orders.length}</b></button>
+          <button type="button" role="tab" aria-selected={mobilePaymentView === "payment"} className={mobilePaymentView === "payment" ? "is-active" : ""} onClick={() => setMobilePaymentView("payment")} disabled={!selectedPaymentOrder}>Payment{selectedPaymentOrder ? <b>{selectedPaymentOrder.reference}</b> : null}</button>
         </div>
-        <label className="pos-orders-search">
-          <Icon name="search" size={16} />
-          <input
-            type="search"
-            value={ordersSearch}
-            onChange={(event) => setOrdersSearch(event.target.value)}
-            placeholder="Search table / takeaway code, steward or item…"
-            aria-label="Search orders"
-          />
-        </label>
-        <div className="pos-order-grid" aria-live="polite">
-          {visibleOrders.map((order) => (
-            <article className="pos-order-card" key={order.id}>
-              <div className="pos-order-card-top">
-                <div className="pos-order-reference">
-                  <span className="pos-order-reference-icon"><Icon name={order.serviceType === "Dining" ? "table" : "cart"} size={18} /></span>
-                  <span className="pos-order-reference-text"><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}{order.serviceType === "Dining" ? ` · ${order.localPax} local / ${order.foreignPax} foreign` : ""}</small></span>
-                </div>
-                <span className={`pos-order-card-status is-${order.status.toLocaleLowerCase()}`}>{order.status}</span>
+        <div className={`pos-orders-payment-layout ${selectedPaymentOrder ? "has-payment-selection" : "is-orders-fullscreen"} ${mobilePaymentView === "payment" ? "is-mobile-payment" : ""}`}>
+          <section className="pos-orders-left" aria-label="Orders by service mode">
+            <header className="pos-orders-header">
+              <div>
+                <div className="pos-orders-eyebrow">ORDERS · {orderCounts[orderServiceFilter]} OPEN</div>
+                <h2>Orders</h2>
+                <p>Choose a service, then select Pay to load that order into settlement.</p>
               </div>
-              <div className="pos-order-card-middle">
-                <span className="pos-order-steward">
-                  <StewardAvatar person={order.steward} />
-                  <span><strong>{order.steward.name}</strong><small>User ID: {order.steward.id}</small></span>
-                </span>
-                <span className="pos-order-card-amount"><strong>{money(order.total)}</strong><small>{order.items} items</small></span>
-              </div>
-              <div className="pos-order-items-preview">
-                {order.lines.slice(0, 2).map((line) => (
-                  <span className="pos-order-item-chip" key={line.id}>{cartLineName(line)}{line.qty > 1 ? ` ×${line.qty}` : ""}</span>
-                ))}
-                {order.lines.length > 2 && <span className="pos-order-item-chip is-more">+{order.lines.length - 2} more</span>}
-              </div>
-              <div className="pos-order-card-bottom">
-                <small>Entered today · {order.time}</small>
-                <span className="pos-order-card-actions">
-                  <button className="pos-order-action is-add-more" type="button" onClick={() => addMoreToOrder(order)}><Icon name="plus" size={13} /> Add More</button>
-                  <button className="pos-order-action is-pay" type="button" disabled aria-disabled="true" title="Payment is not wired yet">Pay</button>
-                </span>
-              </div>
-            </article>
-          ))}
-          {visibleOrders.length === 0 && (
-            <div className="pos-orders-empty">
-              <span className="pos-orders-empty-icon"><Icon name="cart" size={21} /></span>
-              <strong>{ordersSearch.trim() ? "No matching orders" : "No orders in this service yet"}</strong>
-              <span>{ordersSearch.trim() ? "Try a different reference, steward or item name." : "Send KOT / BOT from Registration to see the order here."}</span>
+              <button className="pos-new-registration" type="button" onClick={startNewRegistration}>
+                <Icon name="plus" size={15} /> New Registration
+              </button>
+            </header>
+            <div className="pos-order-service-tabs" role="tablist" aria-label="Filter orders by service">
+              {(["Dining", "Take Away", "Pick Up", "Delivery"] as const).map((service) => (
+                <button
+                  key={service}
+                  className={`pos-order-service-tab ${orderServiceFilter === service ? "is-active" : ""}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={orderServiceFilter === service}
+                  onClick={() => { setOrderServiceFilter(service); setMobilePaymentView("orders"); }}
+                >
+                  <span>{service}</span><b>{orderCounts[service]}</b>
+                </button>
+              ))}
             </div>
-          )}
+            <label className="pos-orders-search">
+              <Icon name="search" size={16} />
+              <input
+                type="search"
+                value={ordersSearch}
+                onChange={(event) => setOrdersSearch(event.target.value)}
+                placeholder="Search table / takeaway code, steward or item…"
+                aria-label="Search orders"
+              />
+            </label>
+            <div className="pos-order-grid" aria-live="polite">
+              {visibleOrders.map((order) => {
+                const isSettled = settledOrderIds.has(order.id);
+                const isSelectedForPayment = paymentOrderId === order.id;
+                return (
+                  <article className={`pos-order-card ${isSelectedForPayment ? "is-payment-selected" : ""}`} key={order.id}>
+                    <div className="pos-order-card-top">
+                      <div className="pos-order-reference">
+                        <span className="pos-order-reference-icon"><Icon name={order.serviceType === "Dining" ? "table" : "cart"} size={18} /></span>
+                        <span className="pos-order-reference-text"><strong>{order.reference}</strong><small>{order.serviceType} · {order.time}{order.serviceType === "Dining" ? ` · ${order.localPax} local / ${order.foreignPax} foreign` : ""}</small></span>
+                      </div>
+                      <span className={`pos-order-card-status is-${order.status.toLocaleLowerCase()}`}>{isSettled ? "Settled" : order.status}</span>
+                    </div>
+                    <div className="pos-order-card-middle">
+                      <span className="pos-order-steward">
+                        <StewardAvatar person={order.steward} />
+                        <span><strong>{order.steward.name}</strong><small>User ID: {order.steward.id}</small></span>
+                      </span>
+                      <span className="pos-order-card-amount"><strong>{money(order.total)}</strong><small>{order.items} items</small></span>
+                    </div>
+                    <div className="pos-order-items-preview">
+                      {order.lines.slice(0, 2).map((line) => (
+                        <span className="pos-order-item-chip" key={line.id}>{cartLineName(line)}{line.qty > 1 ? ` ×${line.qty}` : ""}</span>
+                      ))}
+                      {order.lines.length > 2 && <span className="pos-order-item-chip is-more">+{order.lines.length - 2} more</span>}
+                    </div>
+                    <div className="pos-order-card-bottom">
+                      <small>Entered today · {order.time}</small>
+                      <span className="pos-order-card-actions">
+                        <button className="pos-order-action is-add-more" type="button" onClick={() => addMoreToOrder(order)}><Icon name="plus" size={13} /> Add More</button>
+                        <button className="pos-order-action is-pay" type="button" onClick={() => openPaymentForOrder(order)} disabled={isSettled} aria-pressed={isSelectedForPayment} title={isSettled ? "This order has been settled in this session" : `Pay ${order.reference}`}>{isSettled ? "Settled" : "Pay"}</button>
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
+              {visibleOrders.length === 0 && (
+                <div className="pos-orders-empty">
+                  <span className="pos-orders-empty-icon"><Icon name="cart" size={21} /></span>
+                  <strong>{ordersSearch.trim() ? "No matching orders" : "No orders in this service yet"}</strong>
+                  <span>{ordersSearch.trim() ? "Try a different reference, steward or item name." : "Send KOT / BOT from Registration to see orders here. Choose Pay to open settlement on the right."}</span>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <aside className="pos-payment-pane" aria-label="Order payment details">
+            {selectedPaymentOrder ? (
+              <>
+                <header className="pos-payment-header">
+                  <div className="pos-payment-heading-copy">
+                    <span className="pos-orders-eyebrow">SETTLEMENT · {selectedPaymentOrder.serviceType.toLocaleUpperCase()}</span>
+                    <h2>Payment Details</h2>
+                    <p>{selectedPaymentOrder.reference} · {selectedPaymentOrder.time} · {selectedPaymentOrder.items} items</p>
+                  </div>
+                  <div className="pos-payment-head-actions">
+                    <span className="pos-payment-due-chip">{selectedPaymentBalance > 0 ? `${money(selectedPaymentBalance)} due` : `${money(selectedPaymentNet)} ready`}</span>
+                    <button className="pos-payment-close" type="button" onClick={cancelSelectedPayment} aria-label="Close payment details"><Icon name="close" size={16} /></button>
+                  </div>
+                </header>
+                <div className="pos-payment-scroll">
+                  <section className="pos-payment-item-card" aria-label="Item details for selected order">
+                    <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><b>{selectedPaymentOrder.items} items</b></div>
+                    <div className="pos-payment-item-table-wrap">
+                      <table className="pos-payment-item-table">
+                        <thead><tr><th>ItemCode</th><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th></tr></thead>
+                        <tbody>
+                          {selectedPaymentOrder.lines.map((line) => (
+                            <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td></tr>
+                          ))}
+                        </tbody>
+                        <tfoot><tr><td colSpan={4}>Gross</td><td>{money(selectedPaymentGross)}</td></tr></tfoot>
+                      </table>
+                    </div>
+                  </section>
+
+                  <div className="pos-payment-main-grid">
+                    <section className="pos-payment-entry-card" aria-label="Enter payment methods">
+                      <div className="pos-payment-section-heading"><div><strong>Payment Details</strong><small>Select a row, then enter the amount or use quick cash buttons.</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span></div>
+                      <div className="pos-payment-method-list">
+                        {PAYMENT_METHODS.map((method) => {
+                          const label = method === "MASTER CARD" ? "Master Card" : method === "VISA CARD" ? "Visa Card" : method === "AMEX" ? "Amex" : "Cash";
+                          const glyph = method === "CASH" ? "¤" : method === "MASTER CARD" ? "MC" : method === "VISA CARD" ? "V" : "A";
+                          return (
+                            <div className={`pos-payment-method-row ${activePaymentMethod === method ? "is-active" : ""}`} key={method}>
+                              <button className="pos-payment-method-name" type="button" onClick={() => setActivePaymentMethod(method)} aria-pressed={activePaymentMethod === method}><span>{glyph}</span>{label}</button>
+                              <input className="pos-payment-amount-input is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentAmounts[method] || 0} onClick={() => openPaymentKeypad({ kind: "payment", method })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "payment", method }); } }} aria-haspopup="dialog" aria-label={`${label} payment amount · open touch keypad`} title="Tap to enter amount with the touch keypad" />
+                              <input className="pos-payment-remark-input" type="text" maxLength={50} value={paymentRemarks[selectedPaymentOrder.id]?.[method] ?? ""} onFocus={() => setActivePaymentMethod(method)} onChange={(event) => updatePaymentRemark(method, event.target.value)} placeholder="Optional" aria-label={`${label} payment remark`} />
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="pos-payment-quick-heading"><strong>Quick Cash</strong><small>Tap amounts to add cash · Exact fills the remaining balance</small></div>
+                      <div className="pos-payment-denominations">
+                        {QUICK_CASH_DENOMINATIONS.map((denomination) => <button key={denomination} type="button" onClick={() => addCashDenomination(denomination)}>{denomination.toLocaleString("en-LK")}</button>)}
+                        <button className="is-exact" type="button" onClick={fillExactCash}>Exact</button>
+                        {showMoreCashAmounts && MORE_CASH_DENOMINATIONS.map((denomination) => <button key={denomination} type="button" onClick={() => addCashDenomination(denomination)}>{denomination % 1 ? denomination.toFixed(2) : denomination.toLocaleString("en-LK")}</button>)}
+                      </div>
+                      <button className="pos-payment-more-denoms" type="button" aria-expanded={showMoreCashAmounts} onClick={() => setShowMoreCashAmounts((current) => !current)}>{showMoreCashAmounts ? "− Fewer denominations" : "+ More denominations · 200, 10, 5, 2, 1, 0.50, 0.25"}</button>
+                      <div className="pos-payment-entry-actions">
+                        <button type="button" onClick={clearPaymentAmounts}>Clear</button>
+                        <button type="button" onClick={backspacePaymentAmount} title={`Remove the last digit from ${activePaymentMethod}`}>Back Sp.</button>
+                        <button className="is-primary" type="button" onClick={fillPaymentBalance}>Full Payment</button>
+                      </div>
+                    </section>
+
+                    <section className="pos-payment-summary-card" aria-label="Bill totals and settlement options">
+                      <div className="pos-payment-section-heading"><div><strong>Bill Summary</strong><small>{selectedPaymentOrder.reference}</small></div></div>
+                      <div className="pos-payment-billtypes" role="group" aria-label="Bill type">
+                        {(["Standard", "Cost", "Complimentary"] as const).map((type) => <button type="button" key={type} className={selectedPaymentBillType === type ? "is-active" : ""} aria-pressed={selectedPaymentBillType === type} onClick={() => setPaymentBillTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}><span aria-hidden="true">{type === "Standard" ? "⌂" : type === "Cost" ? "▤" : "◇"}</span>{type}</button>)}
+                      </div>
+                      <label className="pos-payment-discount"><span>Discount</span><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentDiscount} onClick={() => openPaymentKeypad({ kind: "discount" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount" }); } }} aria-haspopup="dialog" aria-label="Discount amount · open touch keypad" title="Tap to enter a discount with the touch keypad" /></span></label>
+                      <dl className="pos-payment-totals">
+                        <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
+                        <div><dt>Gross After Dis</dt><dd>{money(Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
+                        <div><dt>Ser. Chg</dt><dd>{money(0)}</dd></div>
+                        <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
+                        <div><dt>TDL</dt><dd>{money(0)}</dd></div>
+                        <div><dt>VAT</dt><dd>{money(0)}</dd></div>
+                        <div><dt>SSCL</dt><dd>{money(0)}</dd></div>
+                        <div><dt>Delivery Chg</dt><dd>{money(0)}</dd></div>
+                        <div className="is-net"><dt>Net Total</dt><dd>{money(selectedPaymentNet)}</dd></div>
+                        <div><dt>Paid Amount</dt><dd className="is-paid">{money(selectedPaymentPaid)}</dd></div>
+                        <div className="is-balance"><dt>Balance</dt><dd>{money(selectedPaymentBalance)}</dd></div>
+                        {selectedPaymentChange > 0 && <div className="is-change"><dt>Change</dt><dd>{money(selectedPaymentChange)}</dd></div>}
+                      </dl>
+                      <div className="pos-payment-credit-toggle" role="group" aria-label="Customer credit type">
+                        <button type="button" className={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "credit" ? "is-active" : ""} aria-pressed={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "credit"} onClick={() => setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "credit" }))}>Credit Cus</button>
+                        <button type="button" className={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "non-credit" ? "is-active" : ""} aria-pressed={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "non-credit"} onClick={() => setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "non-credit" }))}>Non Credit Cus</button>
+                      </div>
+                      <div className="pos-payment-credit-values"><span>Used Credit <b>{money(0)}</b></span><span>Ava Credit <b>{money(0)}</b></span></div>
+                      <div className="pos-payment-guest-type"><span>Guest Type</span><div role="group" aria-label="Guest type">{(["Standard Guest", "VAT Free"] as const).map((type) => <button type="button" key={type} className={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type ? "is-active" : ""} aria-pressed={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type} onClick={() => setPaymentGuestTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}>{type === "Standard Guest" ? "Std.Guest" : "VAT Free"}</button>)}</div></div>
+                    </section>
+                  </div>
+                </div>
+                <div className="pos-payment-actions">
+                  <button className="is-settle" type="button" onClick={settleSelectedPayment}><span aria-hidden="true">✓</span><span>Settlement</span></button>
+                  <button type="button" onClick={printCustomerSlip}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
+                  <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
+                </div>
+              </>
+            ) : (
+              <div className="pos-payment-empty">
+                <span className="pos-payment-empty-icon" aria-hidden="true">▤</span>
+                <strong>Payment details appear here</strong>
+                <span>Select a service mode on the left and press <b>Pay</b> on an order. Its items, total and payment balance will load here.</span>
+                <small>Payments are held in this POS session until a settlement API is connected.</small>
+              </div>
+            )}
+          </aside>
         </div>
       </section>
       )}
+
+      {selectedPaymentOrder && <div className="pos-customer-slip" aria-hidden="true">
+        <header><span>MILA MIRISSA</span><strong>Customer Slip</strong><small>{selectedPaymentOrder.reference} · {selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time}</small></header>
+        <table><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{selectedPaymentOrder.lines.map((line) => <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(cartLineAmount(line))}</td></tr>)}</tbody></table>
+        <div className="pos-slip-total"><span>Gross</span><b>{money(selectedPaymentGross)}</b></div>
+        <div className="pos-slip-total"><span>Discount</span><b>{money(selectedPaymentDiscount)}</b></div>
+        <div className="pos-slip-total is-net"><span>Net Total</span><b>{money(selectedPaymentNet)}</b></div>
+        {PAYMENT_METHODS.filter((method) => selectedPaymentAmounts[method] > 0).map((method) => <div className="pos-slip-total" key={method}><span>{method}</span><b>{money(selectedPaymentAmounts[method])}</b></div>)}
+        <p>Thank you for dining with us.</p>
+      </div>}
+
+      {paymentKeypadTarget && selectedPaymentOrder && <div className="pos-payment-keypad-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePaymentKeypad(false); }}>
+        <section className="pos-payment-keypad" role="dialog" aria-modal="true" aria-labelledby="pos-payment-keypad-title" onKeyDown={(event) => { if (event.key === "Escape") closePaymentKeypad(false); }}>
+          <header><div><span className="pos-orders-eyebrow">TOUCH INPUT · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-keypad-title">{paymentKeypadTarget.kind === "discount" ? "Enter Discount" : `Enter ${paymentKeypadTarget.method} Amount`}</h2></div><button type="button" onClick={() => closePaymentKeypad(false)} aria-label="Close keypad">×</button></header>
+          <output className="pos-payment-keypad-display" aria-live="polite"><small>Rs.</small>{paymentKeypadValue || "0"}</output>
+          <div className="pos-payment-keypad-grid" aria-label="Touch number pad">
+            {["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((key) => <button key={key} type="button" onClick={() => pressPaymentKeypad(key)}>{key}</button>)}
+            <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("clear")}>Clear</button>
+            <button type="button" onClick={() => pressPaymentKeypad("0")}>0</button>
+            <button type="button" onClick={() => pressPaymentKeypad(".")}>.</button>
+            <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("backspace")} aria-label="Backspace">⌫</button>
+          </div>
+          <footer><button type="button" onClick={() => closePaymentKeypad(false)}>Cancel</button><button className="is-confirm" type="button" onClick={() => closePaymentKeypad(true)}>Apply amount</button></footer>
+        </section>
+      </div>}
 
       {modal === "service-confirm" && pendingServiceType === "Take Away" && (
         <ModalFrame

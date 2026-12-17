@@ -1,6 +1,7 @@
 import PosWorkspace from "@/components/pos/PosWorkspace";
 import { renderScreenAccess } from "@/lib/screenAccess";
 import "./pos.css";
+import "./pos-payment.css";
 
 export const dynamic = "force-dynamic";
 
