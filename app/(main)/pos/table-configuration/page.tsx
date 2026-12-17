@@ -1,9 +1,9 @@
-import TableLayoutDesignerWorkspace from "@/components/pos/TableLayoutDesignerWorkspace";
+import RestaurantFloorPlanDesigner from "@/components/pos/RestaurantFloorPlanDesigner";
 import { renderScreenAccess } from "@/lib/screenAccess";
-import "../table-layout-designer.css";
+import "../floor-plan-designer.css";
 
 export const dynamic = "force-dynamic";
 
 export default async function TableConfigurationPage() {
-  return renderScreenAccess("pos:VIEW", <TableLayoutDesignerWorkspace />);
+  return renderScreenAccess("pos:VIEW", <RestaurantFloorPlanDesigner />);
 }

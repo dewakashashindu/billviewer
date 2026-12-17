@@ -12,13 +12,15 @@
   "dependencies": {
     "@react-pdf/renderer": "^4.9.0",
     "exceljs": "^4.4.0",
+    "konva": "^10.14.0",
     "mssql": "^10.0.2",
     "next": "16.4.6",
     "nodemailer": "^10.3.1",
     "pdfkit": "^0.20.2",
     "qrcode.react": "^4.2.0",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "react-konva": "^19.2.2"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
