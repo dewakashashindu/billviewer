@@ -234,8 +234,7 @@ const SAMPLE_HISTORY = [
 ];
 
 const PAYMENT_METHODS: readonly PaymentMethod[] = ["CASH", "MASTER CARD", "VISA CARD", "AMEX"];
-const QUICK_CASH_DENOMINATIONS = [5000, 2000, 1000, 500, 100, 50, 20] as const;
-const MORE_CASH_DENOMINATIONS = [200, 10, 5, 2, 1, .5, .25] as const;
+const CASH_DENOMINATIONS = [5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1, .5, .25] as const;
 const EMPTY_PAYMENT_AMOUNTS: PaymentAmounts = { CASH: 0, "MASTER CARD": 0, "VISA CARD": 0, AMEX: 0 };
 
 const money = (value: number) =>
@@ -597,6 +596,7 @@ export default function PosWorkspace() {
   const [comboSelectionDraft, setComboSelectionDraft] = useState<Record<string, string>>({});
   const [comboRmksDraft, setComboRmksDraft] = useState<Record<number, string>>({});
   const [panelsReversed, setPanelsReversed] = useState(false);
+  const [paymentPanelsReversed, setPaymentPanelsReversed] = useState(false);
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
   const [pendingServiceType, setPendingServiceType] = useState<ServiceType | null>(null);
   const serviceSwitchSnapshotRef = useRef<ServiceSwitchSnapshot | null>(null);
@@ -636,7 +636,6 @@ export default function PosWorkspace() {
   const [activePaymentMethod, setActivePaymentMethod] = useState<PaymentMethod>("CASH");
   const [settledOrderIds, setSettledOrderIds] = useState<Set<string>>(() => new Set());
   const [mobilePaymentView, setMobilePaymentView] = useState<"orders" | "payment">("orders");
-  const [showMoreCashAmounts, setShowMoreCashAmounts] = useState(false);
   const [paymentKeypadTarget, setPaymentKeypadTarget] = useState<PaymentKeypadTarget | null>(null);
   const [paymentKeypadValue, setPaymentKeypadValue] = useState("");
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
@@ -1984,7 +1983,6 @@ export default function PosWorkspace() {
     if (settledOrderIds.has(order.id)) return;
     setPaymentOrderId(order.id);
     setActivePaymentMethod("CASH");
-    setShowMoreCashAmounts(false);
     setPaymentKeypadTarget(null);
     setMobilePaymentView("payment");
   };
@@ -1997,17 +1995,11 @@ export default function PosWorkspace() {
     }));
   };
 
-  const addCashDenomination = (value: number) => {
-    if (!selectedPaymentOrder) return;
-    setPaymentMethodAmount(selectedPaymentOrder.id, "CASH", (selectedPaymentAmounts.CASH || 0) + value);
-    setActivePaymentMethod("CASH");
-  };
-
-  const fillExactCash = () => {
-    if (!selectedPaymentOrder) return;
-    const otherPaid = selectedPaymentPaid - (selectedPaymentAmounts.CASH || 0);
-    setPaymentMethodAmount(selectedPaymentOrder.id, "CASH", Math.max(0, selectedPaymentNet - otherPaid));
-    setActivePaymentMethod("CASH");
+  const addCashDenominationToKeypad = (value: number) => {
+    setPaymentKeypadValue((current) => {
+      const total = Math.round(((Number(current) || 0) + value) * 100) / 100;
+      return String(total);
+    });
   };
 
   const openPaymentKeypad = (target: PaymentKeypadTarget) => {
@@ -2282,14 +2274,45 @@ export default function PosWorkspace() {
 
   return (
     <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""}`} ref={pageRef}>
-      <header className="pos-page-heading">
-        <div>
-          <div className="pos-eyebrow">MILA MIRISSA · COUNTER</div>
-          <h1>Point of Sale</h1>
-          <p>Register new orders or review orders entered from this POS screen.</p>
+      <header className="pos-page-heading pos-compact-heading">
+        <div className="pos-section-tabs" role="tablist" aria-label="Point of Sale sections">
+          <button
+            id="pos-registration-tab"
+            className={`pos-section-tab ${activeSection === "registration" ? "is-active" : ""}`}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "registration"}
+            aria-controls="pos-registration-panel"
+            onClick={() => setActiveSection("registration")}
+          >Registration</button>
+          <button
+            id="pos-orders-tab"
+            className={`pos-section-tab ${activeSection === "orders" ? "is-active" : ""}`}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "orders"}
+            aria-controls="pos-orders-panel"
+            onClick={() => setActiveSection("orders")}
+          >Orders<span className="pos-section-count">{orders.length}</span></button>
         </div>
         <div className="pos-heading-actions">
-          <button className="pos-swap-button" type="button" onClick={() => setPanelsReversed((value) => !value)} aria-label="Swap menu and current order positions" title="Swap menu and current order positions">
+          <button
+            className="pos-swap-button"
+            type="button"
+            onClick={() => {
+              if (activeSection === "orders") {
+                if (selectedPaymentOrder) setPaymentPanelsReversed((value) => !value);
+                return;
+              }
+              setPanelsReversed((value) => !value);
+            }}
+            disabled={activeSection === "orders" && !selectedPaymentOrder}
+            aria-pressed={activeSection === "orders" ? paymentPanelsReversed : panelsReversed}
+            aria-label={activeSection === "orders" ? "Swap Orders and Payment positions" : "Swap menu and current order positions"}
+            title={activeSection === "orders"
+              ? selectedPaymentOrder ? "Swap Orders and Payment positions" : "Select Pay on an order to enable swapping"
+              : "Swap menu and current order positions"}
+          >
             <span aria-hidden="true">⇄</span><span>Swap sides</span>
           </button>
           <button
@@ -2304,27 +2327,6 @@ export default function PosWorkspace() {
           </button>
         </div>
       </header>
-
-      <div className="pos-section-tabs" role="tablist" aria-label="Point of Sale sections">
-        <button
-          id="pos-registration-tab"
-          className={`pos-section-tab ${activeSection === "registration" ? "is-active" : ""}`}
-          type="button"
-          role="tab"
-          aria-selected={activeSection === "registration"}
-          aria-controls="pos-registration-panel"
-          onClick={() => setActiveSection("registration")}
-        >Registration</button>
-        <button
-          id="pos-orders-tab"
-          className={`pos-section-tab ${activeSection === "orders" ? "is-active" : ""}`}
-          type="button"
-          role="tab"
-          aria-selected={activeSection === "orders"}
-          aria-controls="pos-orders-panel"
-          onClick={() => setActiveSection("orders")}
-        >Orders<span className="pos-section-count">{orders.length}</span></button>
-      </div>
 
       {activeSection === "registration" ? (
       <section className="pos-registration-view" id="pos-registration-panel" role="tabpanel" aria-labelledby="pos-registration-tab">
@@ -2695,7 +2697,7 @@ export default function PosWorkspace() {
           <button type="button" role="tab" aria-selected={mobilePaymentView === "orders"} className={mobilePaymentView === "orders" ? "is-active" : ""} onClick={() => setMobilePaymentView("orders")}>Orders <b>{orders.length}</b></button>
           <button type="button" role="tab" aria-selected={mobilePaymentView === "payment"} className={mobilePaymentView === "payment" ? "is-active" : ""} onClick={() => setMobilePaymentView("payment")} disabled={!selectedPaymentOrder}>Payment{selectedPaymentOrder ? <b>{selectedPaymentOrder.reference}</b> : null}</button>
         </div>
-        <div className={`pos-orders-payment-layout ${selectedPaymentOrder ? "has-payment-selection" : "is-orders-fullscreen"} ${mobilePaymentView === "payment" ? "is-mobile-payment" : ""}`}>
+        <div className={`pos-orders-payment-layout ${selectedPaymentOrder ? "has-payment-selection" : "is-orders-fullscreen"} ${mobilePaymentView === "payment" ? "is-mobile-payment" : ""} ${paymentPanelsReversed ? "is-reversed" : ""}`}>
           <section className="pos-orders-left" aria-label="Orders by service mode">
             <header className="pos-orders-header">
               <div>
@@ -2809,7 +2811,7 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Details</strong><small>Select a row, then enter the amount or use quick cash buttons.</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-section-heading"><div><strong>Payment Details</strong><small>Tap an amount to open the keypad. All cash denominations are inside Cash entry.</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
                       <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span></div>
                       <div className="pos-payment-method-list">
                         {PAYMENT_METHODS.map((method) => {
@@ -2824,13 +2826,6 @@ export default function PosWorkspace() {
                           );
                         })}
                       </div>
-                      <div className="pos-payment-quick-heading"><strong>Quick Cash</strong><small>Tap amounts to add cash · Exact fills the remaining balance</small></div>
-                      <div className="pos-payment-denominations">
-                        {QUICK_CASH_DENOMINATIONS.map((denomination) => <button key={denomination} type="button" onClick={() => addCashDenomination(denomination)}>{denomination.toLocaleString("en-LK")}</button>)}
-                        <button className="is-exact" type="button" onClick={fillExactCash}>Exact</button>
-                        {showMoreCashAmounts && MORE_CASH_DENOMINATIONS.map((denomination) => <button key={denomination} type="button" onClick={() => addCashDenomination(denomination)}>{denomination % 1 ? denomination.toFixed(2) : denomination.toLocaleString("en-LK")}</button>)}
-                      </div>
-                      <button className="pos-payment-more-denoms" type="button" aria-expanded={showMoreCashAmounts} onClick={() => setShowMoreCashAmounts((current) => !current)}>{showMoreCashAmounts ? "− Fewer denominations" : "+ More denominations · 200, 10, 5, 2, 1, 0.50, 0.25"}</button>
                       <div className="pos-payment-entry-actions">
                         <button type="button" onClick={clearPaymentAmounts}>Clear</button>
                         <button type="button" onClick={backspacePaymentAmount} title={`Remove the last digit from ${activePaymentMethod}`}>Back Sp.</button>
@@ -2869,7 +2864,7 @@ export default function PosWorkspace() {
                 </div>
                 <div className="pos-payment-actions">
                   <button className="is-settle" type="button" onClick={settleSelectedPayment}><span aria-hidden="true">✓</span><span>Settlement</span></button>
-                  <button type="button" onClick={printCustomerSlip}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
+                  <button className="is-slip" type="button" onClick={printCustomerSlip}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
                   <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
                 </div>
               </>
@@ -2900,12 +2895,21 @@ export default function PosWorkspace() {
         <section className="pos-payment-keypad" role="dialog" aria-modal="true" aria-labelledby="pos-payment-keypad-title" onKeyDown={(event) => { if (event.key === "Escape") closePaymentKeypad(false); }}>
           <header><div><span className="pos-orders-eyebrow">TOUCH INPUT · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-keypad-title">{paymentKeypadTarget.kind === "discount" ? "Enter Discount" : `Enter ${paymentKeypadTarget.method} Amount`}</h2></div><button type="button" onClick={() => closePaymentKeypad(false)} aria-label="Close keypad">×</button></header>
           <output className="pos-payment-keypad-display" aria-live="polite"><small>Rs.</small>{paymentKeypadValue || "0"}</output>
-          <div className="pos-payment-keypad-grid" aria-label="Touch number pad">
-            {["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((key) => <button key={key} type="button" onClick={() => pressPaymentKeypad(key)}>{key}</button>)}
-            <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("clear")}>Clear</button>
-            <button type="button" onClick={() => pressPaymentKeypad("0")}>0</button>
-            <button type="button" onClick={() => pressPaymentKeypad(".")}>.</button>
-            <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("backspace")} aria-label="Backspace">⌫</button>
+          <div className={`pos-payment-keypad-body ${paymentKeypadTarget.kind === "payment" && paymentKeypadTarget.method === "CASH" ? "has-cash-denominations" : ""}`}>
+            <div className="pos-payment-keypad-grid" aria-label="Touch number pad">
+              {["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((key) => <button key={key} type="button" onClick={() => pressPaymentKeypad(key)}>{key}</button>)}
+              <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("clear")}>Clear</button>
+              <button type="button" onClick={() => pressPaymentKeypad("0")}>0</button>
+              <button type="button" onClick={() => pressPaymentKeypad(".")}>.</button>
+              <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("backspace")} aria-label="Backspace">⌫</button>
+            </div>
+            {paymentKeypadTarget.kind === "payment" && paymentKeypadTarget.method === "CASH" && <aside className="pos-payment-keypad-cash" aria-label="All cash denominations">
+              <strong>Cash Amount · All Values</strong>
+              <small>Tap a denomination to add it to Cash. Apply to save.</small>
+              <div className="pos-payment-keypad-cash-grid">
+                {CASH_DENOMINATIONS.map((denomination) => <button key={denomination} type="button" onClick={() => addCashDenominationToKeypad(denomination)}>{denomination % 1 ? denomination.toFixed(2) : denomination.toLocaleString("en-LK")}</button>)}
+              </div>
+            </aside>}
           </div>
           <footer><button type="button" onClick={() => closePaymentKeypad(false)}>Cancel</button><button className="is-confirm" type="button" onClick={() => closePaymentKeypad(true)}>Apply amount</button></footer>
         </section>

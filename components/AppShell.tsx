@@ -670,9 +670,11 @@ const SHELL_CSS = `
 function UserBar({
   user,
   onOpenMobileMenu,
+  showPosTitle = false,
 }: {
   user: ShellUserInfo | null;
   onOpenMobileMenu: () => void;
+  showPosTitle?: boolean;
 }) {
   const router = useRouter();
   const name = user?.userName || user?.loginName || "";
@@ -700,7 +702,7 @@ function UserBar({
         flexShrink: 0,
       }}
     >
-      <div>
+      <div className="sh-user-bar-left">
         <button
           type="button"
           className="sh-mob-hamburger"
@@ -722,6 +724,7 @@ function UserBar({
             <line x1="3" y1="18" x2="21" y2="18" />
           </svg>
         </button>
+        {showPosTitle && <div className="sh-pos-page-title" role="heading" aria-level={1}><small>MILA MIRISSA · COUNTER</small><strong>Point of Sale</strong></div>}
       </div>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 10, minWidth: 0 }}>
@@ -1368,7 +1371,7 @@ export default function AppShell({
           flexDirection: "column",
         }}
       >
-        <UserBar user={userInfo} onOpenMobileMenu={() => setMobOpen(true)} />
+        <UserBar user={userInfo} onOpenMobileMenu={() => setMobOpen(true)} showPosTitle={pathname === "/pos"} />
         <WebPermissionsContext.Provider value={webPermissions}><ReportPermissionsContext.Provider value={reportPermissions}>{children}</ReportPermissionsContext.Provider></WebPermissionsContext.Provider>
       </main>
 

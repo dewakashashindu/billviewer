@@ -121,15 +121,6 @@
 .pos-payment-method-row .is-keypad-input { border-color: #D6C3AD; background: #F2F8FC; cursor: pointer; touch-action: manipulation; }
 .pos-payment-method-row .is-keypad-input:hover { border-color: #B58B62; background: #EAF4FB; }
 .pos-payment-method-row .pos-payment-remark-input::placeholder { color: #B2A390; }
-.pos-payment-quick-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin: 5px 7px 5px; }
-.pos-payment-quick-heading strong { color: #60452D; font-size: 7.5px; font-weight: 900; }
-.pos-payment-quick-heading small { color: #9A8876; font-size: 6px; text-align: right; }
-.pos-payment-denominations { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; padding: 0 8px 6px; }
-.pos-payment-denominations button { min-width: 0; min-height: 48px; padding: 5px 3px; border: 1px solid #DFD2C2; border-radius: 8px; background: linear-gradient(180deg,#fff,#FCFAF7); color: #533C27; font-size: 9px; font-weight: 900; cursor: pointer; touch-action: manipulation; }
-.pos-payment-denominations button:hover { border-color: #B99369; background: #F6EBDD; }
-.pos-payment-denominations button.is-exact { border-color: #9CB79E; background: linear-gradient(180deg,#F5FBF4,#E8F2E8); color: #3F7046; }
-.pos-payment-more-denoms { display: block; width: calc(100% - 16px); min-height: 37px; margin: 0 8px 7px; padding: 5px 8px; border: 1px dashed #D9C7B1; border-radius: 7px; background: #FFFEFC; color: #725A42; font-size: 8px; font-weight: 800; text-align: center; cursor: pointer; touch-action: manipulation; }
-.pos-payment-more-denoms:hover { border-color: #B99369; background: #F9F2E8; }
 .pos-payment-entry-actions { display: grid; grid-template-columns: .8fr .8fr 1.35fr; gap: 4px; padding: 6px; border-top: 1px solid #F0E8DE; background: #FCFAF7; }
 .pos-payment-entry-actions button { min-height: 30px; padding: 0 4px; border: 1px solid #E3D5C4; border-radius: 7px; background: #fff; color: #6F5842; font-size: 7px; font-weight: 850; cursor: pointer; }
 .pos-payment-entry-actions button:hover { background: #F8F0E5; }
@@ -181,13 +172,22 @@
 .pos-payment-empty > small { max-width: 280px; margin-top: 3px; color: #A3917C; font-size: 7px; line-height: 1.45; }
 .pos-payment-mobile-tabs { display: none; }
 .pos-payment-keypad-backdrop { position: fixed; z-index: 250; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(49,33,20,.48); touch-action: none; }
-.pos-payment-keypad { display: grid; width: min(400px,100%); max-height: min(94dvh,720px); grid-template-rows: auto auto 1fr auto; gap: 10px; padding: 16px; overflow: auto; border: 1px solid #E2D4C2; border-radius: 16px; background: #FFFEFC; box-shadow: 0 20px 60px rgba(35,23,14,.3); touch-action: pan-y; }
+.pos-payment-keypad { display: grid; width: min(760px,100%); max-height: min(94dvh,760px); grid-template-rows: auto auto minmax(0,1fr) auto; gap: 10px; padding: 16px; overflow: auto; border: 1px solid #E2D4C2; border-radius: 16px; background: #FFFEFC; box-shadow: 0 20px 60px rgba(35,23,14,.3); touch-action: pan-y; }
 .pos-payment-keypad > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .pos-payment-keypad > header h2 { margin: 2px 0 0; color: #493521; font-family: Georgia,"Times New Roman",serif; font-size: 16px; }
 .pos-payment-keypad > header button { display: grid; width: 40px; height: 40px; place-items: center; border: 1px solid #E4D8CA; border-radius: 9px; background: #fff; color: #65472F; font-size: 22px; cursor: pointer; touch-action: manipulation; }
 .pos-payment-keypad-display { display: flex; min-height: 74px; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 14px; overflow: hidden; border: 1px solid #D8C6B2; border-radius: 10px; background: #F3F8FB; color: #3E2D1D; font-size: clamp(24px,5vw,36px); font-weight: 900; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .pos-payment-keypad-display small { color: #826C55; font-size: 12px; }
-.pos-payment-keypad-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.pos-payment-keypad-body { display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.pos-payment-keypad-body.has-cash-denominations { grid-template-columns: minmax(0,1.12fr) minmax(215px,.88fr); align-items: stretch; }
+.pos-payment-keypad-grid { display: grid; min-width: 0; grid-template-columns: repeat(3,minmax(0,1fr)); align-content: start; gap: 8px; }
+.pos-payment-keypad-cash { display: flex; min-width: 0; flex-direction: column; align-self: stretch; padding: 12px; border: 1px solid #E8DED3; border-radius: 11px; background: linear-gradient(180deg,#fff,#FCFAF7); }
+.pos-payment-keypad-cash > strong { color: #60452D; font-size: 10px; font-weight: 900; }
+.pos-payment-keypad-cash > small { margin-top: 4px; color: #95816D; font-size: 8px; line-height: 1.4; }
+.pos-payment-keypad-cash-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin-top: 11px; }
+.pos-payment-keypad-cash-grid button { min-width: 0; min-height: 50px; padding: 5px 4px; border: 1px solid #DDCFBE; border-radius: 9px; background: #fff; color: #533C27; font-size: 13px; font-weight: 900; cursor: pointer; touch-action: manipulation; }
+.pos-payment-keypad-cash-grid button:hover { border-color: #B99369; background: #F6EBDD; }
+.pos-payment-keypad-cash-grid button:active { transform: scale(.98); background: #F2E5D5; }
 .pos-payment-keypad-grid button { min-height: 62px; border: 1px solid #E3D7C9; border-radius: 10px; background: linear-gradient(180deg,#fff,#FBF8F4); color: #4E3824; font-size: 22px; font-weight: 850; cursor: pointer; touch-action: manipulation; }
 .pos-payment-keypad-grid button:active { transform: scale(.98); background: #F2E5D5; }
 .pos-payment-keypad-grid button.is-utility { background: #F5ECE1; color: #775C41; font-size: 14px; }
@@ -237,9 +237,6 @@
   .pos-payment-main-grid { grid-template-columns: minmax(0,1fr); gap: 7px; }
   .pos-payment-method-grid, .pos-payment-method-row { grid-template-columns: minmax(96px,.8fr) minmax(96px,1fr) minmax(80px,.8fr); }
   .pos-payment-method-name, .pos-payment-method-row input { min-height: 44px; height: 44px; font-size: 8px; }
-  .pos-payment-denominations { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
-  .pos-payment-denominations button { min-height: 50px; font-size: 9px; }
-  .pos-payment-more-denoms { min-height: 44px; }
   .pos-payment-entry-actions button { min-height: 44px; font-size: 8px; }
   .pos-payment-billtypes button { min-height: 60px; font-size: 7px; }
   .pos-payment-totals > div { min-height: 25px; font-size: 8px; }
@@ -248,8 +245,13 @@
   .pos-payment-actions { gap: 8px; padding: 8px 7px calc(8px + env(safe-area-inset-bottom,0px)); }
   .pos-payment-actions button { min-height: 56px; font-size: 8px; }
   .pos-payment-keypad-backdrop { align-items: flex-end; padding: 8px 8px calc(8px + env(safe-area-inset-bottom,0px)); }
-  .pos-payment-keypad { width: min(420px,100%); max-height: min(92dvh,720px); padding: 13px; border-radius: 16px 16px 12px 12px; }
-  .pos-payment-keypad-grid button { min-height: 62px; }
+  .pos-payment-keypad { width: min(560px,100%); max-height: min(92dvh,720px); padding: 13px; border-radius: 16px 16px 12px 12px; }
+  .pos-payment-keypad-body.has-cash-denominations { grid-template-columns: minmax(0,1.15fr) minmax(108px,.85fr); gap: 6px; }
+  .pos-payment-keypad-cash { padding: 7px; }
+  .pos-payment-keypad-cash-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; margin-top: 7px; }
+  .pos-payment-keypad-cash-grid button { min-height: 44px; padding: 3px 2px; font-size: 10px; }
+  .pos-payment-keypad-grid { gap: 5px; }
+  .pos-payment-keypad-grid button { min-height: 44px; font-size: 18px; }
 }
 @media (max-width: 420px) {
   .pos-orders-left .pos-orders-header { align-items: flex-start; flex-direction: row; gap: 5px; }
@@ -269,4 +271,193 @@
   .pos-payment-method-name > span { width: 17px; height: 17px; flex-basis: 17px; }
   .pos-payment-method-row input { padding-inline: 3px; font-size: 7px; }
   .pos-payment-item-table th, .pos-payment-item-table td { padding-inline: 3px; font-size: 6px; }
+}
+
+/* POS title sits in the global top bar beside the brand; section tabs are centered on the next row. */
+.pos-shell .sh-user-bar-left { display: flex; min-width: 0; align-items: center; gap: 10px; transition: margin-left .78s cubic-bezier(.22,.8,.22,1); }
+.pos-shell:has(.sh-pos-sidebar.is-hidden) .sh-user-bar-left { margin-left: 64px; }
+.pos-shell .sh-pos-page-title { display: grid; min-width: 0; gap: 1px; line-height: 1.1; }
+.pos-shell .sh-pos-page-title small { color: #907860; font-size: 7px; font-weight: 850; letter-spacing: 1px; }
+.pos-shell .sh-pos-page-title strong { color: #45301D; font: 17px Georgia,"Times New Roman",serif; white-space: nowrap; }
+.pos-page-heading.pos-compact-heading { position: relative; display: flex; min-height: 45px; align-items: center; justify-content: center; gap: 8px; flex-wrap: nowrap; margin-bottom: 7px; }
+.pos-page-heading.pos-compact-heading .pos-section-tabs { position: absolute; left: 50%; align-self: auto; margin: 0; transform: translateX(-50%); }
+.pos-page-heading.pos-compact-heading .pos-section-tab { min-width: 108px; min-height: 36px; }
+.pos-page-heading.pos-compact-heading .pos-heading-actions { flex: 0 0 auto; gap: 7px; margin-left: auto; }
+/* Keep the previous tile rhythm: collapse empty columns without stretching cards or rows. */
+.pos-page .pos-product-grid { grid-template-columns: repeat(auto-fill,minmax(158px,1fr)); grid-auto-rows: minmax(112px,max-content); align-content: start; }
+@media (max-width: 1180px) and (min-width: 768px) {
+  .pos-page-heading.pos-compact-heading .pos-section-tab { min-width: 96px; padding-inline: 9px; }
+  .pos-page-heading.pos-compact-heading .pos-heading-actions { gap: 5px; }
+  .pos-page-heading.pos-compact-heading .pos-swap-button { padding-inline: 8px; }
+}
+@media (max-width: 767px) {
+  .pos-shell .sh-user-bar-left { gap: 7px; }
+  .pos-shell:has(.sh-pos-sidebar.is-hidden) .sh-user-bar-left { margin-left: 58px; }
+  .pos-shell .sh-pos-page-title strong { font-size: 14px; }
+  .pos-shell .sh-pos-page-title small { font-size: 6px; letter-spacing: .7px; }
+  .pos-page-heading.pos-compact-heading { display: grid; min-height: 0; grid-template-columns: minmax(0,1fr); justify-items: center; gap: 5px; margin-bottom: 7px; }
+  .pos-page-heading.pos-compact-heading .pos-section-tabs { position: relative; left: auto; transform: none; justify-self: center; }
+  .pos-page-heading.pos-compact-heading .pos-section-tab { min-width: 112px; min-height: 38px; }
+  .pos-page-heading.pos-compact-heading .pos-heading-actions { width: 100%; justify-content: flex-end; gap: 6px; margin-left: 0; }
+  .pos-page-heading.pos-compact-heading .pos-swap-button { min-height: 34px; padding-inline: 8px; font-size: 8px; }
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator { min-height: 34px; }
+  .pos-page .pos-product-grid { grid-template-columns: repeat(auto-fill,minmax(112px,1fr)); grid-auto-rows: minmax(105px,max-content); align-content: start; }
+  .pos-payment-item-table-wrap { max-height: 180px; }
+  .pos-payment-item-table th, .pos-payment-item-table td { padding: 9px 7px; font-size: 10px; }
+  .pos-payment-item-table thead th:first-child, .pos-payment-item-table tbody td:first-child,
+  .pos-payment-item-table thead th:nth-child(4), .pos-payment-item-table tbody td:nth-child(4) { display: none; }
+  .pos-payment-item-table th:nth-child(2), .pos-payment-item-table td:nth-child(2) { width: 60%; overflow-wrap: anywhere; font-size: 11px; text-align: left; }
+  .pos-payment-item-table th:nth-child(3), .pos-payment-item-table td:nth-child(3) { width: 12%; font-size: 10px; text-align: center; }
+  .pos-payment-item-table th:nth-child(5), .pos-payment-item-table td:nth-child(5) { width: 28%; font-size: 10px; text-align: right; white-space: nowrap; }
+  .pos-payment-item-table tfoot tr { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+  .pos-payment-item-table tfoot td { display: block; width: auto; padding: 9px 7px; font-size: 10px; }
+  .pos-payment-item-table tfoot td:first-child { grid-column: 1; text-align: left; }
+  .pos-payment-item-table tfoot td:last-child { grid-column: 2; text-align: right; }
+  .pos-payment-section-heading strong { font-size: 11px; }
+  .pos-payment-section-heading small { font-size: 8px; }
+  .pos-payment-totals > div { min-height: 28px; font-size: 9px; }
+  .pos-payment-totals > div.is-balance dd { font-size: 15px; }
+  .pos-payment-discount { font-size: 9px; }
+  .pos-payment-method-name, .pos-payment-method-row input { font-size: 9px; }
+  .pos-payment-method-row .pos-payment-remark-input { font-size: 8px; }
+  .pos-payment-keypad-body.has-cash-denominations { grid-template-columns: minmax(0,1.15fr) minmax(102px,.85fr); gap: 6px; }
+  .pos-payment-keypad-cash { padding: 7px; }
+  .pos-payment-keypad-cash-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; margin-top: 6px; }
+  .pos-payment-keypad-cash-grid button { min-height: 44px; padding: 3px 1px; font-size: 9px; }
+  .pos-payment-keypad-grid { gap: 5px; }
+  .pos-payment-keypad-grid button { min-height: 44px; font-size: 18px; }
+}
+@media (max-width: 420px) {
+  .pos-shell .sh-pos-page-title strong { font-size: 13px; }
+  .pos-page-heading.pos-compact-heading .pos-section-tab { min-width: 104px; padding-inline: 8px; }
+  .pos-page-heading.pos-compact-heading .pos-swap-button > span:last-child { display: none; }
+  .pos-page-heading.pos-compact-heading .pos-swap-button { width: 36px; justify-content: center; padding: 0; }
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator-copy { display: none; }
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator { width: 36px; justify-content: center; padding: 0; }
+  .pos-payment-method-grid, .pos-payment-method-row { grid-template-columns: minmax(74px,.8fr) minmax(78px,1fr) minmax(64px,.7fr); gap: 3px; }
+  .pos-payment-method-grid { padding-inline: 5px; }
+  .pos-payment-method-list { padding-inline: 4px; }
+  .pos-payment-method-name { gap: 3px; padding-inline: 3px; font-size: 8px; }
+  .pos-payment-method-row input { padding-inline: 3px; font-size: 8px; }
+  .pos-payment-method-row .pos-payment-remark-input { font-size: 7px; }
+  .pos-payment-item-table th, .pos-payment-item-table td { padding: 8px 5px; font-size: 9px; }
+  .pos-payment-item-table th:nth-child(2), .pos-payment-item-table td:nth-child(2) { font-size: 10px; }
+  .pos-payment-item-table th:nth-child(3), .pos-payment-item-table td:nth-child(3),
+  .pos-payment-item-table th:nth-child(5), .pos-payment-item-table td:nth-child(5) { font-size: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pos-shell .sh-user-bar-left { transition-duration: .01ms; }
+}
+
+/* Orders/Payment can swap sides independently from Registration's menu/order switch. */
+.pos-orders-payment-layout { grid-template-areas: "orders payment"; }
+.pos-orders-payment-layout:not(.has-payment-selection) { grid-template-columns: minmax(0,1fr); grid-template-areas: "orders"; }
+.pos-orders-payment-layout .pos-orders-left { grid-area: orders; border-right: 1px solid #E9E0D5; border-left: 0; }
+.pos-orders-payment-layout .pos-payment-pane { grid-area: payment; }
+.pos-orders-payment-layout.has-payment-selection.is-reversed { grid-template-areas: "payment orders"; }
+.pos-orders-payment-layout.has-payment-selection.is-reversed .pos-orders-left { border-right: 0; border-left: 1px solid #E9E0D5; }
+.pos-page-heading .pos-swap-button:disabled { border-color: #E8DED3; background: #F7F4EF; color: #A29280; opacity: .72; cursor: not-allowed; }
+
+/* Compact order rows: keep three item previews on one line and reveal more orders. */
+.pos-orders-left .pos-order-card { min-height: 0; gap: 4px; padding: 7px 9px; }
+.pos-orders-left .pos-order-reference-icon { width: 30px; height: 30px; border-radius: 8px; }
+.pos-orders-left .pos-order-reference-text strong { font-size: 12px; }
+.pos-orders-left .pos-order-reference-text small { margin-top: 2px; font-size: 7px; }
+.pos-orders-left .pos-order-card-status { margin-top: 0; padding: 4px 7px; }
+.pos-orders-left .pos-order-card-middle { margin-top: 0; padding: 4px 0; }
+.pos-orders-left .pos-order-steward .pos-person-avatar { width: 25px; height: 25px; }
+.pos-orders-left .pos-order-card-amount strong { font-size: 11px; }
+.pos-orders-left .pos-order-items-preview { display: grid; min-height: 0; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; padding: 2px 0; overflow: hidden; }
+.pos-orders-left .pos-order-item-chip { width: 100%; min-width: 0; max-width: none; padding: 4px 5px; overflow: hidden; font-size: 7px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.pos-orders-left .pos-order-card-bottom { margin-top: 0; padding-top: 1px; }
+.pos-orders-left .pos-order-card-actions { gap: 5px; }
+.pos-orders-left .pos-order-action { min-height: 44px; }
+
+/* The service filters have individual tab fills, not just tinted badges. */
+.pos-orders-left .pos-order-service-tab { border-color: var(--pos-service-color); background: var(--pos-service-color); color: #fff; box-shadow: 0 2px 6px rgba(54,38,23,.10); }
+.pos-orders-left .pos-order-service-tab:nth-child(1) { --pos-service-color: #5277A4; }
+.pos-orders-left .pos-order-service-tab:nth-child(2) { --pos-service-color: #A76B26; }
+.pos-orders-left .pos-order-service-tab:nth-child(3) { --pos-service-color: #398A83; }
+.pos-orders-left .pos-order-service-tab:nth-child(4) { --pos-service-color: #765BA3; }
+.pos-orders-left .pos-order-service-tab:hover { border-color: var(--pos-service-color); background: var(--pos-service-color); filter: brightness(.94); }
+.pos-orders-left .pos-order-service-tab b { background: rgba(255,255,255,.96); color: var(--pos-service-color); }
+.pos-orders-left .pos-order-service-tab.is-active { border-color: var(--pos-service-color); background: var(--pos-service-color); color: #fff; box-shadow: inset 0 0 0 2px rgba(255,255,255,.54), 0 3px 9px rgba(54,38,23,.16); }
+.pos-orders-left .pos-order-service-tab.is-active b { background: #fff; color: var(--pos-service-color); }
+
+/* Inside the selected Payment side: Item Details then Payment Details on the left;
+   Bill Summary spans the full right column. */
+.pos-payment-scroll {
+  display: grid;
+  grid-template-columns: minmax(0,1.08fr) minmax(0,.92fr);
+  grid-template-rows: auto minmax(0,1fr);
+  grid-template-areas: "items summary" "entry summary";
+  align-content: stretch;
+  gap: 8px;
+}
+.pos-payment-item-card { grid-area: items; align-self: start; }
+.pos-payment-main-grid { display: contents; }
+.pos-payment-entry-card { display: flex; min-height: 0; grid-area: entry; flex-direction: column; }
+.pos-payment-entry-actions { margin-top: auto; }
+.pos-payment-summary-card { display: flex; min-height: 0; grid-area: summary; flex-direction: column; align-self: stretch; overflow: auto; }
+.pos-payment-summary-card > .pos-payment-section-heading { flex: 0 0 auto; }
+.pos-payment-totals { display: flex; flex: 1 0 auto; flex-direction: column; justify-content: space-evenly; padding: 8px 9px; }
+.pos-payment-totals > div { min-height: 26px; font-size: 9px; }
+.pos-payment-totals dd { font-size: 10px; }
+.pos-payment-totals > div.is-net { min-height: 31px; font-size: 9px; }
+.pos-payment-totals > div.is-balance { min-height: 34px; font-size: 10px; }
+.pos-payment-totals > div.is-balance dd { font-size: 16px; }
+.pos-payment-section-heading strong { font-size: 12px; }
+.pos-payment-section-heading small { font-size: 8px; }
+.pos-payment-item-table { font-size: 9px; }
+.pos-payment-item-table th { font-size: 8px; }
+.pos-payment-item-table th, .pos-payment-item-table td { padding: 7px 6px; }
+.pos-payment-method-name { font-size: 9px; }
+.pos-payment-method-row input { font-size: 10px; }
+.pos-payment-method-row .pos-payment-remark-input { font-size: 8px; }
+.pos-payment-table-head { font-size: 8px; }
+.pos-payment-billtypes button { min-height: 60px; font-size: 8px; }
+.pos-payment-credit-toggle button, .pos-payment-guest-type button { min-height: 42px; font-size: 8px; }
+.pos-payment-credit-values { font-size: 8px; }
+.pos-payment-credit-values b { font-size: 8px; }
+.pos-payment-guest-type > span { font-size: 8px; }
+
+/* Customer Slip uses a separate teal print accent and larger, clearer type. */
+.pos-payment-actions button.is-slip { border-color: #91B3C0; background: linear-gradient(180deg,#F2FAFC,#E8F3F6); color: #315C70; }
+.pos-payment-actions button.is-slip > span:first-child { border-color: #B8D1D8; background: #E7F3F6; }
+.pos-payment-actions button.is-slip:hover { border-color: #6D9CAA; background: #E4F1F4; }
+@media print {
+  .pos-customer-slip { color: #285B60; font-size: 11pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pos-customer-slip header span { color: #2C7880; font-size: 15pt; }
+  .pos-customer-slip header strong { color: #245761; font-size: 13pt; }
+  .pos-customer-slip header small { color: #4C7377; font-size: 9pt; }
+  .pos-customer-slip table { color: #315D61; font-size: 11pt; }
+  .pos-customer-slip th { background: #EAF5F5; color: #2B6F74; font-size: 10pt; font-weight: 800; }
+  .pos-customer-slip th, .pos-customer-slip td { padding: 7px 1px; border-bottom-color: #B8CED0; }
+  .pos-slip-total { color: #365D5F; font-size: 11pt; }
+  .pos-slip-total.is-net { border-top-color: #39848B; color: #235F64; font-size: 13pt; }
+  .pos-customer-slip > p { color: #33757B; font-size: 10pt; }
+}
+
+@media (max-width: 1180px) and (min-width: 768px) {
+  .pos-payment-scroll { display: flex; flex-direction: column; gap: 7px; }
+  .pos-payment-main-grid { display: grid; grid-template-columns: minmax(0,1fr); align-items: stretch; gap: 7px; }
+  .pos-payment-entry-card, .pos-payment-summary-card { grid-area: auto; }
+  .pos-payment-entry-card { display: block; }
+  .pos-payment-entry-actions { margin-top: 0; }
+  .pos-payment-summary-card { display: block; height: auto; overflow: hidden; }
+  .pos-payment-totals { display: grid; flex: initial; gap: 0; padding: 4px 8px 6px; }
+}
+@media (max-width: 767px) {
+  .pos-orders-payment-layout .pos-orders-left { border-left: 0; }
+  .pos-payment-scroll { display: flex; flex-direction: column; gap: 7px; }
+  .pos-payment-main-grid { display: grid; grid-template-columns: minmax(0,1fr); align-items: stretch; gap: 7px; }
+  .pos-payment-entry-card, .pos-payment-summary-card { grid-area: auto; }
+  .pos-payment-entry-card { display: block; }
+  .pos-payment-entry-actions { margin-top: 0; }
+  .pos-payment-summary-card { display: block; height: auto; overflow: hidden; }
+  .pos-payment-totals { display: grid; flex: initial; gap: 0; padding: 4px 8px 6px; }
+  .pos-orders-left .pos-order-card { min-height: 0; }
+}
+@media (max-width: 420px) {
+  .pos-orders-left .pos-order-card { min-height: 0; }
 }
