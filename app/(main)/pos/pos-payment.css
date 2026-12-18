@@ -608,3 +608,174 @@
   .pos-page-heading.pos-compact-heading .pos-options-top-button > span { display: none; }
   .pos-page-heading.pos-compact-heading .pos-options-top-button svg { width: 13px; height: 13px; }
 }
+
+/* Payment methods stay in one list: the picker adds a mode, and removing its row returns it here. */
+.pos-payment-scroll .pos-payment-entry-card {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.pos-payment-entry-card > .pos-payment-section-heading { flex: 0 0 auto; }
+.pos-payment-available {
+  flex: 0 0 auto;
+  padding: 7px 9px 8px;
+  border-bottom: 1px solid #F0E8DE;
+  background: linear-gradient(180deg,#FFFEFC,#FCFAF7);
+}
+.pos-payment-available-heading { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.pos-payment-available-heading strong { color: #6A4B30; font-size: 9px; font-weight: 900; }
+.pos-payment-available-heading small { flex: 0 0 auto; color: #927B63; font-size: 7px; font-weight: 700; }
+.pos-payment-mode-strip {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+  padding: 1px 1px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-color: #D8C7AF transparent;
+  scrollbar-width: thin;
+}
+.pos-payment-mode-strip button {
+  display: inline-flex;
+  min-height: 34px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid #E3D0B9;
+  border-radius: 8px;
+  background: #fff;
+  color: #60452D;
+  font-size: 8px;
+  font-weight: 850;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color .14s ease,background .14s ease,transform .14s ease;
+}
+.pos-payment-mode-strip button:hover { transform: translateY(-1px); border-color: #B99268; background: #FCF5EB; }
+.pos-payment-mode-strip button:active { transform: scale(.98); }
+.pos-payment-mode-strip button > span {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  border: 1px solid #EADBC8;
+  border-radius: 6px;
+  background: #F8F0E5;
+  color: #8B5E3C;
+  font-size: 11px;
+  line-height: 1;
+}
+.pos-payment-no-modes { margin: 7px 2px 2px; color: #9A8875; font-size: 7.5px; }
+.pos-payment-method-grid, .pos-payment-method-row {
+  grid-template-columns: minmax(86px,1.08fr) minmax(80px,1fr) minmax(76px,1.1fr) 32px;
+  gap: 6px;
+}
+.pos-payment-table-head { align-items: center; padding-right: 8px; }
+.pos-payment-table-head > span:last-child { text-align: center; }
+.pos-payment-scroll .pos-payment-method-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  gap: 5px;
+  padding: 7px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-color: #D8C7AF transparent;
+  scrollbar-width: thin;
+}
+.pos-payment-method-name { min-height: 44px; gap: 7px; padding-inline: 7px; font-size: 9px; }
+.pos-payment-method-name > span { width: 23px; height: 23px; flex-basis: 23px; font-size: 8px; }
+.pos-payment-method-row input { min-width: 0; min-height: 44px; height: 44px; font-size: 9px; }
+.pos-payment-method-row .pos-payment-amount-field {
+  display: flex;
+  min-width: 0;
+  height: 44px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid #D6E2E8;
+  border-radius: 8px;
+  background: #EDF5FB;
+  color: #9A8066;
+}
+.pos-payment-method-row .pos-payment-amount-field > span { flex: 0 0 auto; font-size: 7px; }
+.pos-payment-method-row .pos-payment-amount-field input {
+  width: 0;
+  min-width: 0;
+  height: auto;
+  flex: 1 1 auto;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #3F2D1D;
+  font-size: 10px;
+  font-weight: 900;
+  text-align: right;
+}
+.pos-payment-method-row .pos-payment-amount-field input:focus { border: 0; background: transparent; }
+.pos-payment-method-row .pos-payment-remark-input { min-width: 0; padding-inline: 8px; font-size: 8px; }
+.pos-payment-method-row .pos-payment-method-remove {
+  display: grid;
+  width: 32px;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #F0C9C1;
+  border-radius: 8px;
+  background: #FFF9F8;
+  color: #B24E43;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pos-payment-method-row .pos-payment-method-remove:hover { border-color: #D99A8F; background: #FFF0ED; }
+.pos-payment-entry-actions {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  flex: 0 0 auto;
+  margin-top: auto;
+  box-shadow: 0 -3px 8px rgba(69,48,29,.035);
+}
+.pos-payment-entry-actions button { min-height: 36px; font-size: 8px; }
+.pos-payment-entry-actions button:disabled { cursor: not-allowed; opacity: .48; }
+.pos-payment-keypad > footer.has-full-payment { grid-template-columns: .9fr 1fr 1.2fr; }
+.pos-payment-keypad > footer button.is-full-payment { border-color: #D5B995; background: #F8EFE3; color: #69492F; }
+.pos-payment-keypad > footer button.is-full-payment:hover { background: #F1E2CE; }
+@media (max-width: 1180px) {
+  .pos-payment-scroll .pos-payment-entry-card { max-height: min(72dvh,680px); min-height: 260px; }
+  .pos-payment-scroll .pos-payment-method-list { flex: 1 1 0; }
+}
+@media (max-width: 767px) {
+  .pos-payment-scroll .pos-payment-entry-card { max-height: min(72dvh,680px); min-height: 250px; }
+  .pos-payment-method-grid, .pos-payment-method-row { grid-template-columns: minmax(82px,.95fr) minmax(78px,.9fr) minmax(64px,.95fr) 30px; gap: 4px; }
+  .pos-payment-method-list { padding-inline: 6px; }
+  .pos-payment-entry-actions { padding: 6px; }
+  .pos-payment-entry-actions button { min-height: 42px; font-size: 8px; }
+  .pos-payment-keypad > footer.has-full-payment { grid-template-columns: .85fr 1fr 1.2fr; gap: 6px; }
+}
+@media (max-width: 420px) {
+  .pos-payment-method-grid, .pos-payment-method-row { grid-template-columns: minmax(72px,.9fr) minmax(67px,.9fr) minmax(49px,.85fr) 28px; gap: 3px; }
+  .pos-payment-method-grid { padding-inline: 5px; }
+  .pos-payment-method-name { gap: 4px; padding-inline: 4px; font-size: 7.5px; }
+  .pos-payment-method-name > span { width: 19px; height: 19px; flex-basis: 19px; }
+  .pos-payment-method-row .pos-payment-method-remove { width: 28px; height: 30px; min-height: 30px; }
+  .pos-payment-method-row .pos-payment-amount-field { gap: 2px; padding-inline: 4px; }
+  .pos-payment-method-row .pos-payment-amount-field > span { font-size: 6px; }
+  .pos-payment-method-row .pos-payment-amount-field input { font-size: 8.5px; }
+  .pos-payment-method-row .pos-payment-remark-input { padding-inline: 4px; font-size: 7px; }
+  .pos-payment-available-heading strong { font-size: 8.5px; }
+  .pos-payment-mode-strip button { min-height: 32px; padding-inline: 7px; font-size: 7.5px; }
+}

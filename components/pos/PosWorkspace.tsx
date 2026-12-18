@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { getPosTableConfigurationDataAction, type PosTableConfigurationRecord } from "@/app/actions/posTableConfiguration";
+import { getPosPaymentModesAction } from "@/app/actions/posPaymentModes";
 import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
-type PaymentMethod = "CASH" | "MASTER CARD" | "VISA CARD" | "AMEX";
+type PaymentMethod = string;
+type PaymentModeOption = { code: PaymentMethod; label: string; isCash: boolean; defLoad: boolean };
 type PaymentAmounts = Record<PaymentMethod, number>;
 type PaymentBillType = "Standard" | "Cost" | "Complimentary";
 type PaymentGuestType = "Standard Guest" | "VAT Free";
@@ -233,9 +235,18 @@ const SAMPLE_HISTORY = [
   { invoice: "INV-0988", amount: 2550, date: "20 Nov 2026", visits: 3 },
 ];
 
-const PAYMENT_METHODS: readonly PaymentMethod[] = ["CASH", "MASTER CARD", "VISA CARD", "AMEX"];
 const CASH_DENOMINATIONS = [5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1, .5, .25] as const;
-const EMPTY_PAYMENT_AMOUNTS: PaymentAmounts = { CASH: 0, "MASTER CARD": 0, "VISA CARD": 0, AMEX: 0 };
+const EMPTY_PAYMENT_AMOUNTS: PaymentAmounts = {};
+
+const getPaymentModeDisplay = (code: PaymentMethod, modes: readonly PaymentModeOption[]) =>
+  modes.find((mode) => mode.code === code)
+  ?? { code, label: code || "Payment mode", isCash: false, defLoad: false };
+
+const paymentModeGlyph = (mode: PaymentModeOption) => {
+  if (mode.isCash) return "¤";
+  const initials = mode.label.trim().split(/\s+/).filter(Boolean).map((word) => word[0]).join("");
+  return (initials || mode.label.slice(0, 2)).toLocaleUpperCase().slice(0, 2);
+};
 
 const money = (value: number) =>
   `Rs. ${Number(value || 0).toLocaleString("en-LK", {
@@ -624,12 +635,15 @@ export default function PosWorkspace() {
   const [orders, setOrders] = useState<PosOrder[]>([]);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
   const [paymentDrafts, setPaymentDrafts] = useState<Record<string, PaymentAmounts>>({});
+  const [paymentMethodRowsByOrder, setPaymentMethodRowsByOrder] = useState<Record<string, PaymentMethod[]>>({});
+  const [paymentModeOptions, setPaymentModeOptions] = useState<PaymentModeOption[]>([]);
+  const [paymentModesStatus, setPaymentModesStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [paymentDiscounts, setPaymentDiscounts] = useState<Record<string, number>>({});
   const [paymentBillTypes, setPaymentBillTypes] = useState<Record<string, PaymentBillType>>({});
   const [paymentGuestTypes, setPaymentGuestTypes] = useState<Record<string, PaymentGuestType>>({});
   const [paymentCustomerModes, setPaymentCustomerModes] = useState<Record<string, PaymentCustomerMode>>({});
   const [paymentRemarks, setPaymentRemarks] = useState<Record<string, Partial<Record<PaymentMethod, string>>>>({});
-  const [activePaymentMethod, setActivePaymentMethod] = useState<PaymentMethod>("CASH");
+  const [activePaymentMethod, setActivePaymentMethod] = useState<PaymentMethod>("");
   const [settledOrderIds, setSettledOrderIds] = useState<Set<string>>(() => new Set());
   const [mobilePaymentView, setMobilePaymentView] = useState<"orders" | "payment">("orders");
   const [paymentKeypadTarget, setPaymentKeypadTarget] = useState<PaymentKeypadTarget | null>(null);
@@ -670,6 +684,26 @@ export default function PosWorkspace() {
   useEffect(() => {
     if (menuSearchOpen) menuSearchInputRef.current?.focus({ preventScroll: true });
   }, [menuSearchOpen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadPaymentModes = async () => {
+      try {
+        const result = await getPosPaymentModesAction();
+        if (cancelled) return;
+        if (!result.success || !Array.isArray(result.data)) {
+          setPaymentModesStatus("unavailable");
+          return;
+        }
+        setPaymentModeOptions(result.data);
+        setPaymentModesStatus("ready");
+      } catch {
+        if (!cancelled) setPaymentModesStatus("unavailable");
+      }
+    };
+    void loadPaymentModes();
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1075,12 +1109,28 @@ export default function PosWorkspace() {
     Delivery: orders.filter((order) => order.serviceType === "Delivery").length,
   }), [orders]);
   const selectedPaymentOrder = paymentOrderId ? orders.find((order) => order.id === paymentOrderId) ?? null : null;
-  const selectedPaymentAmounts = selectedPaymentOrder ? paymentDrafts[selectedPaymentOrder.id] ?? EMPTY_PAYMENT_AMOUNTS : EMPTY_PAYMENT_AMOUNTS;
+  const paymentModeCatalog = paymentModeOptions;
+  const selectedPaymentMethodIds = selectedPaymentOrder
+    ? Array.from(new Set(paymentMethodRowsByOrder[selectedPaymentOrder.id]
+      ?? paymentModeCatalog.filter((mode) => mode.defLoad).map((mode) => mode.code)))
+    : [];
+  const selectedPaymentModes = selectedPaymentMethodIds.map((method) => getPaymentModeDisplay(method, paymentModeCatalog));
+  const availablePaymentModes = paymentModeCatalog.filter((mode) => !selectedPaymentMethodIds.includes(mode.code));
+  const effectiveActivePaymentMethod = selectedPaymentMethodIds.includes(activePaymentMethod)
+    ? activePaymentMethod
+    : selectedPaymentMethodIds[0] ?? "";
+  const activePaymentMode = getPaymentModeDisplay(effectiveActivePaymentMethod, paymentModeCatalog);
+  const selectedPaymentAmounts = selectedPaymentOrder
+    ? paymentDrafts[selectedPaymentOrder.id] ?? EMPTY_PAYMENT_AMOUNTS
+    : EMPTY_PAYMENT_AMOUNTS;
+  const selectedPaymentRemarks = selectedPaymentOrder
+    ? paymentRemarks[selectedPaymentOrder.id] ?? {}
+    : {};
   const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
   const selectedPaymentDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
   const selectedPaymentGross = selectedPaymentOrder?.total ?? 0;
   const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : Math.max(0, selectedPaymentGross - selectedPaymentDiscount);
-  const selectedPaymentPaid = PAYMENT_METHODS.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
+  const selectedPaymentPaid = selectedPaymentMethodIds.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
   const selectedPaymentBalance = Math.max(0, selectedPaymentNet - selectedPaymentPaid);
   const selectedPaymentChange = Math.max(0, selectedPaymentPaid - selectedPaymentNet);
   const currentCustomerDigits = customer.phone.replace(/\D/g, "");
@@ -2054,7 +2104,9 @@ export default function PosWorkspace() {
   const openPaymentForOrder = (order: PosOrder) => {
     if (settledOrderIds.has(order.id)) return;
     setPaymentOrderId(order.id);
-    setActivePaymentMethod("CASH");
+    const initialRows = paymentMethodRowsByOrder[order.id]
+      ?? paymentModeCatalog.filter((mode) => mode.defLoad).map((mode) => mode.code);
+    setActivePaymentMethod(initialRows[0] ?? "");
     setPaymentKeypadTarget(null);
     setMobilePaymentView("payment");
   };
@@ -2081,6 +2133,34 @@ export default function PosWorkspace() {
     setPaymentKeypadTarget(target);
   };
 
+  const addPaymentModeRow = (mode: PaymentModeOption) => {
+    if (!selectedPaymentOrder) return;
+    const rows = selectedPaymentMethodIds.includes(mode.code)
+      ? selectedPaymentMethodIds
+      : [...selectedPaymentMethodIds, mode.code];
+    setPaymentMethodRowsByOrder((current) => ({ ...current, [selectedPaymentOrder.id]: rows }));
+    setActivePaymentMethod(mode.code);
+    openPaymentKeypad({ kind: "payment", method: mode.code });
+  };
+
+  const removePaymentModeRow = (method: PaymentMethod) => {
+    if (!selectedPaymentOrder) return;
+    const orderId = selectedPaymentOrder.id;
+    const rows = selectedPaymentMethodIds.filter((code) => code !== method);
+    setPaymentMethodRowsByOrder((current) => ({ ...current, [orderId]: rows }));
+    setPaymentDrafts((current) => {
+      const nextAmounts = { ...current[orderId] };
+      delete nextAmounts[method];
+      return { ...current, [orderId]: nextAmounts };
+    });
+    setPaymentRemarks((current) => {
+      const nextRemarks = { ...current[orderId] };
+      delete nextRemarks[method];
+      return { ...current, [orderId]: nextRemarks };
+    });
+    if (effectiveActivePaymentMethod === method) setActivePaymentMethod(rows[0] ?? "");
+  };
+
   const pressPaymentKeypad = (key: string) => {
     if (key === "clear") { setPaymentKeypadValue(""); return; }
     if (key === "backspace") { setPaymentKeypadValue((current) => current.slice(0, -1)); return; }
@@ -2103,23 +2183,34 @@ export default function PosWorkspace() {
   };
 
   const fillPaymentBalance = () => {
-    if (!selectedPaymentOrder) return;
-    const otherPaid = selectedPaymentPaid - (selectedPaymentAmounts[activePaymentMethod] || 0);
-    setPaymentMethodAmount(selectedPaymentOrder.id, activePaymentMethod, Math.max(0, selectedPaymentNet - otherPaid));
+    const method = effectiveActivePaymentMethod;
+    if (!selectedPaymentOrder || !method || !selectedPaymentMethodIds.includes(method)) return;
+    const otherPaid = selectedPaymentPaid - (selectedPaymentAmounts[method] || 0);
+    setPaymentMethodAmount(selectedPaymentOrder.id, method, Math.max(0, selectedPaymentNet - otherPaid));
+  };
+
+  const fillPaymentKeypadBalance = () => {
+    if (!selectedPaymentOrder || paymentKeypadTarget?.kind !== "payment") return;
+    const method = paymentKeypadTarget.method;
+    if (!selectedPaymentMethodIds.includes(method)) return;
+    const otherPaid = selectedPaymentPaid - (selectedPaymentAmounts[method] || 0);
+    const amount = Math.max(0, selectedPaymentNet - otherPaid);
+    setPaymentKeypadValue(String(amount));
   };
 
   const backspacePaymentAmount = () => {
-    if (!selectedPaymentOrder) return;
-    const amount = selectedPaymentAmounts[activePaymentMethod] || 0;
+    const method = effectiveActivePaymentMethod;
+    if (!selectedPaymentOrder || !method || !selectedPaymentMethodIds.includes(method)) return;
+    const amount = selectedPaymentAmounts[method] || 0;
     const previousDigits = String(amount).slice(0, -1);
-    setPaymentMethodAmount(selectedPaymentOrder.id, activePaymentMethod, Number(previousDigits) || 0);
+    setPaymentMethodAmount(selectedPaymentOrder.id, method, Number(previousDigits) || 0);
   };
 
   const clearPaymentAmounts = () => {
     if (!selectedPaymentOrder) return;
     setPaymentDrafts((current) => ({ ...current, [selectedPaymentOrder.id]: { ...EMPTY_PAYMENT_AMOUNTS } }));
     setPaymentRemarks((current) => ({ ...current, [selectedPaymentOrder.id]: {} }));
-    setActivePaymentMethod("CASH");
+    setActivePaymentMethod(selectedPaymentMethodIds[0] ?? "");
   };
 
   const updatePaymentDiscount = (value: number) => {
@@ -2157,7 +2248,7 @@ export default function PosWorkspace() {
 
   const cancelSelectedPayment = () => {
     if (selectedPaymentOrder) {
-      const hasDraft = selectedPaymentPaid > 0 || selectedPaymentDiscount > 0 || Object.values(paymentRemarks[selectedPaymentOrder.id] ?? {}).some((remark) => Boolean(remark?.trim()));
+      const hasDraft = selectedPaymentPaid > 0 || selectedPaymentDiscount > 0 || Object.values(selectedPaymentRemarks).some((remark) => Boolean(remark?.trim()));
       const message = hasDraft
         ? `Cancel payment for ${selectedPaymentOrder.reference}? Entered payment amounts, remarks and discount will be cleared; the order will remain open.`
         : `Close payment details for ${selectedPaymentOrder.reference}? The order will remain open.`;
@@ -2929,25 +3020,36 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Details</strong><small>Tap an amount to open the keypad. All cash denominations are inside Cash entry.</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
-                      <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span></div>
+                      <div className="pos-payment-section-heading"><div><strong>Payment Details</strong><small>Tap an amount to enter payment. Choose a mode above to add it below; remove any row to return it.</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-available" aria-label="Available payment modes">
+                        <div className="pos-payment-available-heading"><strong>Available payment modes</strong><small>{availablePaymentModes.length} available · scroll sideways</small></div>
+                        {availablePaymentModes.length > 0 ? (
+                          <div className="pos-payment-mode-strip" role="group" aria-label="Choose a payment mode to add">
+                            {availablePaymentModes.map((mode) => <button type="button" key={mode.code} onClick={() => addPaymentModeRow(mode)} title={`Add ${mode.label} and enter its amount`}><span aria-hidden="true">＋</span>{mode.label}</button>)}
+                          </div>
+                        ) : (
+                          <p className="pos-payment-no-modes">{paymentModesStatus === "loading" ? "Loading available modes…" : paymentModesStatus === "unavailable" ? "Payment modes could not be loaded." : "All available payment modes are already listed."}</p>
+                        )}
+                      </div>
+                      <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span><span aria-label="Remove payment row">×</span></div>
                       <div className="pos-payment-method-list">
-                        {PAYMENT_METHODS.map((method) => {
-                          const label = method === "MASTER CARD" ? "Master Card" : method === "VISA CARD" ? "Visa Card" : method === "AMEX" ? "Amex" : "Cash";
-                          const glyph = method === "CASH" ? "¤" : method === "MASTER CARD" ? "MC" : method === "VISA CARD" ? "V" : "A";
+                        {selectedPaymentModes.map((mode) => {
+                          const method = mode.code;
+                          const label = mode.label;
                           return (
-                            <div className={`pos-payment-method-row ${activePaymentMethod === method ? "is-active" : ""}`} key={method}>
-                              <button className="pos-payment-method-name" type="button" onClick={() => setActivePaymentMethod(method)} aria-pressed={activePaymentMethod === method}><span>{glyph}</span>{label}</button>
-                              <input className="pos-payment-amount-input is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentAmounts[method] || 0} onClick={() => openPaymentKeypad({ kind: "payment", method })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "payment", method }); } }} aria-haspopup="dialog" aria-label={`${label} payment amount · open touch keypad`} title="Tap to enter amount with the touch keypad" />
-                              <input className="pos-payment-remark-input" type="text" maxLength={50} value={paymentRemarks[selectedPaymentOrder.id]?.[method] ?? ""} onFocus={() => setActivePaymentMethod(method)} onChange={(event) => updatePaymentRemark(method, event.target.value)} placeholder="Optional" aria-label={`${label} payment remark`} />
+                            <div className={`pos-payment-method-row ${effectiveActivePaymentMethod === method ? "is-active" : ""}`} key={method}>
+                              <button className="pos-payment-method-name" type="button" onClick={() => setActivePaymentMethod(method)} aria-pressed={effectiveActivePaymentMethod === method}><span>{paymentModeGlyph(mode)}</span>{label}</button>
+                              <div className="pos-payment-amount-field"><span>Rs.</span><input className="pos-payment-amount-input is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentAmounts[method] ?? 0} onClick={() => openPaymentKeypad({ kind: "payment", method })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "payment", method }); } }} aria-haspopup="dialog" aria-label={`${label} payment amount · open touch keypad`} title="Tap to enter amount with the touch keypad" /></div>
+                              <input className="pos-payment-remark-input" type="text" maxLength={50} value={selectedPaymentRemarks[method] ?? ""} onFocus={() => setActivePaymentMethod(method)} onChange={(event) => updatePaymentRemark(method, event.target.value)} placeholder="Optional" aria-label={`${label} payment remark`} />
+                              <button className="pos-payment-method-remove" type="button" onClick={() => removePaymentModeRow(method)} aria-label={`Remove ${label} payment row`} title={`Remove ${label} and return it to the available modes`}>×</button>
                             </div>
                           );
                         })}
                       </div>
                       <div className="pos-payment-entry-actions">
-                        <button type="button" onClick={clearPaymentAmounts}>Clear</button>
-                        <button type="button" onClick={backspacePaymentAmount} title={`Remove the last digit from ${activePaymentMethod}`}>Back Sp.</button>
-                        <button className="is-primary" type="button" onClick={fillPaymentBalance}>Full Payment</button>
+                        <button type="button" onClick={clearPaymentAmounts} disabled={!selectedPaymentMethodIds.length}>Clear</button>
+                        <button type="button" onClick={backspacePaymentAmount} disabled={!selectedPaymentMethodIds.includes(effectiveActivePaymentMethod)} title={`Remove the last digit from ${activePaymentMode.label}`}>Back Sp.</button>
+                        <button className="is-primary" type="button" onClick={fillPaymentBalance} disabled={!selectedPaymentMethodIds.includes(effectiveActivePaymentMethod)}>Full Payment</button>
                       </div>
                     </section>
 
@@ -3005,15 +3107,15 @@ export default function PosWorkspace() {
         <div className="pos-slip-total"><span>Gross</span><b>{money(selectedPaymentGross)}</b></div>
         <div className="pos-slip-total"><span>Discount</span><b>{money(selectedPaymentDiscount)}</b></div>
         <div className="pos-slip-total is-net"><span>Net Total</span><b>{money(selectedPaymentNet)}</b></div>
-        {PAYMENT_METHODS.filter((method) => selectedPaymentAmounts[method] > 0).map((method) => <div className="pos-slip-total" key={method}><span>{method}</span><b>{money(selectedPaymentAmounts[method])}</b></div>)}
+        {selectedPaymentModes.filter((mode) => selectedPaymentAmounts[mode.code] > 0).map((mode) => <div className="pos-slip-total" key={mode.code}><span>{mode.label}</span><b>{money(selectedPaymentAmounts[mode.code])}</b></div>)}
         <p>Thank you for dining with us.</p>
       </div>}
 
       {paymentKeypadTarget && selectedPaymentOrder && <div className="pos-payment-keypad-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePaymentKeypad(false); }}>
         <section className="pos-payment-keypad" role="dialog" aria-modal="true" aria-labelledby="pos-payment-keypad-title" onKeyDown={(event) => { if (event.key === "Escape") closePaymentKeypad(false); }}>
-          <header><div><span className="pos-orders-eyebrow">TOUCH INPUT · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-keypad-title">{paymentKeypadTarget.kind === "discount" ? "Enter Discount" : `Enter ${paymentKeypadTarget.method} Amount`}</h2></div><button type="button" onClick={() => closePaymentKeypad(false)} aria-label="Close keypad">×</button></header>
+          <header><div><span className="pos-orders-eyebrow">TOUCH INPUT · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-keypad-title">{paymentKeypadTarget.kind === "discount" ? "Enter Discount" : `Enter ${getPaymentModeDisplay(paymentKeypadTarget.method, paymentModeCatalog).label} Amount`}</h2></div><button type="button" onClick={() => closePaymentKeypad(false)} aria-label="Close keypad">×</button></header>
           <output className="pos-payment-keypad-display" aria-live="polite"><small>Rs.</small>{paymentKeypadValue || "0"}</output>
-          <div className={`pos-payment-keypad-body ${paymentKeypadTarget.kind === "payment" && paymentKeypadTarget.method === "CASH" ? "has-cash-denominations" : ""}`}>
+          <div className={`pos-payment-keypad-body ${paymentKeypadTarget.kind === "payment" && getPaymentModeDisplay(paymentKeypadTarget.method, paymentModeCatalog).isCash ? "has-cash-denominations" : ""}`}>
             <div className="pos-payment-keypad-grid" aria-label="Touch number pad">
               {["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((key) => <button key={key} type="button" onClick={() => pressPaymentKeypad(key)}>{key}</button>)}
               <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("clear")}>Clear</button>
@@ -3021,7 +3123,7 @@ export default function PosWorkspace() {
               <button type="button" onClick={() => pressPaymentKeypad(".")}>.</button>
               <button className="is-utility" type="button" onClick={() => pressPaymentKeypad("backspace")} aria-label="Backspace">⌫</button>
             </div>
-            {paymentKeypadTarget.kind === "payment" && paymentKeypadTarget.method === "CASH" && <aside className="pos-payment-keypad-cash" aria-label="All cash denominations">
+            {paymentKeypadTarget.kind === "payment" && getPaymentModeDisplay(paymentKeypadTarget.method, paymentModeCatalog).isCash && <aside className="pos-payment-keypad-cash" aria-label="All cash denominations">
               <strong>Cash Amount · All Values</strong>
               <small>Tap a denomination to add it to Cash. Apply to save.</small>
               <div className="pos-payment-keypad-cash-grid">
@@ -3029,7 +3131,11 @@ export default function PosWorkspace() {
               </div>
             </aside>}
           </div>
-          <footer><button type="button" onClick={() => closePaymentKeypad(false)}>Cancel</button><button className="is-confirm" type="button" onClick={() => closePaymentKeypad(true)}>Apply amount</button></footer>
+          <footer className={paymentKeypadTarget.kind === "payment" ? "has-full-payment" : ""}>
+            <button type="button" onClick={() => closePaymentKeypad(false)}>Cancel</button>
+            {paymentKeypadTarget.kind === "payment" && <button className="is-full-payment" type="button" onClick={fillPaymentKeypadBalance}>Full Payment</button>}
+            <button className="is-confirm" type="button" onClick={() => closePaymentKeypad(true)}>Apply amount</button>
+          </footer>
         </section>
       </div>}
 
