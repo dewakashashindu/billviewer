@@ -14,7 +14,7 @@ type PaymentBillType = "Standard" | "Cost" | "Complimentary";
 type PaymentGuestType = "Standard Guest" | "VAT Free";
 type PaymentCustomerMode = "credit" | "non-credit";
 type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount" };
-type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "service-confirm" | "qr-orders" | null;
+type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderPanelTab = "current" | "previous";
 type OrderStatus = "Preparing" | "Ready" | "Completed";
@@ -345,13 +345,6 @@ const tableSeatCapacity = (
   return Math.max(0, Math.floor(layoutFallback || 0));
 };
 
-const tableShapeLabel = (shape: "round" | "square" | "rect" | "long") => ({
-  round: "Round",
-  square: "Square",
-  rect: "Rectangle",
-  long: "Long rectangle",
-}[shape]);
-
 const qrOrderKey = (order: LiveOrder) =>
   `${order.locCode ?? ""}|${order.invoiceNo}|${order.orderNo ?? ""}`;
 
@@ -563,6 +556,9 @@ export default function PosWorkspace() {
   const router = useRouter();
   const [category, setCategory] = useState<CategoryFilter>("All");
   const [search, setSearch] = useState("");
+  const [menuSearchOpen, setMenuSearchOpen] = useState(false);
+  const menuSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const menuSearchToggleRef = useRef<HTMLButtonElement | null>(null);
   const [selectedLevels, setSelectedLevels] = useState<MenuLevelNode[]>([]);
   const [selectedLevelNumber, setSelectedLevelNumber] = useState(1);
   const [menuItems, setMenuItems] = useState<Product[]>([]);
@@ -669,6 +665,10 @@ export default function PosWorkspace() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
+
+  useEffect(() => {
+    if (menuSearchOpen) menuSearchInputRef.current?.focus({ preventScroll: true });
+  }, [menuSearchOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1028,12 +1028,18 @@ export default function PosWorkspace() {
   const visibleMapTables = currentArea.layout.filter((table) =>
     tableStatusFilter === "all" || (currentArea.occupied.includes(table.number) ? "occupied" : "available") === tableStatusFilter,
   );
-  const selectedMapTableData = currentArea.layout.find((table) => table.number === selectedMapTable) ?? null;
-  const selectedMapTableIsOccupied = selectedMapTableData ? currentArea.occupied.includes(selectedMapTableData.number) : false;
+  const parsedLocalPax = Number(paxDraft.local);
+  const parsedForeignPax = Number(paxDraft.foreign);
+  const tablePaxLocal = Number.isInteger(parsedLocalPax) ? Math.max(0, parsedLocalPax) : 0;
+  const tablePaxForeign = Number.isInteger(parsedForeignPax) ? Math.max(0, parsedForeignPax) : 0;
+  const tablePaxTotal = tablePaxLocal + tablePaxForeign;
   const capacityForMapTable = (tableAreaName: string, table: TableLayoutPoint) =>
     tableSeatCapacity(`${tableLabel(table.number)} · ${tableAreaName}`, tableRecords, table.chairs);
-  const selectedMapTableCapacity = selectedMapTableData ? capacityForMapTable(areaName, selectedMapTableData) : 0;
   const currentAreaTotalSeatingCapacity = currentArea.layout.reduce((sum, table) => sum + capacityForMapTable(areaName, table), 0);
+  const paxEligibleMapTables = tablePaxTotal > 0
+    ? currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number) && capacityForMapTable(areaName, table) >= tablePaxTotal)
+    : [];
+  const exactPaxTableCount = paxEligibleMapTables.filter((table) => capacityForMapTable(areaName, table) === tablePaxTotal).length;
   const selectedTableParts = selectedTable.split(" · ");
   const selectedTableNumber = Number(selectedTableParts[0]?.match(/(\d+)/)?.[1]);
   const selectedTableArea = TABLE_AREAS.find((area) => area.name === selectedTableParts[1]);
@@ -1259,15 +1265,25 @@ export default function PosWorkspace() {
 
   const selectSteward = (person: Steward) => {
     setSteward(person.id);
-    if (diningSetupInProgress && (pendingServiceType === "Dining" || serviceType === "Dining")) {
-      if (pendingServiceType !== "Dining") {
-        setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+    if (diningSetupInProgress && pendingServiceType === "Dining") {
+      if (!selectedTable || tablePaxTotal < 1) {
+        notify("Choose a table and add pax before continuing.");
+        setModal("tables");
+        return;
       }
-      setModal("pax");
+      startCleanServiceOrder("Dining", {
+        table: selectedTable,
+        area: areaName,
+        localPax: tablePaxLocal,
+        foreignPax: tablePaxForeign,
+        stewardId: person.id,
+      });
+      notify("Dining setup complete. Registration items are ready.");
       return;
     }
+    setDiningSetupInProgress(false);
     setModal(null);
-    notify(`${person.name} selected as steward.`);
+    notify(`${person.name} selected as steward. Registration items are ready.`);
   };
 
   const handleRemarkPickerFocusExit = () => {
@@ -1553,7 +1569,7 @@ export default function PosWorkspace() {
     setQuantity((current) => String(Math.max(1, Math.min(999, (Number(current) || 0) + delta))));
   };
 
-  const openTablePicker = (targetAreaName = areaName, continueDiningSetup = false) => {
+  const openTablePicker = (targetAreaName = areaName, continueDiningSetup = false, resetPaxCounts = false) => {
     const area = TABLE_AREAS.find((entry) => entry.name === targetAreaName) ?? TABLE_AREAS[0];
     const [selectedTableLabel, selectedTableArea] = selectedTable.split(" · ");
     const selectedTableNumber = Number(selectedTableLabel?.match(/^T-(\d+)$/)?.[1]);
@@ -1564,7 +1580,9 @@ export default function PosWorkspace() {
     setAreaName(area.name);
     setTableStatusFilter("all");
     setSelectedMapTable((retainedTable ?? firstAvailable)?.number ?? 0);
-    setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
+    setPaxDraft(resetPaxCounts
+      ? { local: "0", foreign: "0" }
+      : { local: String(localPaxCount), foreign: String(foreignPaxCount) });
     setDiningSetupInProgress(continueDiningSetup);
     setModal("tables");
   };
@@ -1584,18 +1602,37 @@ export default function PosWorkspace() {
     setSelectedMapTable(nextTables[0]?.number ?? 0);
   };
 
-  const confirmTableSelection = () => {
-    if (!selectedMapTableData || selectedMapTableIsOccupied) {
-      notify("Choose an available table to continue.");
+  const adjustPaxDraft = (key: "local" | "foreign", delta: number) => {
+    setPaxDraft((current) => {
+      const count = Number(current[key]);
+      const currentCount = Number.isInteger(count) ? count : 0;
+      const nextCount = Math.max(0, Math.min(99, currentCount + delta));
+      return { ...current, [key]: String(nextCount) };
+    });
+  };
+
+  const confirmTableSelection = (table: TableLayoutPoint) => {
+    if (tablePaxTotal < 1) {
+      notify("Add at least one local or foreign pax before choosing a table.");
       return;
     }
-    const label = tableLabel(selectedMapTableData.number);
+    if (currentArea.occupied.includes(table.number)) {
+      notify("Choose an available table.");
+      return;
+    }
+    const seatCapacity = capacityForMapTable(areaName, table);
+    if (seatCapacity < tablePaxTotal) {
+      notify(`${tableLabel(table.number)} seats ${seatCapacity}. Choose a table with capacity for ${tablePaxTotal} guests.`);
+      return;
+    }
+    const label = tableLabel(table.number);
     const nextTableContext = `${label} · ${areaName}`;
+    setSelectedMapTable(table.number);
     if (nextTableContext !== selectedTable) setExtraDiningPersonLimit(0);
     setSelectedTable(nextTableContext);
     if (diningSetupInProgress) {
       setModal("stewards");
-      notify(`${label} · ${areaName} selected. Choose a steward to continue.`);
+      notify(`${label} · ${areaName} selected. Choose a steward.`);
       return;
     }
     setModal(null);
@@ -1654,6 +1691,11 @@ export default function PosWorkspace() {
       notify("Start a new registration before changing the service for a sent ticket.");
       return;
     }
+    if (type === "Take Away") {
+      startCleanServiceOrder("Take Away");
+      notify("Take Away selected. The current registration was cleared and a new order is ready.");
+      return;
+    }
     serviceSwitchSnapshotRef.current = {
       serviceType,
       areaName,
@@ -1683,8 +1725,7 @@ export default function PosWorkspace() {
     setActiveSection("registration");
     setDiningSetupInProgress(false);
     if (type === "Dining") {
-      setPaxDraft({ local: "1", foreign: "0" });
-      openTablePicker(TABLE_AREAS[0].name, true);
+      openTablePicker(TABLE_AREAS[0].name, true, true);
       return;
     }
     if (type === "Pick Up" || type === "Delivery") {
@@ -1692,7 +1733,6 @@ export default function PosWorkspace() {
       setModal("customer");
       return;
     }
-    setModal("service-confirm");
   };
 
   const chooseServiceType = (type: ServiceType) => {
@@ -2132,6 +2172,12 @@ export default function PosWorkspace() {
     setMobilePaymentView("orders");
   };
 
+  const closeMenuSearch = () => {
+    setSearch("");
+    setMenuSearchOpen(false);
+    menuSearchToggleRef.current?.focus({ preventScroll: true });
+  };
+
   const retryMenu = () => {
     setMenuError(false);
     setMenuLoading(true);
@@ -2377,26 +2423,61 @@ export default function PosWorkspace() {
                 <div className="pos-filter-heading">
                   <span>LEVELS</span>
                 </div>
-                <nav className="pos-level-path" aria-label="Current menu path">
-                  <button
-                    className={`pos-breadcrumb pos-breadcrumb-root ${selectedLevels.length === 0 ? "is-current" : ""}`}
-                    type="button"
-                    aria-current={selectedLevels.length === 0 ? "page" : undefined}
-                    onClick={() => navigateToMenuPath(-1)}
-                  >{activeCategoryLabel}</button>
-                  {selectedLevels.map((level, index) => (
-                    <span className="pos-breadcrumb-part" key={`${level.level}-${level.id}`}>
-                      <span className="pos-subcategory-chevron" aria-hidden="true">›</span>
-                      <button
-                        type="button"
-                        className={`pos-breadcrumb ${index === selectedLevels.length - 1 ? "is-current" : ""}`}
-                        aria-current={index === selectedLevels.length - 1 ? "page" : undefined}
-                        onClick={() => navigateToMenuPath(index)}
-                        title={`Go to ${level.name}`}
-                      >{level.name}</button>
-                    </span>
-                  ))}
-                </nav>
+                <div className="pos-level-toolbar">
+                  <nav className="pos-level-path" aria-label="Current menu path">
+                    <button
+                      className={`pos-breadcrumb pos-breadcrumb-root ${selectedLevels.length === 0 ? "is-current" : ""}`}
+                      type="button"
+                      aria-current={selectedLevels.length === 0 ? "page" : undefined}
+                      onClick={() => navigateToMenuPath(-1)}
+                    >{activeCategoryLabel}</button>
+                    {selectedLevels.map((level, index) => (
+                      <span className="pos-breadcrumb-part" key={`${level.level}-${level.id}`}>
+                        <span className="pos-subcategory-chevron" aria-hidden="true">›</span>
+                        <button
+                          type="button"
+                          className={`pos-breadcrumb ${index === selectedLevels.length - 1 ? "is-current" : ""}`}
+                          aria-current={index === selectedLevels.length - 1 ? "page" : undefined}
+                          onClick={() => navigateToMenuPath(index)}
+                          title={`Go to ${level.name}`}
+                        >{level.name}</button>
+                      </span>
+                    ))}
+                  </nav>
+                  <div className={`pos-level-search ${menuSearchOpen ? "is-open" : ""}`}>
+                    {menuSearchOpen ? (
+                      <>
+                        <Icon name="search" size={15} />
+                        <input
+                          id="pos-menu-search-input"
+                          ref={menuSearchInputRef}
+                          type="search"
+                          value={search}
+                          onChange={(event) => { setSearch(event.target.value); setSelectedLevels([]); }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              closeMenuSearch();
+                            }
+                          }}
+                          placeholder="Search menu…"
+                          aria-label="Search menu items"
+                        />
+                      </>
+                    ) : null}
+                    <button
+                      className="pos-level-search-toggle"
+                      type="button"
+                      ref={menuSearchToggleRef}
+                      aria-label={menuSearchOpen ? "Close menu search" : "Search menu items"}
+                      aria-expanded={menuSearchOpen}
+                      title={menuSearchOpen ? "Close search" : "Search menu"}
+                      onClick={() => menuSearchOpen ? closeMenuSearch() : setMenuSearchOpen(true)}
+                    >
+                      <Icon name={menuSearchOpen ? "close" : "search"} size={16} />
+                    </button>
+                  </div>
+                </div>
               </section>
               <section className="pos-filter-half pos-category-filter-half" aria-label="Categories">
                 <div className="pos-filter-heading">
@@ -2418,18 +2499,6 @@ export default function PosWorkspace() {
                   ))}
                 </div>
               </section>
-            </div>
-            <div className="pos-menu-tools">
-              <label className="pos-search-wrap">
-                <Icon name="search" size={17} />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(event) => { setSearch(event.target.value); setSelectedLevels([]); }}
-                  placeholder="Search menu…"
-                  aria-label="Search menu items"
-                />
-              </label>
             </div>
           </div>
 
@@ -2985,23 +3054,25 @@ export default function PosWorkspace() {
         </section>
       </div>}
 
-      {modal === "service-confirm" && pendingServiceType === "Take Away" && (
+      {modal === "stewards" && (
         <ModalFrame
-          title="Start a fresh Take Away order?"
-          description="Confirming starts a clean order. Cancelling keeps the current service and its items."
-          className="pos-modal-narrow"
+          title="Choose Steward"
+          description={diningSetupInProgress && selectedTable
+            ? `${selectedTable} · ${tablePaxTotal} guests. Select a steward to open Registration.`
+            : "Choose the POS user responsible for this order."}
+          className="pos-modal-steward"
+          fullScreen
           onClose={cancelServiceSwitch}
         >
-          <p className="pos-modal-copy">Your current order stays unchanged unless you confirm this service switch.</p>
-          <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
-            <button className="pos-button pos-button-primary" type="button" onClick={() => { startCleanServiceOrder("Take Away"); notify("Take Away confirmed. A clean order is ready."); }}>Start Take Away</button>
-          </div>
-        </ModalFrame>
-      )}
-
-      {modal === "stewards" && (
-        <ModalFrame title="Choose Steward" description="Choose the POS user responsible for this order." className="pos-modal-steward" fullScreen onClose={cancelServiceSwitch}>
+          {diningSetupInProgress && selectedTable && (
+            <div className="pos-steward-dining-summary" aria-label="Selected table and pax">
+              <div><span>Table</span><strong>{selectedTable.split(" · ")[0]}</strong></div>
+              <div><span>Area</span><strong>{areaName}</strong></div>
+              <div><span>Local Pax</span><strong>{tablePaxLocal}</strong></div>
+              <div><span>Foreign Pax</span><strong>{tablePaxForeign}</strong></div>
+              <div><span>Total Pax</span><strong>{tablePaxTotal}</strong></div>
+            </div>
+          )}
           <label className="pos-steward-search">
             <Icon name="search" size={16} />
             <input type="search" value={stewardSearch} onChange={(event) => setStewardSearch(event.target.value)} placeholder="Search by User ID or User Name…" aria-label="Search stewards by User ID or User Name" />
@@ -3033,9 +3104,6 @@ export default function PosWorkspace() {
               </button>
             ))}
             {!stewardsLoading && !stewardsError && filteredStewards.length === 0 && <div className="pos-steward-empty">No users match that search.</div>}
-          </div>
-          <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
           </div>
         </ModalFrame>
       )}
@@ -3362,7 +3430,7 @@ export default function PosWorkspace() {
       {modal === "tables" && (
         <ModalFrame
           title="Table Layout"
-          description="Choose an available table from its position in the dining area."
+          description="Set local and foreign pax above the floor plan. Tap a suitable available table to continue straight to Steward."
           className="pos-modal-floorplan"
           fullScreen
           onClose={cancelServiceSwitch}
@@ -3390,6 +3458,33 @@ export default function PosWorkspace() {
             <strong>{currentArea.shape}</strong>
           </div>
 
+          <div className="pos-floorplan-pax-toolbar" aria-label="Dining guest counts">
+            <div className="pos-floorplan-pax-copy">
+              <strong>Guest count before table selection</strong>
+              <small>Counts start at zero. Add at least one pax to unlock tables.</small>
+            </div>
+            <div className="pos-floorplan-pax-controls">
+              <div className="pos-floorplan-pax-control">
+                <span>Local Pax</span>
+                <button type="button" aria-label="Decrease Local Pax" disabled={tablePaxLocal <= 0} onClick={() => adjustPaxDraft("local", -1)}>−</button>
+                <strong aria-live="polite">{tablePaxLocal}</strong>
+                <button type="button" aria-label="Increase Local Pax" disabled={tablePaxLocal >= 99} onClick={() => adjustPaxDraft("local", 1)}>+</button>
+              </div>
+              <div className="pos-floorplan-pax-control">
+                <span>Foreign Pax</span>
+                <button type="button" aria-label="Decrease Foreign Pax" disabled={tablePaxForeign <= 0} onClick={() => adjustPaxDraft("foreign", -1)}>−</button>
+                <strong aria-live="polite">{tablePaxForeign}</strong>
+                <button type="button" aria-label="Increase Foreign Pax" disabled={tablePaxForeign >= 99} onClick={() => adjustPaxDraft("foreign", 1)}>+</button>
+              </div>
+              <div className="pos-floorplan-pax-total"><strong>{tablePaxTotal}</strong><span>Total Pax</span></div>
+            </div>
+          </div>
+          <div className="pos-floorplan-pax-hint" role="status" aria-live="polite">
+            {tablePaxTotal < 1
+              ? "Add at least one Local or Foreign Pax. Table selection is locked until pax is entered."
+              : <><strong>{paxEligibleMapTables.length} available table{paxEligibleMapTables.length === 1 ? "" : "s"} fit {tablePaxTotal} guest{tablePaxTotal === 1 ? "" : "s"}.</strong> Exact-capacity matches ({exactPaxTableCount}) bounce; larger suitable tables remain selectable without animation.</>}
+          </div>
+
           <div className="pos-floorplan-layout">
             <section className="pos-floorplan-map-panel" aria-label={`${areaName} table map`}>
               <div className="pos-floorplan-board" data-outline={currentArea.outline}>
@@ -3399,10 +3494,27 @@ export default function PosWorkspace() {
                 <span className="pos-floorplan-entry">Entrance</span>
                 {visibleMapTables.map((table) => {
                   const occupied = currentArea.occupied.includes(table.number);
-                  const selected = selectedMapTable === table.number;
                   const seatCapacity = capacityForMapTable(areaName, table);
+                  const isEligible = tablePaxTotal > 0 && !occupied && seatCapacity >= tablePaxTotal;
+                  const isExactFit = isEligible && seatCapacity === tablePaxTotal;
+                  const tableFitClass = occupied
+                    ? "is-occupied"
+                    : isExactFit
+                      ? "is-exact-fit"
+                      : isEligible
+                        ? "is-pax-fit"
+                        : tablePaxTotal > 0
+                          ? "is-pax-ineligible"
+                          : "is-pax-unset";
+                  const tableStatusDescription = occupied
+                    ? "occupied"
+                    : tablePaxTotal < 1
+                      ? "add pax before selecting"
+                      : isEligible
+                        ? isExactFit ? "exact capacity match" : "available and fits your party"
+                        : `too small for ${tablePaxTotal} guests`;
                   return (
-                    <div key={`${areaName}-${table.number}`} className={`pos-floor-table ${selected ? "is-selected" : ""}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
+                    <div key={`${areaName}-${table.number}`} className={`pos-floor-table ${tableFitClass}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
                       {Array.from({ length: seatCapacity }, (_, seatIndex) => {
                         const angle = -90 + (360 / Math.max(1, seatCapacity)) * seatIndex;
                         const radians = angle * Math.PI / 180;
@@ -3410,7 +3522,15 @@ export default function PosWorkspace() {
                         const top = 50 + Math.sin(radians) * 42;
                         return <span key={seatIndex} className="pos-floorplan-chair" aria-hidden="true" style={{ left: `${left}%`, top: `${top}%`, transform: `translate(-50%, -50%) rotate(${angle + 90}deg)` }} />;
                       })}
-                      <button className="pos-floor-table-button" type="button" data-status={occupied ? "occupied" : "available"} aria-pressed={selected} aria-label={`${tableLabel(table.number)}, seating capacity ${seatCapacity}, ${occupied ? "occupied" : "available"}`} onClick={() => setSelectedMapTable(table.number)}>
+                      <button
+                        className="pos-floor-table-button"
+                        type="button"
+                        data-status={occupied ? "occupied" : "available"}
+                        disabled={!isEligible}
+                        aria-label={`${tableLabel(table.number)}, seating capacity ${seatCapacity}, ${tableStatusDescription}`}
+                        title={`${tableLabel(table.number)} · ${seatCapacity} seats · ${tableStatusDescription}`}
+                        onClick={() => confirmTableSelection(table)}
+                      >
                         <strong>{tableLabel(table.number)}</strong><small>{seatCapacity} seats</small>
                       </button>
                     </div>
@@ -3425,31 +3545,8 @@ export default function PosWorkspace() {
               </div>
             </section>
 
-            <aside className="pos-floorplan-details" aria-live="polite">
-              <div className="pos-floorplan-details-head"><span>Selected table</span><strong>{selectedMapTableData ? tableLabel(selectedMapTableData.number) : "—"}</strong></div>
-              {selectedMapTableData ? (
-                <>
-                  <div className={`pos-floorplan-status-card ${selectedMapTableIsOccupied ? "is-occupied" : "is-available"}`}>
-                    <i className="pos-floorplan-status-dot" />{selectedMapTableIsOccupied ? "Occupied" : "Available"}
-                  </div>
-                  <dl className="pos-floorplan-detail-list">
-                    <div><dt>Area</dt><dd>{areaName}</dd></div>
-                    <div><dt>Table shape</dt><dd>{tableShapeLabel(selectedMapTableData.shape)}</dd></div>
-                    <div><dt>Seating capacity</dt><dd>{selectedMapTableCapacity}</dd></div>
-                    <div><dt>Position</dt><dd>{selectedMapTableData.x}%, {selectedMapTableData.y}%</dd></div>
-                  </dl>
-                  <div className="pos-floorplan-detail-shape" aria-hidden="true">
-                    <div className={`pos-floorplan-mini-table is-${selectedMapTableData.shape}`}><strong>{tableLabel(selectedMapTableData.number)}</strong><small>{selectedMapTableCapacity} seats</small></div>
-                  </div>
-                </>
-              ) : <p className="pos-floorplan-no-selection">Select a table to see its layout details.</p>}
-            </aside>
           </div>
 
-          <div className="pos-modal-actions">
-            <button className="pos-button" type="button" onClick={cancelServiceSwitch}>Cancel</button>
-            <button className="pos-button pos-button-primary" type="button" disabled={!selectedMapTableData || selectedMapTableIsOccupied} onClick={confirmTableSelection}>{selectedMapTableData ? `Select ${tableLabel(selectedMapTableData.number)}` : "Select Table"}</button>
-          </div>
         </ModalFrame>
       )}
 
