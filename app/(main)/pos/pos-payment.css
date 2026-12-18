@@ -273,16 +273,20 @@
   .pos-payment-item-table th, .pos-payment-item-table td { padding-inline: 3px; font-size: 6px; }
 }
 
-/* POS title sits in the global top bar beside the brand; section tabs are centered on the next row. */
+/* POS title sits in the global top bar beside the brand; section tabs lead the local toolbar. */
 .pos-shell .sh-user-bar-left { display: flex; min-width: 0; align-items: center; gap: 10px; transition: margin-left .78s cubic-bezier(.22,.8,.22,1); }
 .pos-shell:has(.sh-pos-sidebar.is-hidden) .sh-user-bar-left { margin-left: 64px; }
 .pos-shell .sh-pos-page-title { display: grid; min-width: 0; gap: 1px; line-height: 1.1; }
 .pos-shell .sh-pos-page-title small { color: #907860; font-size: 7px; font-weight: 850; letter-spacing: 1px; }
 .pos-shell .sh-pos-page-title strong { color: #45301D; font: 17px Georgia,"Times New Roman",serif; white-space: nowrap; }
-.pos-page-heading.pos-compact-heading { position: relative; display: flex; min-height: 45px; align-items: center; justify-content: center; gap: 8px; flex-wrap: nowrap; margin-bottom: 7px; }
-.pos-page-heading.pos-compact-heading .pos-section-tabs { position: absolute; left: 50%; align-self: auto; margin: 0; transform: translateX(-50%); }
+.pos-page-heading.pos-compact-heading { position: relative; display: flex; min-height: 45px; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; margin-bottom: 7px; padding-inline: clamp(6px,.65vw,10px); }
+.pos-page-heading.pos-compact-heading .pos-section-tabs { position: static; left: auto; align-self: center; flex: 0 0 auto; margin: 0; transform: none; }
 .pos-page-heading.pos-compact-heading .pos-section-tab { min-width: 108px; min-height: 36px; }
 .pos-page-heading.pos-compact-heading .pos-heading-actions { flex: 0 0 auto; gap: 7px; margin-left: auto; }
+.pos-options-top-button { display: inline-flex; min-height: 36px; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 1px solid #D8C4A8; border-radius: 8px; background: linear-gradient(145deg,#FFFEFC,#F6ECDD); color: #63452E; box-shadow: 0 2px 7px rgba(69,48,29,.08); font-size: 9px; font-weight: 800; white-space: nowrap; cursor: pointer; transition: transform .16s ease,border-color .16s ease,background .16s ease,box-shadow .16s ease; }
+.pos-options-top-button:hover { transform: translateY(-1px); border-color: #BD9A70; background: #FBF4E9; box-shadow: 0 4px 11px rgba(69,48,29,.12); }
+.pos-options-top-button:active { transform: translateY(0) scale(.98); }
+.pos-options-top-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* Keep the previous tile rhythm: collapse empty columns without stretching cards or rows. */
 .pos-page .pos-product-grid { grid-template-columns: repeat(auto-fill,minmax(158px,1fr)); grid-auto-rows: minmax(112px,max-content); align-content: start; }
 @media (max-width: 1180px) and (min-width: 768px) {
@@ -504,4 +508,103 @@
 }
 @media (max-width: 420px) {
   .pos-orders-left .pos-order-card { min-height: 0; }
+}
+
+/* Keep section tabs on the left and the utility controls on the right at every size. */
+@media (max-width: 767px) {
+  .pos-page-heading.pos-compact-heading {
+    display: flex;
+    min-height: 45px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: nowrap;
+    padding-inline: 0;
+  }
+  .pos-page-heading.pos-compact-heading .pos-section-tabs {
+    position: static;
+    left: auto;
+    align-self: center;
+    flex: 0 1 auto;
+    width: max-content;
+    max-width: calc(100% - 158px);
+    min-width: 0;
+    margin: 0;
+    padding: 3px;
+    transform: none;
+  }
+  .pos-page-heading.pos-compact-heading .pos-section-tab {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 34px;
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 9px;
+    white-space: nowrap;
+  }
+  .pos-page-heading.pos-compact-heading .pos-heading-actions {
+    width: auto;
+    min-width: 0;
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .pos-page-heading.pos-compact-heading .pos-swap-button > span:last-child { display: none; }
+  .pos-page-heading.pos-compact-heading .pos-swap-button {
+    width: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    justify-content: center;
+    padding: 0;
+  }
+  .pos-page-heading.pos-compact-heading .pos-options-top-button { min-height: 34px; padding-inline: 8px; }
+}
+@media (max-width: 480px) {
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator-copy { display: none; }
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator {
+    width: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    justify-content: center;
+    gap: 4px;
+    padding: 0;
+  }
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator::after {
+    content: "QR";
+    font-size: 7px;
+    font-weight: 900;
+    line-height: 1;
+  }
+}
+@media (max-width: 420px) {
+  .pos-page-heading.pos-compact-heading { gap: 4px; }
+  .pos-page-heading.pos-compact-heading .pos-section-tabs {
+    max-width: calc(100% - 110px);
+    gap: 2px;
+    padding: 2px;
+  }
+  .pos-page-heading.pos-compact-heading .pos-section-tab {
+    min-height: 32px;
+    gap: 3px;
+    padding-inline: 4px;
+    font-size: 8px;
+  }
+  .pos-page-heading.pos-compact-heading .pos-section-count {
+    min-width: 16px;
+    height: 16px;
+    padding-inline: 3px;
+    font-size: 7px;
+  }
+  .pos-page-heading.pos-compact-heading .pos-heading-actions { gap: 3px; }
+  .pos-page-heading.pos-compact-heading .pos-swap-button,
+  .pos-page-heading.pos-compact-heading .pos-qr-indicator,
+  .pos-page-heading.pos-compact-heading .pos-options-top-button {
+    width: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .pos-page-heading.pos-compact-heading .pos-options-top-button { gap: 0; padding: 0; }
+  .pos-page-heading.pos-compact-heading .pos-options-top-button > span { display: none; }
+  .pos-page-heading.pos-compact-heading .pos-options-top-button svg { width: 13px; height: 13px; }
 }

@@ -648,6 +648,7 @@ export default function PosWorkspace() {
   const [keyboardSymbols, setKeyboardSymbols] = useState(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const optionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const optionsScreenRef = useRef<HTMLElement | null>(null);
   const optionsCloseRef = useRef<HTMLButtonElement | null>(null);
   const toastTimer = useRef<number | null>(null);
   const qrRequestSequence = useRef(0);
@@ -2294,14 +2295,6 @@ export default function PosWorkspace() {
   const currentRegistrationLabel = isAddingMoreToExistingOrder ? "Add More to Order" : "Registration";
   const customerModalService = pendingServiceType ?? serviceType;
 
-  const returnToMenuRoot = () => {
-    setCategory("All");
-    setSearch("");
-    setSelectedLevels([]);
-    setSelectedLevelNumber(1);
-    notify("Returned to the menu root. The current order is unchanged.");
-  };
-
   const navigateToMenuPath = (index: number) => {
     const nextLevels = selectedLevels.slice(0, index + 1);
     setSelectedLevels(nextLevels);
@@ -2402,6 +2395,27 @@ export default function PosWorkspace() {
           >
             <span className="pos-qr-indicator-dot" aria-hidden="true" />
             <span className="pos-qr-indicator-copy"><strong>QR Orders</strong><small>{qrIndicatorStatus}</small></span>
+          </button>
+          <button
+            className={`pos-options-top-button ${optionsOpen ? "is-open" : ""}`}
+            type="button"
+            onClick={(event) => {
+              const buttonBounds = event.currentTarget.getBoundingClientRect();
+              const optionsScreen = optionsScreenRef.current;
+              optionsScreen?.style.setProperty("--options-origin-x", `${buttonBounds.left + buttonBounds.width / 2}px`);
+              optionsScreen?.style.setProperty("--options-origin-y", `${buttonBounds.top + buttonBounds.height / 2}px`);
+              optionsScreen?.getBoundingClientRect();
+              optionsTriggerRef.current = event.currentTarget;
+              setOptionsOpen(true);
+            }}
+            aria-label="Open POS Options"
+            aria-controls="pos-options-screen"
+            aria-expanded={optionsOpen}
+            aria-haspopup="dialog"
+            title="Options"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h16" /><circle cx="17" cy="12" r="2" /></svg>
+            <span>Options</span>
           </button>
         </div>
       </header>
@@ -2581,24 +2595,6 @@ export default function PosWorkspace() {
             )}
           </div>
 
-          <footer className="pos-menu-footer">
-            <div className="pos-footer-main-actions">
-              <button className="pos-footer-button pos-footer-home" type="button" onClick={returnToMenuRoot} title="Return to the menu root without changing the current order">
-                <Icon name="home" size={14} /> Home
-              </button>
-            </div>
-            <span className="pos-footer-spacer" aria-hidden="true" />
-            <div className="pos-footer-quick-actions" role="group" aria-label="Additional menu buttons">
-              <button
-                className="pos-footer-button pos-footer-quick pos-options-mobile-trigger"
-                type="button"
-                onClick={(event) => { optionsTriggerRef.current = event.currentTarget; setOptionsOpen(true); }}
-                aria-controls="pos-options-screen"
-                aria-expanded={optionsOpen}
-                aria-haspopup="dialog"
-              >Options</button>
-            </div>
-          </footer>
         </section>
 
         <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={visibleOrderPanelTab === "current" ? "Current order" : "Previous order history"}>
@@ -2807,23 +2803,6 @@ export default function PosWorkspace() {
           )}
         </aside>
 
-        <div className="pos-options-edge-rail">
-          <button
-            className={`pos-options-edge-trigger ${optionsOpen ? "is-launching" : ""}`}
-            type="button"
-            onClick={(event) => { optionsTriggerRef.current = event.currentTarget; setOptionsOpen(true); }}
-            aria-label="Open POS Options"
-            aria-controls="pos-options-screen"
-            aria-expanded={optionsOpen}
-            aria-haspopup="dialog"
-            title="Options"
-          >
-            <span className="pos-options-edge-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h16" /><circle cx="17" cy="12" r="2" /></svg>
-            </span>
-            <span className="pos-options-edge-label" aria-hidden="true">OPTIONS</span>
-          </button>
-        </div>
       </div>
 
       <button className="pos-mobile-orderbar" type="button" onClick={() => setOrderPanelOpen((open) => !open)} aria-expanded={orderPanelOpen}>
@@ -3600,6 +3579,7 @@ export default function PosWorkspace() {
 
       <section
         id="pos-options-screen"
+        ref={optionsScreenRef}
         className={`pos-options-screen ${optionsOpen ? "is-open" : ""}`}
         role="dialog"
         aria-modal={optionsOpen}
