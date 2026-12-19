@@ -1,0 +1,1 @@
+globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/api/login-activity/pdf/route"]={"moduleLoading":{"prefix":"/_next/"},"ssrModuleMapping":{},"edgeSSRModuleMapping":{},"clientModules":{},"entryCSSFiles":{"E:\\billviewer\\bill_viewer\\app\\api\\login-activity\\pdf\\route":[]},"rscModuleMapping":{},"edgeRscModuleMapping":{}};

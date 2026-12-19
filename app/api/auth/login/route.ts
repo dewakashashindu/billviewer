@@ -11,6 +11,7 @@ import {
   verifyPassword,
   isAdminSession,
   SESSION_COOKIE,
+  sessionCookieSecure,
   sessionRefFromSessionId,
 } from "@/lib/auth";
 import {clientIp} from "@/lib/rateLimit";
@@ -99,7 +100,7 @@ export async function POST(req: NextRequest) {
     out.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: sessionCookieSecure(),
       path: "/",
       maxAge: 24 * 3600,
     });

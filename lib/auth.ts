@@ -14,6 +14,25 @@ import crypto from "crypto";
 export const SESSION_COOKIE = "mcf_session";
 export const OTP_COOKIE = "mcf_otp";
 
+/**
+ * Secure flag for auth cookies.
+ *   https APP_ORIGIN (public hosting) → Secure, same as before.
+ *   http APP_ORIGIN (localhost / private LAN POS)  → NOT Secure, otherwise
+ *   the browser drops the cookie over plain http and login loops forever.
+ *   No APP_ORIGIN configured → legacy behaviour (Secure in production).
+ */
+export function sessionCookieSecure(): boolean {
+  const configured = (process.env.APP_ORIGIN ?? "").trim();
+  if (!configured) return process.env.NODE_ENV === "production";
+  const entries = configured.split(",").map((entry) => entry.trim()).filter(Boolean);
+  if (!entries.length) return process.env.NODE_ENV === "production";
+  try {
+    return entries.every((entry) => new URL(entry).protocol === "https:");
+  } catch {
+    return process.env.NODE_ENV === "production";
+  }
+}
+
 /** Stable per-session reference: SHA-256 of the raw sessionId. Matches the
     value stored in Tbl_WebSession.SessionHash exactly, so login audit rows,
     activity rows and live-session checks can all be linked by this key. */

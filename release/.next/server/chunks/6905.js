@@ -1,0 +1,3 @@
+"use strict";exports.id=6905,exports.ids=[6905],exports.modules={96905:(a,b,c)=>{c.d(b,{checkWebSession:()=>i});var d=c(77598),e=c.n(d),f=c(51084),g=c.n(f),h=c(89353);async function i(a){let b;return 1===(await (await (0,h.d)()).request().input("id",g().Char(10),a.userId).input("hash",g().Char(64),(b=a.sessionId,e().createHash("sha256").update(b,"utf8").digest("hex"))).query(`
+  SELECT s.UserID FROM dbo.Tbl_WebSession s JOIN dbo.Tbl_UserDetails u ON u.UserId=s.UserID
+  WHERE s.UserID=@id AND s.SessionHash=@hash AND s.ExpireAt>GETUTCDATE() AND u.Enable=1`)).recordset.length}c(27289)}};

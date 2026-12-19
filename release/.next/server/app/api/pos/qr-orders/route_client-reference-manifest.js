@@ -1,0 +1,1 @@
+globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/api/pos/qr-orders/route"]={"moduleLoading":{"prefix":"/_next/"},"ssrModuleMapping":{},"edgeSSRModuleMapping":{},"clientModules":{},"entryCSSFiles":{"E:\\billviewer\\bill_viewer\\app\\api\\pos\\qr-orders\\route":[]},"rscModuleMapping":{},"edgeRscModuleMapping":{}};

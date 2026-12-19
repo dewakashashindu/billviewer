@@ -7,6 +7,16 @@ import { getPosTableConfigurationDataAction, type PosTableConfigurationRecord } 
 import { getPosPaymentModesAction } from "@/app/actions/posPaymentModes";
 import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import type { LiveOrder } from "@/lib/orderService";
+import OrderNotepad from "@/components/pos/notepad/OrderNotepad";
+import DiningSetupScreen from "@/components/pos/notepad/DiningSetupScreen";
+import {
+  createEmptyNotepadRow,
+  isEmptyNotepadRow,
+  type DiningSetupDraft,
+  type NotepadFocus,
+  type NotepadRow,
+  type NotepadView,
+} from "@/components/pos/notepad/types";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
 type PaymentMethod = string;
@@ -651,6 +661,13 @@ export default function PosWorkspace() {
   const [orderIdSequence, setOrderIdSequence] = useState(1);
   const [orderStatus, setOrderStatus] = useState("New");
   const [activeSection, setActiveSection] = useState<PosSection>("registration");
+  // ── Order Notepad (full-screen paper sheet) ──
+  const [notepadView, setNotepadView] = useState<NotepadView>("pos");
+  const [notepadRows, setNotepadRows] = useState<NotepadRow[]>([createEmptyNotepadRow()]);
+  const [notepadFocus, setNotepadFocus] = useState<NotepadFocus>(null);
+  const [notepadSetupReturn, setNotepadSetupReturn] = useState<"pos" | "notepad">("pos");
+  // ── Tbl_HoldUps KOT/BOT write ──
+  const [kotSending, setKotSending] = useState(false);
   const [orderServiceFilter, setOrderServiceFilter] = useState<ServiceType>("Dining");
   const [ordersSearch, setOrdersSearch] = useState("");
   const [orders, setOrders] = useState<PosOrder[]>([]);
@@ -2120,10 +2137,19 @@ export default function PosWorkspace() {
     setOrderPanelTab("current");
     setOrderPanelOpen(false);
     setItemRemark("");
+    setPaymentOrderId(null);
+    setPaymentKeypadTarget(null);
+    setMobilePaymentView("orders");
+    setModal(null);
+    setSelectedProduct(null);
+    setQuantity("1");
+    setNotepadView("pos");
+    setNotepadRows([createEmptyNotepadRow()]);
+    setNotepadFocus(null);
     if (showMessage) notify("A new order is ready.");
   };
 
-  const sendKitchenTicket = () => {
+  const sendKitchenTicket = async () => {
     if (!cart.length) {
       notify("Add menu items before sending KOT / BOT.");
       return;
@@ -2163,6 +2189,55 @@ export default function PosWorkspace() {
     // Only this unsent cart batch belongs to the new KOT/BOT. Merge it into the
     // in-session order summary separately so previously sent lines are not resent.
     const currentTicketLines = cart.map(cloneCartLine);
+
+    // ── Write this batch to Tbl_HoldUps (kitchen/bar ticket feed) ──
+    // One row per cart line of the NEW batch only (Add More sends just the
+    // new lines). If the write fails the whole KOT/BOT is aborted so nothing
+    // is half-sent: local state stays untouched and the user can retry.
+    const holdUpRows = currentTicketLines.map((line) => ({
+      itemCode: line.product.id.trim(),
+      itemDes: (line.product.name || "").trim(),
+      qty: line.qty,
+      salesPrice: line.unitPrice,
+      itmCost: line.product.cost ?? 0,
+      kotBot: (line.product.kotBot ?? "").trim().toUpperCase() === "B" ? "B" : "K",
+      openItm: line.openItm === "Y" ? "Y" : "N",
+      openItemDes: (line.openItemDes ?? "").trim(),
+      setMenu: line.isSetMenu ? 1 : 0,
+    }));
+    setKotSending(true);
+    try {
+      const holdUpRes = await fetch("/api/pos/holdups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serviceType,
+          // Dining → table number; Take Away → the take away number (the
+          // same `reference` shown in Orders); other modes → none for now.
+          tableNo:
+            serviceType === "Dining"
+              ? selectedTable.split(" · ")[0] ?? ""
+              : serviceType === "Take Away"
+                ? reference
+                : "",
+          stewardId: currentSteward?.id ?? steward,
+          localPax: localPaxCount,
+          foreignPax: foreignPaxCount,
+          rows: holdUpRows,
+        }),
+      });
+      if (!holdUpRes.ok) {
+        const failure = await holdUpRes.json().catch(() => null);
+        notify(failure?.error || "KOT write failed — nothing was sent. Please try again.");
+        return;
+      }
+    } catch {
+      notify("KOT write failed — nothing was sent. Check the database connection and try again.");
+      return;
+    } finally {
+      setKotSending(false);
+    }
+
     const updatedOrderLines = mergeTicketLines(existingOrder?.lines ?? [], currentTicketLines);
     const ticketTotal = updatedOrderLines.reduce((sum, line) => sum + cartLineAmount(line), 0);
     const ticketItemCount = updatedOrderLines.reduce((sum, line) => sum + line.qty, 0);
@@ -2447,6 +2522,8 @@ export default function PosWorkspace() {
         id: itemCode,
         name: line.name.trim() || matched?.name || itemCode,
         price: Number.isFinite(savedPrice) && savedPrice >= 0 ? savedPrice : matched?.price ?? 0,
+        cost: matched?.cost ?? 0,
+        kotBot: matched?.kotBot ?? "K",
         category: matched?.category ?? "O",
         levels: matched?.levels ?? [],
         description: matched?.description ?? "",
@@ -2587,8 +2664,157 @@ export default function PosWorkspace() {
     </aside>
   );
 
+  // ── Order Notepad (full-screen paper sheet) ─────────────────────────────
+  const notepadDiningPeople = serviceType === "Dining" && selectedTable && registrationPaxTotal > 0
+    ? Array.from({ length: Math.min(99, registrationPaxTotal) }, (_, index) => `P${index + 1}`)
+    : [];
+
+  const capacityForNotepadTable = (tableAreaName: string, tableNumber: number, fallbackChairs: number) =>
+    tableSeatCapacity(`${tableLabel(tableNumber)} · ${tableAreaName}`, tableRecords, fallbackChairs);
+
+  const notepadProductFor = (row: NotepadRow): Product | undefined => {
+    const key = row.productId?.trim().toLocaleUpperCase();
+    if (key) {
+      const exact = menuItems.find((item) => item.id.trim().toLocaleUpperCase() === key);
+      if (exact) return exact;
+    }
+    const term = row.itemText.trim().toLocaleLowerCase();
+    if (!term) return undefined;
+    return menuItems.find((item) => item.name.trim().toLocaleLowerCase() === term)
+      ?? menuItems.find((item) => item.name.trim().toLocaleLowerCase().includes(term));
+  };
+
+  const notepadHasContent = () => notepadRows.some((row) => !isEmptyNotepadRow(row));
+
+  const openNotepad = () => {
+    setActiveSection("registration");
+    setOrderPanelTab("current");
+    setOrderPanelOpen(true);
+    setModal(null);
+    // Fresh Dining entry goes through the full-screen Pax/Table/Steward setup;
+    // reopening an existing draft goes straight back to the Notepad.
+    if (serviceType === "Dining" && !notepadHasContent()) {
+      setNotepadSetupReturn("pos");
+      setNotepadView("dining-setup");
+      return;
+    }
+    setNotepadView("notepad");
+  };
+
+  const editNotepadSetup = () => {
+    setModal(null);
+    setNotepadSetupReturn("notepad");
+    setNotepadView("dining-setup");
+  };
+
+  const applyNotepadDiningSetup = (draft: DiningSetupDraft) => {
+    if (serviceType === "Dining") {
+      setLocalPaxCount(draft.localPax);
+      setForeignPaxCount(draft.foreignPax);
+      setPaxDraft({ local: String(draft.localPax), foreign: String(draft.foreignPax) });
+      setSelectedTable(draft.tableContext);
+      setAreaName(draft.areaName);
+      setCapacityOverride(draft.capacityOverride ? { ...draft.capacityOverride } : null);
+      setPendingUndersizedTable(null);
+    }
+    setSteward(draft.stewardId);
+    setNotepadView("notepad");
+  };
+
+  const leaveNotepadSetup = () => {
+    if (notepadSetupReturn === "notepad") {
+      setNotepadView("notepad");
+      return;
+    }
+    setNotepadRows([createEmptyNotepadRow()]);
+    setNotepadFocus(null);
+    setNotepadView("pos");
+  };
+
+  const closeNotepad = () => {
+    // Drafts are not kept when the Notepad closes without Done.
+    setNotepadRows([createEmptyNotepadRow()]);
+    setNotepadFocus(null);
+    setNotepadView("pos");
+  };
+
+  const handleNotepadDone = () => {
+    const resolved = notepadRows
+      .map((row) => ({ row, product: notepadProductFor(row) }))
+      .filter((entry): entry is { row: NotepadRow; product: Product } => Boolean(entry.product));
+    if (!resolved.length) {
+      notify("Select at least one menu item before Done.");
+      return;
+    }
+    for (const { row, product } of resolved) {
+      const qty = Math.max(1, Math.min(999, Math.floor(Number(row.qty) || 1)));
+      const people = serviceType === "Dining" && selectedTable ? row.people : [];
+      addProduct(product, qty, row.remark.trim(), { people });
+    }
+    const added = resolved.length;
+    const unmatched = notepadRows.filter((row) => !isEmptyNotepadRow(row) && !notepadProductFor(row)).length;
+    setNotepadRows([createEmptyNotepadRow()]);
+    setNotepadFocus(null);
+    setNotepadView("pos");
+    setActiveSection("registration");
+    setOrderPanelTab("current");
+    setOrderPanelOpen(true);
+    notify(unmatched
+      ? `${added} line${added === 1 ? "" : "s"} added to New Order · ${unmatched} skipped (no matching menu item).`
+      : `${added} line${added === 1 ? "" : "s"} added to New Order.`);
+  };
+
   return (
-    <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""}`} ref={pageRef}>
+    <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""} ${notepadView !== "pos" ? "is-notepad-fullscreen" : ""}`} ref={pageRef}>
+      {notepadView !== "pos" ? (
+        <div className="notepad-fullscreen-host">
+          {notepadView === "dining-setup" ? (
+            <DiningSetupScreen
+              isEditMode={notepadSetupReturn === "notepad"}
+              showPaxAndTable={serviceType === "Dining"}
+              initialLocalPax={localPaxCount}
+              initialForeignPax={foreignPaxCount}
+              initialAreaName={areaName}
+              initialTableContext={serviceType === "Dining" ? selectedTable : ""}
+              initialCapacityOverride={serviceType === "Dining" ? capacityOverride : null}
+              initialStewardId={steward}
+              areas={TABLE_AREAS}
+              capacityForTable={capacityForNotepadTable}
+              stewards={stewards}
+              stewardsLoading={stewardsLoading}
+              stewardsError={stewardsError}
+              onRetryStewards={() => {
+                setStewardsLoading(true);
+                setStewardsError("");
+                setStewardReload((current) => current + 1);
+              }}
+              onComplete={applyNotepadDiningSetup}
+              onBack={leaveNotepadSetup}
+            />
+          ) : (
+            <OrderNotepad
+              serviceType={serviceType}
+              isDining={serviceType === "Dining"}
+              steward={currentSteward}
+              selectedTable={serviceType === "Dining" ? selectedTable : ""}
+              paxTotal={registrationPaxTotal}
+              localPax={localPaxCount}
+              foreignPax={foreignPaxCount}
+              menuItems={menuItems}
+              remarkSuggestions={remarkSuggestions.openItem}
+              diningPeople={notepadDiningPeople}
+              rows={notepadRows}
+              onRowsChange={setNotepadRows}
+              focus={notepadFocus}
+              onFocusChange={setNotepadFocus}
+              onEditSetup={editNotepadSetup}
+              onDone={handleNotepadDone}
+              onClose={closeNotepad}
+            />
+          )}
+        </div>
+      ) : (
+      <>
       <header className="pos-page-heading pos-compact-heading">
         <div className="pos-section-tabs" role="tablist" aria-label="Point of Sale sections">
           <button
@@ -2853,6 +3079,9 @@ export default function PosWorkspace() {
               <div className="pos-order-number">{visibleOrderPanelTab === "current" ? currentRegistrationLabel : editingReference ? `Previously sent items · ${editingReference}` : "Previous order items"}</div>
             </div>
             <div className="pos-order-header-right">
+              <button className="pos-notepad-pill" type="button" onClick={openNotepad} title="Open the full-screen Order Notepad">
+                <span aria-hidden="true">📝</span> Notepad
+              </button>
               {visibleOrderPanelTab === "current"
                 ? <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>
                 : <span className="pos-order-status is-history">{editingSavedOrder ? `${editingSavedOrder.items} sent item${editingSavedOrder.items === 1 ? "" : "s"}` : previousHistoryCount ? `${previousHistoryCount} order${previousHistoryCount === 1 ? "" : "s"}` : "No history"}</span>}
@@ -3042,7 +3271,7 @@ export default function PosWorkspace() {
 
           {visibleOrderPanelTab === "current" && (
             <footer className="pos-order-actions">
-              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length} title={isAddingMoreToExistingOrder ? "Send only the new items in New Order; previously sent items are not resent." : "Send the New Order items as a KOT / BOT batch."} aria-label={isAddingMoreToExistingOrder ? "Send only newly added items as the next KOT / BOT batch" : "Send New Order items as KOT / BOT"}>KOT / BOT</button>
+              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length || kotSending} title={isAddingMoreToExistingOrder ? "Send only the new items in New Order; previously sent items are not resent." : "Send the New Order items as a KOT / BOT batch."} aria-label={isAddingMoreToExistingOrder ? "Send only newly added items as the next KOT / BOT batch" : "Send New Order items as KOT / BOT"}>KOT / BOT</button>
             </footer>
           )}
         </aside>
@@ -3291,6 +3520,9 @@ export default function PosWorkspace() {
           </footer>
         </section>
       </div>}
+
+      </>
+      )}
 
       {modal === "stewards" && (
         <ModalFrame

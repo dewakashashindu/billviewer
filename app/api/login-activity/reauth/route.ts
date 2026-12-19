@@ -3,7 +3,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import sql from 'mssql';
 import {getPool,isDbConfigured} from '@/lib/db';
-import {verifyPassword} from '@/lib/auth';
+import {verifyPassword,sessionCookieSecure} from '@/lib/auth';
 import {getSessionFromRequest} from '@/lib/session';
 import {authLimit} from '@/lib/sqlAuthSecurity';
 import {makeLoginActivityToken,isUAdmin,LOGIN_ACTIVITY_COOKIE} from '@/lib/loginActivityGuard';
@@ -33,7 +33,7 @@ export async function POST(req:NextRequest){
   out.cookies.set(LOGIN_ACTIVITY_COOKIE,makeLoginActivityToken(session),{
    // Must reach BOTH /login-activity (screen) and /api/login-activity/* (PDF);
    // with path '/login-activity' the browser never sent it to the API route.
-   httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',path:'/',maxAge:10*60,
+   httpOnly:true,sameSite:'lax',secure:sessionCookieSecure(),path:'/',maxAge:10*60,
   });
   return out;
  }catch(e){console.error('Login activity re-auth failed:',e instanceof Error?e.name:'unknown');return json({error:'Unable to verify right now. Please try again.'},500)}

@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import sql from "mssql";
 import { getPool, isDbConfigured } from "@/lib/db";
-import { createOtpToken, generateOtp, OTP_COOKIE } from "@/lib/auth";
+import { createOtpToken, generateOtp, OTP_COOKIE, sessionCookieSecure } from "@/lib/auth";
 import { sendSms, isSmsConfigured } from "@/lib/sms";
 import { clientIp } from "@/lib/rateLimit";
 import {authLimit,createResetToken} from "@/lib/sqlAuthSecurity";
@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
     out.cookies.set(OTP_COOKIE, otpToken, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: sessionCookieSecure(),
       path: "/",
       maxAge: 10 * 60,
     });

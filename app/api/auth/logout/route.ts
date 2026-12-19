@@ -5,7 +5,7 @@
 // ============================================================
 import { NextRequest, NextResponse } from "next/server";
 import { revokeWebSession } from "@/lib/webSession";
-import { SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
+import { SESSION_COOKIE, sessionCookieSecure, verifySessionValue } from "@/lib/auth";
 import { logActivity } from "@/lib/activityLog";
 import { clientIp } from "@/lib/rateLimit";
 
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
   out.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: sessionCookieSecure(),
     path: "/",
     maxAge: 0,
   });

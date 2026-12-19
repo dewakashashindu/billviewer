@@ -1,0 +1,655 @@
+/* ============================================================
+   Order Notepad — full-screen paper/sheet style
+   Imported by app/(main)/pos/page.tsx alongside pos.css.
+   Hides AppShell chrome (sidebar rail, brand toggle, user bar)
+   and the POS heading/tabs/panels while Notepad / Dining Setup
+   is open (root gets .pos-page.is-notepad-fullscreen).
+   ============================================================ */
+
+/* ── Hide AppShell chrome while the Notepad owns the screen ── */
+.sh-shell:has(.pos-page.is-notepad-fullscreen) .sh-pos-sidebar,
+.sh-shell:has(.pos-page.is-notepad-fullscreen) .sh-pos-brand-toggle,
+.sh-shell:has(.pos-page.is-notepad-fullscreen) .sh-user-bar,
+.sh-shell:has(.pos-page.is-notepad-fullscreen) .sh-mob-hamburger {
+  display: none !important;
+}
+
+/* ── The POS page itself becomes the full-screen host ── */
+.pos-page.is-notepad-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  padding: 0 !important;
+  overflow: hidden;
+  background: #f3ede3;
+}
+
+.notepad-fullscreen-host {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+/* ── Shared header / footer ── */
+.notepad-root,
+.dining-setup-root {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
+  background: #f3ede3;
+  color: #45301d;
+}
+.notepad-header,
+.dining-setup-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e4d6bf;
+  background: #fffdfb;
+}
+.notepad-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.notepad-back {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #d8c5aa;
+  border-radius: 9px;
+  background: #fff;
+  color: #684830;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.notepad-back:hover { background: #f8f1e7; }
+.notepad-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.notepad-title strong { font-size: 17px; line-height: 1.1; }
+.notepad-title span { color: #8a7a68; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+.notepad-header-info { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.notepad-info-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 1px solid #d8c5aa;
+  border-radius: 10px;
+  background: #fcf9f5;
+  color: #45301d;
+  cursor: pointer;
+}
+.notepad-info-chip:hover { background: #f3ebdd; }
+.notepad-info-chip span { color: #8a7a68; font-size: 9px; font-weight: 800; text-transform: uppercase; }
+.notepad-info-chip strong { font-size: 12px; }
+.notepad-info-chip em { color: #a18d79; font-style: normal; font-size: 13px; }
+
+/* ── Paper sheet ── */
+.notepad-sheet {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 20px;
+}
+.notepad-grid-head,
+.notepad-row {
+  display: grid;
+  gap: 0;
+  align-items: stretch;
+}
+.notepad-grid-head {
+  grid-template-columns: 72px minmax(180px, 1.4fr) minmax(160px, 1.2fr) 44px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 8px 10px;
+  border: 1px solid #d8c5aa;
+  border-bottom: 2px solid #c6a77e;
+  border-radius: 10px 10px 0 0;
+  background: #f8f1e7;
+  color: #684830;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+}
+.notepad-grid-head.is-dining,
+.notepad-row.is-dining {
+  grid-template-columns: 72px minmax(180px, 1.4fr) minmax(160px, 1.2fr) minmax(150px, 1fr) 44px;
+}
+.notepad-rows {
+  border: 1px solid #d8c5aa;
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  background:
+    repeating-linear-gradient(#fffdfb 0 51px, #f0e6d6 51px 52px);
+  box-shadow: 0 4px 18px rgba(69, 48, 29, .08);
+}
+.notepad-row {
+  min-height: 52px;
+  border-bottom: 1px solid #ede2d0;
+  background: transparent;
+}
+.notepad-row:last-child { border-bottom: 0; }
+.notepad-row.is-focused { background: rgba(248, 241, 231, .55); }
+.notepad-row.is-complete { background: rgba(237, 246, 239, .35); }
+.notepad-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 8px;
+  border-right: 1px solid #f0e6d6;
+}
+.notepad-cell:last-child { border-right: 0; }
+.notepad-qty-btn {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid #d8c5aa;
+  border-radius: 8px;
+  background: #fff;
+  color: #45301d;
+  font-size: 16px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.notepad-qty-btn.is-open { border-color: #684830; background: #f3ebdd; }
+.notepad-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #45301d;
+  font-size: 13px;
+}
+.notepad-input:focus {
+  border-color: #c6a77e;
+  background: #fff;
+  outline: none;
+}
+.notepad-input::placeholder { color: #b3a48f; }
+.notepad-item-price {
+  position: absolute;
+  left: 10px;
+  bottom: 1px;
+  color: #3f7048;
+  font-size: 8px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.notepad-dropdown {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 2px);
+  left: 4px;
+  right: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid #d8c5aa;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(49, 32, 18, .22);
+}
+.notepad-dropdown-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid #f0e6d6;
+  background: #fff;
+  color: #45301d;
+  text-align: left;
+  cursor: pointer;
+}
+.notepad-dropdown-item:hover { background: #f8f1e7; }
+.notepad-dropdown-item:last-child { border-bottom: 0; }
+.notepad-dropdown-name { font-size: 12px; font-weight: 750; }
+.notepad-dropdown-meta { flex: none; color: #8a7a68; font-size: 10px; font-weight: 700; }
+.notepad-remark-item { justify-content: flex-start; gap: 8px; }
+.notepad-remark-item.is-selected { background: #edf6ef; color: #3f7048; }
+.notepad-cell-people { flex-wrap: wrap; gap: 5px; align-content: center; }
+.notepad-person {
+  min-width: 38px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--pos-pax-border, #d7e1d5);
+  border-radius: 8px;
+  background: var(--pos-pax-bg, #fff);
+  color: var(--pos-pax-ink, #5f7662);
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  opacity: .55;
+}
+.notepad-person.is-selected {
+  opacity: 1;
+  border-width: 2px;
+  box-shadow: 0 2px 8px rgba(69, 48, 29, .15);
+}
+.notepad-people-empty { color: #b3a48f; font-size: 12px; }
+.notepad-cell-delete { justify-content: center; }
+.notepad-delete {
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 15px;
+  cursor: pointer;
+}
+.notepad-delete:hover { background: #fbf0ee; border-color: #e7c9c2; }
+
+/* ── Bottom numpad (Qty + Pax share this) ── */
+.notepad-numpad-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(49, 33, 20, .44);
+}
+.notepad-numpad {
+  width: min(560px, 100%);
+  padding: 16px;
+  border-radius: 18px 18px 0 0;
+  background: #fff;
+  box-shadow: 0 -12px 40px rgba(49, 32, 18, .28);
+}
+.notepad-numpad > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.notepad-numpad > header h3 { margin: 0; font-size: 16px; }
+.notepad-numpad > header p { margin: 3px 0 0; color: #8a7a68; font-size: 11px; }
+.notepad-numpad-close {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #e4d6bf;
+  border-radius: 8px;
+  background: #fcf9f5;
+  font-size: 16px;
+  cursor: pointer;
+}
+.notepad-numpad-display {
+  display: block;
+  min-height: 54px;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border: 1px solid #e4d6bf;
+  border-radius: 10px;
+  background: #fcf9f5;
+  color: #45301d;
+  font-size: 26px;
+  font-weight: 900;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.notepad-numpad-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.notepad-numpad-grid button {
+  min-height: 52px;
+  border: 1px solid #e5d9c9;
+  border-radius: 10px;
+  background: #fcfaf7;
+  color: #45301d;
+  font-size: 17px;
+  font-weight: 850;
+  cursor: pointer;
+}
+.notepad-numpad-grid button:hover { background: #f3ebdd; }
+.notepad-numpad-grid button.is-clear { color: #9e493d; font-size: 13px; }
+.notepad-numpad > footer { display: flex; gap: 8px; margin-top: 12px; }
+.notepad-numpad > footer button {
+  flex: 1;
+  min-height: 48px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 850;
+  cursor: pointer;
+}
+.notepad-numpad-cancel { border: 1px solid #d8c5aa; background: #f8f4ee; color: #684830; }
+.notepad-numpad-done { border: 1px solid #684830; background: #684830; color: #fff; }
+.notepad-numpad-done:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ── Footer ── */
+.notepad-footer,
+.dining-setup-footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #e4d6bf;
+  background: #fffdfb;
+}
+.notepad-footer-count { color: #684830; font-size: 12px; font-weight: 800; }
+.notepad-footer-actions { display: flex; gap: 8px; }
+.notepad-cancel {
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid #d8c5aa;
+  border-radius: 10px;
+  background: #f8f4ee;
+  color: #684830;
+  font-size: 13px;
+  font-weight: 850;
+  cursor: pointer;
+}
+.notepad-done {
+  min-height: 46px;
+  min-width: 150px;
+  padding: 0 22px;
+  border: 1px solid #3f7048;
+  border-radius: 10px;
+  background: #3f7048;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.notepad-done:disabled { opacity: .45; cursor: not-allowed; }
+
+/* ── Small Notepad pill in the New Order panel header ── */
+.pos-notepad-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid #3f7048;
+  border-radius: 8px;
+  background: #edf6ef;
+  color: #2f5a38;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pos-notepad-pill:hover { background: #dceee0; }
+
+/* ── Dining setup ── */
+.dining-setup-scroll {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 20px;
+}
+.dining-setup-section {
+  padding: 14px;
+  border: 1px solid #d8c5aa;
+  border-radius: 12px;
+  background: #fffdfb;
+}
+.dining-setup-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.dining-setup-section-head strong { font-size: 14px; }
+.dining-setup-section-head span { color: #8a7a68; font-size: 10px; font-weight: 700; }
+.dining-setup-hint { margin: 10px 0 0; color: #8a7a68; font-size: 11px; font-weight: 700; }
+.dining-setup-step { color: #3f7048; font-size: 11px; font-weight: 850; white-space: nowrap; }
+.dining-pax-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+.dining-pax-control {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #e4d6bf;
+  border-radius: 10px;
+  background: #fcf9f5;
+}
+.dining-pax-control > span { flex: 1 1 70px; color: #684830; font-size: 11px; font-weight: 850; }
+.dining-pax-control button {
+  width: 42px;
+  height: 42px;
+  border: 1px solid #d8c5aa;
+  border-radius: 9px;
+  background: #fff;
+  color: #684830;
+  font-size: 18px;
+  font-weight: 900;
+  cursor: pointer;
+}
+.dining-pax-control button:disabled { opacity: .4; cursor: not-allowed; }
+.dining-pax-value { font-size: 18px !important; font-variant-numeric: tabular-nums; }
+.dining-pax-total {
+  display: flex;
+  min-width: 90px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border: 1px solid #b9d7be;
+  border-radius: 10px;
+  background: #edf6ef;
+}
+.dining-pax-total strong { font-size: 22px; line-height: 1; }
+.dining-pax-total span { color: #3f7048; font-size: 9px; font-weight: 850; text-transform: uppercase; }
+.dining-area-tabs { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; }
+.dining-area-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid #d8c5aa;
+  border-radius: 9px;
+  background: #fcf9f5;
+  color: #684830;
+  font-size: 12px;
+  font-weight: 850;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dining-area-tabs button.is-active { border-color: #684830; background: #684830; color: #fff; }
+.dining-area-tabs small { opacity: .75; font-size: 10px; }
+.dining-table-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.dining-table {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 78px;
+  padding: 10px 8px;
+  border: 2px solid #b9d7be;
+  border-radius: 12px;
+  background: #edf6ef;
+  color: #2f5a38;
+  cursor: pointer;
+}
+.dining-table strong { font-size: 14px; }
+.dining-table small { font-size: 10px; font-weight: 800; }
+.dining-table span { font-size: 9px; font-weight: 850; text-transform: uppercase; letter-spacing: .3px; }
+.dining-table:hover:not(:disabled) { filter: brightness(.97); }
+.dining-table:disabled { cursor: not-allowed; opacity: .75; }
+.dining-table.is-occupied { border-color: #e7c9c2; background: #fbf0ee; color: #9e493d; }
+.dining-table.is-under { border-color: #e8d1a5; background: #fff8e8; color: #87621f; }
+.dining-table.is-selected { border-color: #2f5a38; box-shadow: 0 0 0 3px rgba(63, 112, 72, .25); }
+.dining-table.is-exact-fit { animation: dining-exact-ripple 1.6s ease-in-out infinite; }
+@keyframes dining-exact-ripple {
+  0% { box-shadow: 0 0 0 0 rgba(63, 112, 72, .45); }
+  70% { box-shadow: 0 0 0 10px rgba(63, 112, 72, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(63, 112, 72, 0); }
+}
+.dining-steward-search input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #d8c5aa;
+  border-radius: 10px;
+  background: #fcf9f5;
+  color: #45301d;
+  font-size: 13px;
+}
+.dining-steward-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.dining-steward-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 62px;
+  padding: 8px 10px;
+  border: 1px solid #d8c5aa;
+  border-radius: 12px;
+  background: #fff;
+  color: #45301d;
+  text-align: left;
+  cursor: pointer;
+}
+.dining-steward-card.is-selected {
+  border-color: #684830;
+  background: #f8f1e7;
+  box-shadow: 0 0 0 2px rgba(104, 72, 48, .18);
+}
+.dining-steward-avatar {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #e7e9ec;
+  color: #684830;
+  font-size: 16px;
+  font-weight: 900;
+}
+.dining-steward-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.dining-steward-copy { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
+.dining-steward-copy strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dining-steward-copy small { color: #8a7a68; font-size: 10px; }
+.dining-steward-radio {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 2px solid #c6a77e;
+  border-radius: 50%;
+}
+.dining-steward-card.is-selected .dining-steward-radio {
+  border-color: #684830;
+  background: #684830;
+  box-shadow: inset 0 0 0 3px #fff;
+}
+.dining-steward-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e7c9c2;
+  border-radius: 10px;
+  background: #fbf0ee;
+  color: #9e493d;
+  font-size: 12px;
+}
+.dining-steward-error button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #d8c5aa;
+  border-radius: 8px;
+  background: #fff;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* ── Undersized table confirm (only popup allowed in this flow) ── */
+.dining-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 170;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(49, 33, 20, .5);
+}
+.dining-confirm {
+  width: min(420px, 100%);
+  padding: 20px;
+  border-radius: 14px;
+  background: #fff;
+  text-align: center;
+  box-shadow: 0 18px 50px rgba(49, 32, 18, .3);
+}
+.dining-confirm-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 10px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff3dc;
+  color: #87621f;
+  font-size: 22px;
+  font-weight: 900;
+}
+.dining-confirm h3 { margin: 0 0 8px; font-size: 16px; }
+.dining-confirm p { margin: 0 0 16px; color: #684830; font-size: 13px; line-height: 1.5; }
+.dining-confirm-actions { display: flex; gap: 8px; }
+.dining-confirm-actions button {
+  flex: 1;
+  min-height: 46px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 850;
+  cursor: pointer;
+}
+.dining-confirm-actions button:first-child { border: 1px solid #d8c5aa; background: #f8f4ee; color: #684830; }
+.dining-confirm-actions .is-ok { border: 1px solid #684830; background: #684830; color: #fff; }
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+  .notepad-header,
+  .dining-setup-header { flex-direction: column; align-items: stretch; }
+  .notepad-header-info { justify-content: stretch; }
+  .notepad-info-chip { flex: 1 1 30%; justify-content: center; }
+  .notepad-grid-head,
+  .notepad-row { grid-template-columns: 58px minmax(130px, 1.3fr) minmax(110px, 1fr) 38px; }
+  .notepad-grid-head.is-dining,
+  .notepad-row.is-dining { grid-template-columns: 58px minmax(130px, 1.3fr) minmax(110px, 1fr) minmax(110px, .9fr) 38px; }
+  .notepad-sheet { padding: 10px 8px 16px; }
+  .notepad-footer { flex-direction: column; align-items: stretch; }
+  .notepad-footer-actions { display: flex; }
+  .notepad-footer-actions button { flex: 1; }
+  .dining-setup-footer { flex-direction: column-reverse; }
+  .dining-setup-footer button { width: 100%; }
+}

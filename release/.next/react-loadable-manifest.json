@@ -1,0 +1,51 @@
+{
+  "app\\bill\\page.tsx -> @/lib/BillPDF": {
+    "id": 2537,
+    "files": [
+      "static/chunks/4870bc89-f86bf8d20495fb9e.js",
+      "static/chunks/ff804112-69a26bdb04855994.js",
+      "static/chunks/d78ee677-33aac16ca422a0a0.js",
+      "static/chunks/e2c6f40a-d7e6dfd56bb0ac3e.js",
+      "static/chunks/11390db7-bf1225f9a638b0f1.js",
+      "static/chunks/85a7e9e4-b07ac8b967d9a419.js",
+      "static/chunks/163-97fbd8e7cec67a21.js",
+      "static/chunks/2537.130a18da2fb3359c.js"
+    ]
+  },
+  "app\\bill\\page.tsx -> @react-pdf/renderer": {
+    "id": 8646,
+    "files": [
+      "static/chunks/4870bc89-f86bf8d20495fb9e.js",
+      "static/chunks/ff804112-69a26bdb04855994.js",
+      "static/chunks/d78ee677-33aac16ca422a0a0.js",
+      "static/chunks/e2c6f40a-d7e6dfd56bb0ac3e.js",
+      "static/chunks/11390db7-bf1225f9a638b0f1.js",
+      "static/chunks/85a7e9e4-b07ac8b967d9a419.js",
+      "static/chunks/163-97fbd8e7cec67a21.js"
+    ]
+  },
+  "components\\ReportToolbar.tsx -> @react-pdf/renderer": {
+    "id": 8646,
+    "files": []
+  },
+  "components\\pos\\RestaurantFloorPlanDesigner.tsx -> ./floor-plan-designer/FloorPlanKonvaCanvas": {
+    "id": 157,
+    "files": [
+      "static/chunks/1329d575.cfda9d999a6fb275.js",
+      "static/chunks/4248.b1b776e471046259.js",
+      "static/chunks/157.563517e8d3a09b45.js"
+    ]
+  },
+  "node_modules\\next\\dist\\client\\index.js -> ../pages/_app": {
+    "id": 1966,
+    "files": [
+      "static/chunks/1966.1560d0f43ac9a41a.js"
+    ]
+  },
+  "node_modules\\next\\dist\\client\\index.js -> ../pages/_error": {
+    "id": 3899,
+    "files": [
+      "static/chunks/3899.55a0943bf5e7fec7.js"
+    ]
+  }
+}

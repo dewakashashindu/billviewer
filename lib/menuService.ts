@@ -81,6 +81,8 @@ interface MenuColumns {
   comboItem: ColSrc;
   comboTypeCode: ColSrc;
   fastMoving: ColSrc;
+  costPrice: ColSrc;
+  kotBot: ColSrc;
 }
 let menuColsCache: MenuColumns | null = null;
 
@@ -117,6 +119,8 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
     comboItem: pick("ComboItem"),
     comboTypeCode: pick("ComboTypeCode"),
     fastMoving: viewCols.has("fastmoving") ? "a" : null,
+    costPrice: pick("CostPrice"),
+    kotBot: pick("KOTBOT"),
   };
   console.log("Menu columns resolved:", menuColsCache);
   return menuColsCache;
@@ -353,6 +357,8 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
   const comboCol = col(cols.comboItem, "ComboItem");
   const comboTypeCol = col(cols.comboTypeCode, "ComboTypeCode");
   const fastMovingCol = col(cols.fastMoving, "FastMoving");
+  const costCol = col(cols.costPrice, "CostPrice");
+  const kotBotCol = col(cols.kotBot, "KOTBOT");
 
   const res = await pool.request().query(`
     SELECT
@@ -364,6 +370,8 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
       ) AS DisplayName,
       ${desCol ? `${desCol}` : "CAST('' AS nvarchar(500))"} AS DisplayItemDes,
       a.SalesPrice,
+      ${costCol ? costCol : "CAST(0 AS float)"} AS CostPrice,
+      ${kotBotCol ? `LTRIM(RTRIM(${kotBotCol}))` : "CAST('K' AS char(2))"} AS KOTBOT,
       a.Category,
       ${fastMovingCol ? `CASE WHEN ${fastMovingCol} = 1 THEN 1 ELSE 0 END` : "CAST(0 AS int)"} AS FastMoving,
       a.Level1, a.Level2, a.Level3, a.Level4, a.Level5, a.Level6, a.Level7,
@@ -431,6 +439,8 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
       id,
       name: s(row.DisplayName) || id,
       price: n(row.SalesPrice),
+      cost: n(row.CostPrice),
+      kotBot: s(row.KOTBOT).toUpperCase() === "B" ? "B" : "K",
       category: s(row.Category) || "Other",
       levels,
       description: s(row.DisplayItemDes),

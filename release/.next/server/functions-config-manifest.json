@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "functions": {
+    "/_middleware": {
+      "runtime": "nodejs",
+      "matchers": [
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/api\\/auth(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json|\\.rsc|\\.segments\\/.+\\.segment\\.rsc)?[\\/#\\?]?$",
+          "originalSource": "/api/auth/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/api\\/admin(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json|\\.rsc|\\.segments\\/.+\\.segment\\.rsc)?[\\/#\\?]?$",
+          "originalSource": "/api/admin/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/api\\/inventory(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json|\\.rsc|\\.segments\\/.+\\.segment\\.rsc)?[\\/#\\?]?$",
+          "originalSource": "/api/inventory/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/api\\/billing-control(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json|\\.rsc|\\.segments\\/.+\\.segment\\.rsc)?[\\/#\\?]?$",
+          "originalSource": "/api/billing-control/:path*"
+        },
+        {
+          "regexp": "^(?:\\/(_next\\/data\\/[^/]{1,}))?\\/api\\/ai-assistant(?:\\/((?:[^\\/#\\?]+?)(?:\\/(?:[^\\/#\\?]+?))*))?(\\.json|\\.rsc|\\.segments\\/.+\\.segment\\.rsc)?[\\/#\\?]?$",
+          "originalSource": "/api/ai-assistant/:path*"
+        }
+      ]
+    },
+    "/api/admin/web-access": {},
+    "/api/ai-agent": {},
+    "/api/ai-assistant": {},
+    "/api/ai-export": {},
+    "/api/ai-export/excel": {},
+    "/api/ai-templates": {},
+    "/api/billing-control/void-approval": {},
+    "/api/inventory/damage-confirm": {},
+    "/api/inventory/finished-recipe": {},
+    "/api/inventory/grn-master": {},
+    "/api/inventory/issue-confirm": {},
+    "/api/inventory/po-master": {},
+    "/api/inventory/print-email": {},
+    "/api/inventory/raw-items": {},
+    "/api/inventory/recon-workflow": {},
+    "/api/inventory/semi-recipe": {},
+    "/api/inventory/srn-post": {},
+    "/api/inventory/srn-tools": {},
+    "/api/inventory/transfer-confirm": {},
+    "/api/login-activity/reauth": {},
+    "/api/menu/image/[code]": {},
+    "/api/pos/combo-types": {},
+    "/api/pos/menu": {},
+    "/api/pos/order-descriptions": {},
+    "/api/pos/qr-orders": {},
+    "/api/pos/stewards": {}
+  }
+}
