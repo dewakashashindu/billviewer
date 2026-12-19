@@ -66,6 +66,8 @@ type CustomerDetails = {
 };
 
 type PaxDraft = { local: string; foreign: string };
+type TableCapacityApproval = { tableContext: string; paxCount: number; capacity: number };
+type PendingUndersizedTable = { areaName: string; table: TableLayoutPoint; capacity: number; paxCount: number };
 
 type TouchKeyboardField = HTMLInputElement | HTMLTextAreaElement;
 type TouchKeyboardMode = "text" | "numeric" | "decimal" | "tel";
@@ -89,6 +91,8 @@ type PosOrder = {
   tableContext: string;
   localPax: number;
   foreignPax: number;
+  paxNames: Record<string, string>;
+  capacityOverride: TableCapacityApproval | null;
   customer: CustomerDetails;
 };
 
@@ -98,11 +102,12 @@ type ServiceSwitchSnapshot = {
   selectedTable: string;
   localPaxCount: number;
   foreignPaxCount: number;
+  paxNames: Record<string, string>;
+  capacityOverride: TableCapacityApproval | null;
   paxDraft: PaxDraft;
   diningSetupInProgress: boolean;
   selectedMapTable: number;
   tableStatusFilter: "all" | "available" | "occupied";
-  extraDiningPersonLimit: number;
   steward: string;
   customer: CustomerDetails;
   customerDraft: CustomerDetails;
@@ -298,6 +303,16 @@ const maxAssignedPersonNumber = (lines: CartLine[]) => lines.reduce(
   (maximum, line) => Math.max(maximum, maxPersonNumber(line.people ?? [])),
   0,
 );
+
+const paxToneClass = (person: string) => {
+  const number = Number(person.match(/^P(\d+)$/i)?.[1] ?? 1);
+  return `pos-pax-tone-${((Math.max(1, number) - 1) % 8) + 1}`;
+};
+
+const paxDisplayLabel = (person: string, names: Record<string, string> = {}) => {
+  const name = names[person]?.trim();
+  return name ? `${person} · ${name}` : person;
+};
 
 const mergeTicketLines = (previous: CartLine[], additions: CartLine[]): CartLine[] => {
   const merged = previous.map(cloneCartLine);
@@ -611,10 +626,16 @@ export default function PosWorkspace() {
   const [selectedTable, setSelectedTable] = useState("");
   const [tableRecords, setTableRecords] = useState<PosTableConfigurationRecord[]>([]);
   const [tableConfigurationError, setTableConfigurationError] = useState("");
-  const [extraDiningPersonLimit, setExtraDiningPersonLimit] = useState(0);
   const [localPaxCount, setLocalPaxCount] = useState(1);
   const [foreignPaxCount, setForeignPaxCount] = useState(0);
   const [paxDraft, setPaxDraft] = useState<PaxDraft>({ local: "1", foreign: "0" });
+  const [paxNames, setPaxNames] = useState<Record<string, string>>({});
+  const [capacityOverride, setCapacityOverride] = useState<TableCapacityApproval | null>(null);
+  const [pendingUndersizedTable, setPendingUndersizedTable] = useState<PendingUndersizedTable | null>(null);
+  const [floorPaxKeypadTarget, setFloorPaxKeypadTarget] = useState<"local" | "foreign" | null>(null);
+  const [floorPaxKeypadValue, setFloorPaxKeypadValue] = useState("");
+  const [paxNameTarget, setPaxNameTarget] = useState<string | null>(null);
+  const [paxNameDraft, setPaxNameDraft] = useState("");
   const [diningSetupInProgress, setDiningSetupInProgress] = useState(false);
   const [selectedMapTable, setSelectedMapTable] = useState(1);
   const [tableStatusFilter, setTableStatusFilter] = useState<"all" | "available" | "occupied">("all");
@@ -854,7 +875,7 @@ export default function PosWorkspace() {
         });
         setStewards(nextStewards);
         setSteward((current) => current && nextStewards.some((person) => person.id === current) ? current : nextStewards[0]?.id ?? "");
-        setStewardsError(nextStewards.length ? "" : "No enabled users were found for this location.");
+        setStewardsError(nextStewards.length ? "" : "No enabled GroupID 002 users were found for this location.");
       } catch (error) {
         if (!cancelled) {
           setStewards([]);
@@ -1068,11 +1089,15 @@ export default function PosWorkspace() {
   const tablePaxLocal = Number.isInteger(parsedLocalPax) ? Math.max(0, parsedLocalPax) : 0;
   const tablePaxForeign = Number.isInteger(parsedForeignPax) ? Math.max(0, parsedForeignPax) : 0;
   const tablePaxTotal = tablePaxLocal + tablePaxForeign;
+  const registrationPaxTotal = localPaxCount + foreignPaxCount;
   const capacityForMapTable = (tableAreaName: string, table: TableLayoutPoint) =>
     tableSeatCapacity(`${tableLabel(table.number)} · ${tableAreaName}`, tableRecords, table.chairs);
   const currentAreaTotalSeatingCapacity = currentArea.layout.reduce((sum, table) => sum + capacityForMapTable(areaName, table), 0);
   const paxEligibleMapTables = tablePaxTotal > 0
     ? currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number) && capacityForMapTable(areaName, table) >= tablePaxTotal)
+    : [];
+  const paxUnderCapacityMapTables = tablePaxTotal > 0
+    ? currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number) && capacityForMapTable(areaName, table) < tablePaxTotal)
     : [];
   const exactPaxTableCount = paxEligibleMapTables.filter((table) => capacityForMapTable(areaName, table) === tablePaxTotal).length;
   const selectedTableParts = selectedTable.split(" · ");
@@ -1082,11 +1107,16 @@ export default function PosWorkspace() {
   const selectedDiningCapacity = serviceType === "Dining" && selectedTable
     ? tableSeatCapacity(selectedTable, tableRecords, selectedTableFallbackCapacity)
     : 0;
+  const hasCurrentCapacityOverride = Boolean(
+    capacityOverride
+    && capacityOverride.tableContext === selectedTable
+    && capacityOverride.paxCount === registrationPaxTotal
+    && capacityOverride.capacity === selectedDiningCapacity,
+  );
   const editingSavedOrder = editingOrderId ? orders.find((order) => order.id === editingOrderId) : undefined;
   const editingCartLine = editingCartLineId ? cart.find((line) => line.id === editingCartLineId) ?? null : null;
   const diningPeopleLimit = Math.min(99, Math.max(
-    selectedDiningCapacity,
-    extraDiningPersonLimit,
+    serviceType === "Dining" ? registrationPaxTotal : 0,
     maxAssignedPersonNumber([...cart, ...(editingSavedOrder?.lines ?? [])]),
     maxPersonNumber(diningPersonDraft),
   ));
@@ -1174,10 +1204,11 @@ export default function PosWorkspace() {
       setSelectedTable(snapshot.selectedTable);
       setLocalPaxCount(snapshot.localPaxCount);
       setForeignPaxCount(snapshot.foreignPaxCount);
+      setPaxNames({ ...snapshot.paxNames });
+      setCapacityOverride(snapshot.capacityOverride ? { ...snapshot.capacityOverride } : null);
       setPaxDraft({ ...snapshot.paxDraft });
       setSelectedMapTable(snapshot.selectedMapTable);
       setTableStatusFilter(snapshot.tableStatusFilter);
-      setExtraDiningPersonLimit(snapshot.extraDiningPersonLimit);
       setSteward(snapshot.steward);
       setCustomer({ ...snapshot.customer });
       setCustomerDraft({ ...snapshot.customerDraft });
@@ -1195,6 +1226,10 @@ export default function PosWorkspace() {
     serviceSwitchSnapshotRef.current = null;
     setPendingServiceType(null);
     setDiningSetupInProgress(false);
+    setPendingUndersizedTable(null);
+    setFloorPaxKeypadTarget(null);
+    setPaxNameTarget(null);
+    setPaxNameDraft("");
     setModal(null);
   };
 
@@ -1279,6 +1314,9 @@ export default function PosWorkspace() {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (optionsOpen) setOptionsOpen(false);
+      else if (pendingUndersizedTable) setPendingUndersizedTable(null);
+      else if (paxNameTarget) { setPaxNameTarget(null); setPaxNameDraft(""); }
+      else if (floorPaxKeypadTarget) { setFloorPaxKeypadTarget(null); setFloorPaxKeypadValue(""); }
       else if (modal === "quantity" || modal === "open-item" || modal === "set-menu") {
         setModal(null);
         setSelectedProduct(null);
@@ -1294,7 +1332,7 @@ export default function PosWorkspace() {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [diningSetupInProgress, modal, optionsOpen]);
+  }, [diningSetupInProgress, floorPaxKeypadTarget, modal, optionsOpen, paxNameTarget, pendingUndersizedTable]);
 
   useEffect(() => {
     if (!optionsOpen) {
@@ -1328,6 +1366,7 @@ export default function PosWorkspace() {
         localPax: tablePaxLocal,
         foreignPax: tablePaxForeign,
         stewardId: person.id,
+        capacityOverride,
       });
       notify("Dining setup complete. Registration items are ready.");
       return;
@@ -1352,6 +1391,8 @@ export default function PosWorkspace() {
     setSelectedProduct(null);
     setEditingCartLineId(null);
     setDiningPersonDraft([]);
+    setPaxNameTarget(null);
+    setPaxNameDraft("");
     setRemarkPickerOpen(false);
     setRemarkSearch("");
   };
@@ -1376,7 +1417,6 @@ export default function PosWorkspace() {
     if (existingLine) {
       setSelectedLineId(existingLine.id);
       setOpenCartActionsLineId(null);
-      setExtraDiningPersonLimit((current) => Math.max(current, maxPersonNumber(existingLine.people ?? [])));
     }
     setRemarkPickerOpen(false);
     setRemarkSearch("");
@@ -1429,7 +1469,6 @@ export default function PosWorkspace() {
     }
     const assignedPeople = [...(line.people ?? [])];
     setDiningPersonDraft(assignedPeople);
-    setExtraDiningPersonLimit((current) => Math.max(current, maxPersonNumber(assignedPeople)));
     setModal("quantity");
   };
 
@@ -1602,20 +1641,6 @@ export default function PosWorkspace() {
       : [...current, person]);
   };
 
-  const addExtraDiningPerson = () => {
-    if (!selectedTable) {
-      notify("Select a dining table before assigning people.");
-      return;
-    }
-    if (diningPeopleLimit >= 99) {
-      notify("The person list is limited to 99 people for this order.");
-      return;
-    }
-    const nextPerson = `P${diningPeopleLimit + 1}`;
-    setExtraDiningPersonLimit((current) => Math.max(current, diningPeopleLimit + 1));
-    setDiningPersonDraft((current) => current.includes(nextPerson) ? current : [...current, nextPerson]);
-  };
-
   const stepQuantity = (delta: number) => {
     setQuantity((current) => String(Math.max(1, Math.min(999, (Number(current) || 0) + delta))));
   };
@@ -1654,15 +1679,108 @@ export default function PosWorkspace() {
   };
 
   const adjustPaxDraft = (key: "local" | "foreign", delta: number) => {
+    setCapacityOverride(null);
+    setPendingUndersizedTable(null);
     setPaxDraft((current) => {
       const count = Number(current[key]);
-      const currentCount = Number.isInteger(count) ? count : 0;
+      const currentCount = Number.isInteger(count) ? Math.max(0, count) : 0;
       const nextCount = Math.max(0, Math.min(99, currentCount + delta));
       return { ...current, [key]: String(nextCount) };
     });
   };
 
+  const openFloorPaxKeypad = (key: "local" | "foreign") => {
+    setFloorPaxKeypadValue("");
+    setFloorPaxKeypadTarget(key);
+  };
+
+  const handleFloorPaxKeypad = (key: string) => {
+    setFloorPaxKeypadValue((current) => {
+      if (key === "Clear") return "";
+      if (key === "⌫") return current.length > 1 ? current.slice(0, -1) : "";
+      if (!/^\d$/.test(key) || current.length >= 2) return current;
+      return current === "0" ? key : `${current}${key}`;
+    });
+  };
+
+  const applyFloorPaxKeypad = () => {
+    if (!floorPaxKeypadTarget) return;
+    if (!/^\d{1,2}$/.test(floorPaxKeypadValue)) {
+      notify("Enter a whole-number pax count from 0 to 99.");
+      return;
+    }
+    setCapacityOverride(null);
+    setPendingUndersizedTable(null);
+    setPaxDraft((current) => ({ ...current, [floorPaxKeypadTarget]: String(Number(floorPaxKeypadValue)) }));
+    setFloorPaxKeypadTarget(null);
+    setFloorPaxKeypadValue("");
+  };
+
+  const openPaxNameEditor = (person: string) => {
+    setPaxNameTarget(person);
+    setPaxNameDraft(paxNames[person] ?? "");
+  };
+
+  const savePaxName = () => {
+    if (!paxNameTarget) return;
+    const person = paxNameTarget;
+    const name = paxNameDraft.trim().slice(0, 24);
+    setPaxNames((current) => {
+      const nextNames = { ...current };
+      if (name) nextNames[person] = name;
+      else delete nextNames[person];
+      return nextNames;
+    });
+    setPaxNameTarget(null);
+    setPaxNameDraft("");
+    notify(name ? `${person} renamed to ${name}.` : `${person} label restored.`);
+  };
+
+  const applyTableSelection = (table: TableLayoutPoint, approval: TableCapacityApproval | null) => {
+    const label = tableLabel(table.number);
+    const nextTableContext = `${label} · ${areaName}`;
+    setSelectedMapTable(table.number);
+    setSelectedTable(nextTableContext);
+    setLocalPaxCount(tablePaxLocal);
+    setForeignPaxCount(tablePaxForeign);
+    setPaxDraft({ local: String(tablePaxLocal), foreign: String(tablePaxForeign) });
+    setCapacityOverride(approval);
+    setPendingUndersizedTable(null);
+    if (diningSetupInProgress) {
+      setModal("stewards");
+      notify(`${label} · ${areaName} selected. Choose a steward.`);
+      return;
+    }
+    setModal(null);
+    notify(`${label} · ${areaName} selected.`);
+  };
+
+  const confirmUndersizedTable = () => {
+    const pending = pendingUndersizedTable;
+    if (!pending) return;
+    const area = TABLE_AREAS.find((entry) => entry.name === pending.areaName);
+    const table = area?.layout.find((entry) => entry.number === pending.table.number);
+    if (!area || !table || area.occupied.includes(table.number)) {
+      setPendingUndersizedTable(null);
+      notify("That table is no longer available. Choose another table.");
+      return;
+    }
+    if (pending.paxCount !== tablePaxTotal) {
+      setPendingUndersizedTable(null);
+      notify("The pax count changed. Review the table capacity before continuing.");
+      return;
+    }
+    const seatCapacity = capacityForMapTable(pending.areaName, table);
+    const tableContext = `${tableLabel(table.number)} · ${pending.areaName}`;
+    if (seatCapacity >= tablePaxTotal) {
+      applyTableSelection(table, null);
+      return;
+    }
+    applyTableSelection(table, { tableContext, paxCount: tablePaxTotal, capacity: seatCapacity });
+  };
+
   const confirmTableSelection = (table: TableLayoutPoint) => {
+    setSelectedMapTable(table.number);
     if (tablePaxTotal < 1) {
       notify("Add at least one local or foreign pax before choosing a table.");
       return;
@@ -1672,22 +1790,20 @@ export default function PosWorkspace() {
       return;
     }
     const seatCapacity = capacityForMapTable(areaName, table);
+    const tableContext = `${tableLabel(table.number)} · ${areaName}`;
     if (seatCapacity < tablePaxTotal) {
-      notify(`${tableLabel(table.number)} seats ${seatCapacity}. Choose a table with capacity for ${tablePaxTotal} guests.`);
+      const alreadyApproved = capacityOverride
+        && capacityOverride.tableContext === tableContext
+        && capacityOverride.paxCount === tablePaxTotal
+        && capacityOverride.capacity === seatCapacity;
+      if (alreadyApproved) {
+        applyTableSelection(table, capacityOverride);
+        return;
+      }
+      setPendingUndersizedTable({ areaName, table, capacity: seatCapacity, paxCount: tablePaxTotal });
       return;
     }
-    const label = tableLabel(table.number);
-    const nextTableContext = `${label} · ${areaName}`;
-    setSelectedMapTable(table.number);
-    if (nextTableContext !== selectedTable) setExtraDiningPersonLimit(0);
-    setSelectedTable(nextTableContext);
-    if (diningSetupInProgress) {
-      setModal("stewards");
-      notify(`${label} · ${areaName} selected. Choose a steward.`);
-      return;
-    }
-    setModal(null);
-    notify(`${label} · ${areaName} selected.`);
+    applyTableSelection(table, null);
   };
 
   const startCleanServiceOrder = (
@@ -1698,6 +1814,7 @@ export default function PosWorkspace() {
       localPax?: number;
       foreignPax?: number;
       stewardId?: string;
+      capacityOverride?: TableCapacityApproval | null;
       customer?: CustomerDetails;
     } = {},
   ) => {
@@ -1712,12 +1829,14 @@ export default function PosWorkspace() {
     setOpenCartActionsLineId(null);
     setEditingCartLineId(null);
     setDiningPersonDraft([]);
-    setExtraDiningPersonLimit(0);
     setServiceType(type);
     setSelectedTable(type === "Dining" ? details.table ?? "" : "");
     setAreaName(details.area ?? TABLE_AREAS[0].name);
     setLocalPaxCount(localPax);
     setForeignPaxCount(foreignPax);
+    setPaxNames({});
+    setCapacityOverride(details.capacityOverride ? { ...details.capacityOverride } : null);
+    setPendingUndersizedTable(null);
     setPaxDraft({ local: String(localPax), foreign: String(foreignPax) });
     setDiningSetupInProgress(false);
     setSteward(details.stewardId ?? steward);
@@ -1753,11 +1872,12 @@ export default function PosWorkspace() {
       selectedTable,
       localPaxCount,
       foreignPaxCount,
+      paxNames: { ...paxNames },
+      capacityOverride: capacityOverride ? { ...capacityOverride } : null,
       paxDraft: { ...paxDraft },
       diningSetupInProgress,
       selectedMapTable,
       tableStatusFilter,
-      extraDiningPersonLimit,
       steward,
       customer: { ...customer },
       customerDraft: { ...customerDraft },
@@ -1806,7 +1926,7 @@ export default function PosWorkspace() {
 
   const openCurrentContext = () => {
     if (serviceType === "Dining") {
-      openTablePicker(areaName, true);
+      openTablePicker(areaName, false);
     } else if (serviceType === "Pick Up" || serviceType === "Delivery") {
       openCustomerDetails();
     } else {
@@ -1858,6 +1978,27 @@ export default function PosWorkspace() {
       notify("At least one local or foreign guest is required.");
       return;
     }
+    const requestedPaxCount = local + foreign;
+    const existingApprovalMatches = Boolean(
+      capacityOverride
+      && capacityOverride.tableContext === selectedTable
+      && capacityOverride.paxCount === requestedPaxCount
+      && capacityOverride.capacity === selectedDiningCapacity,
+    );
+    if (!pendingServiceType && serviceType === "Dining" && (
+      !selectedTable
+      || (selectedDiningCapacity < requestedPaxCount && !existingApprovalMatches)
+    )) {
+      setLocalPaxCount(local);
+      setForeignPaxCount(foreign);
+      setCapacityOverride(null);
+      openTablePicker(areaName, false);
+      setPaxDraft({ local: String(local), foreign: String(foreign) });
+      notify(selectedTable
+        ? `Selected table capacity is ${selectedDiningCapacity}, but your party has ${requestedPaxCount} pax. Choose a table or confirm an undersized one.`
+        : "Choose a table with capacity for the current pax count.");
+      return;
+    }
     if (pendingServiceType === "Dining") {
       if (!selectedTable) {
         notify("Choose a table before confirming Dining.");
@@ -1875,12 +2016,14 @@ export default function PosWorkspace() {
         localPax: local,
         foreignPax: foreign,
         stewardId: steward,
+        capacityOverride,
       });
       notify("Dining confirmed. A clean order is ready.");
       return;
     }
     setLocalPaxCount(local);
     setForeignPaxCount(foreign);
+    setCapacityOverride(existingApprovalMatches ? capacityOverride : null);
     setDiningSetupInProgress(false);
     setModal(null);
     setActiveSection("registration");
@@ -1952,11 +2095,17 @@ export default function PosWorkspace() {
     setOpenCartActionsLineId(null);
     setEditingCartLineId(null);
     setDiningPersonDraft([]);
-    setExtraDiningPersonLimit(0);
     setServiceType("Take Away");
     setSelectedTable("");
     setLocalPaxCount(1);
     setForeignPaxCount(0);
+    setPaxNames({});
+    setCapacityOverride(null);
+    setPendingUndersizedTable(null);
+    setPaxNameTarget(null);
+    setPaxNameDraft("");
+    setFloorPaxKeypadTarget(null);
+    setFloorPaxKeypadValue("");
     setPaxDraft({ local: "1", foreign: "0" });
     setDiningSetupInProgress(false);
     setPendingServiceType(null);
@@ -1979,9 +2128,14 @@ export default function PosWorkspace() {
       notify("Add menu items before sending KOT / BOT.");
       return;
     }
-    if (serviceType === "Dining" && !selectedTable) {
-      openTablePicker(areaName, true);
-      notify("Select a table before sending KOT / BOT.");
+    if (serviceType === "Dining" && (
+      !selectedTable
+      || (selectedDiningCapacity < registrationPaxTotal && !hasCurrentCapacityOverride)
+    )) {
+      openTablePicker(areaName, false);
+      notify(selectedTable
+        ? `Selected table capacity is ${selectedDiningCapacity}, but this order has ${registrationPaxTotal} pax. Choose a table or confirm the smaller table.`
+        : "Select a table before sending KOT / BOT.");
       return;
     }
     if ((serviceType === "Pick Up" || serviceType === "Delivery") && (!customer.phone || (serviceType === "Delivery" && !customer.address))) {
@@ -2027,6 +2181,10 @@ export default function PosWorkspace() {
       tableContext: serviceType === "Dining" ? selectedTable : "",
       localPax: serviceType === "Dining" ? localPaxCount : 0,
       foreignPax: serviceType === "Dining" ? foreignPaxCount : 0,
+      paxNames: { ...(existingOrder?.paxNames ?? {}), ...paxNames },
+      capacityOverride: serviceType === "Dining" && selectedDiningCapacity < registrationPaxTotal && hasCurrentCapacityOverride && capacityOverride
+        ? { ...capacityOverride }
+        : null,
       customer: { ...customer },
     };
 
@@ -2043,19 +2201,12 @@ export default function PosWorkspace() {
 
     setOrderServiceFilter(serviceType);
     setOrdersSearch("");
-    setEditingOrderId(orderId);
-    setEditingReference(reference);
-    setCart([]);
-    setAddedQrOrderKeys(new Set());
-    setSelectedLineId(null);
-    setOrderStatus("Preparing");
-    setActiveSection("registration");
-    setOrderPanelTab("current");
-    setOrderPanelOpen(false);
     setModal(null);
+    resetOrder(false);
+    setActiveSection("registration");
     notify(existingOrder
-      ? `KOT / BOT batch recorded · ${currentTicketItemCount} new item${currentTicketItemCount === 1 ? "" : "s"} added to ${reference}; previous items were not resent.`
-      : `KOT / BOT batch recorded · ${reference} added to Orders.`);
+      ? `KOT / BOT batch recorded · ${currentTicketItemCount} new item${currentTicketItemCount === 1 ? "" : "s"} added to ${reference}; previous items were not resent. A clean New Order is ready.`
+      : `KOT / BOT batch recorded · ${reference} added to Orders. A clean New Order is ready.`);
   };
 
   const addMoreToOrder = (order: PosOrder) => {
@@ -2065,12 +2216,14 @@ export default function PosWorkspace() {
     setIsAddingMoreToExistingOrder(true);
     setServiceType(order.serviceType);
     setSelectedTable(orderTableContext);
-    setExtraDiningPersonLimit(maxAssignedPersonNumber(order.lines));
     setOpenCartActionsLineId(null);
     setEditingCartLineId(null);
     setDiningPersonDraft([]);
     setLocalPaxCount(order.localPax);
     setForeignPaxCount(order.foreignPax);
+    setPaxNames({ ...order.paxNames });
+    setCapacityOverride(order.capacityOverride ? { ...order.capacityOverride } : null);
+    setPendingUndersizedTable(null);
     setPaxDraft({ local: String(order.localPax), foreign: String(order.foreignPax) });
     setDiningSetupInProgress(false);
     if (order.tableContext) {
@@ -2470,10 +2623,10 @@ export default function PosWorkspace() {
             }}
             disabled={activeSection === "orders" && !selectedPaymentOrder}
             aria-pressed={activeSection === "orders" ? paymentPanelsReversed : panelsReversed}
-            aria-label={activeSection === "orders" ? "Swap Orders and Payment positions" : "Swap menu and current order positions"}
+            aria-label={activeSection === "orders" ? "Swap Orders and Payment positions" : "Swap menu and New Order positions"}
             title={activeSection === "orders"
               ? selectedPaymentOrder ? "Swap Orders and Payment positions" : "Select Pay on an order to enable swapping"
-              : "Swap menu and current order positions"}
+              : "Swap menu and New Order positions"}
           >
             <span aria-hidden="true">⇄</span><span>Swap sides</span>
           </button>
@@ -2688,11 +2841,11 @@ export default function PosWorkspace() {
 
         </section>
 
-        <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={visibleOrderPanelTab === "current" ? "Current order" : "Previous order history"}>
+        <aside className={`pos-order-panel ${orderPanelOpen ? "is-open" : ""}`} aria-label={visibleOrderPanelTab === "current" ? "New order" : "Previous order history"}>
           <header className="pos-order-header">
             <div className="pos-order-heading-copy">
               <div className={`pos-order-tabs ${showPreviousOrderTab ? "has-previous" : ""}`} role="tablist" aria-label="Order panel">
-                <button id="pos-current-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>Current Order</button>
+                <button id="pos-current-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "current" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "current"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("current")}>New Order</button>
                 {showPreviousOrderTab && (
                   <button id="pos-previous-order-tab" className={`pos-order-tab ${visibleOrderPanelTab === "previous" ? "is-active" : ""}`} type="button" role="tab" aria-selected={visibleOrderPanelTab === "previous"} aria-controls="pos-order-panel-content" onClick={() => setOrderPanelTab("previous")} title="View items already sent for this order">Previous Order</button>
                 )}
@@ -2787,8 +2940,8 @@ export default function PosWorkspace() {
                           {line.comboRmks?.map((entry) => <em className="pos-cart-combo-remark" key={`plate-note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</em>)}
                         </button>
                         {serviceType === "Dining" && line.people?.length ? (
-                          <div className="pos-cart-people" aria-label={`Assigned to ${line.people.join(", ")}`}>
-                            {line.people.map((person) => <span className="pos-cart-person-tag" key={person}>{person}</span>)}
+                          <div className="pos-cart-people" aria-label={`Assigned to ${line.people.map((person) => paxDisplayLabel(person, paxNames)).join(", ")}`}>
+                            {line.people.map((person) => <span className={`pos-cart-person-tag ${paxToneClass(person)}`} key={person}><strong>{person}</strong>{paxNames[person] && <small>{paxNames[person]}</small>}</span>)}
                           </div>
                         ) : null}
                         {openCartActionsLineId === line.id && (
@@ -2835,12 +2988,12 @@ export default function PosWorkspace() {
                       {editingSavedOrder.lines.map((line) => (
                         <div key={line.id}>
                           <span>{line.qty}×</span>
-                          <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.join(" · ")}</small> : null}</div>
+                          <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.map((person) => paxDisplayLabel(person, editingSavedOrder.paxNames)).join(" · ")}</small> : null}</div>
                           <b>{money(cartLineAmount(line))}</b>
                         </div>
                       ))}
                     </div>
-                    <footer>Previously sent lines · read only. The next KOT / BOT uses Current Order items only.</footer>
+                    <footer>Previously sent lines · read only. The next KOT / BOT uses New Order items only.</footer>
                   </article>
                 </div>
               ) : previousOrders.length ? (
@@ -2859,7 +3012,7 @@ export default function PosWorkspace() {
                         {order.lines.map((line) => (
                           <div key={line.id}>
                             <span>{line.qty}×</span>
-                            <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.join(" · ")}</small> : null}</div>
+                            <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.map((person) => paxDisplayLabel(person, order.paxNames)).join(" · ")}</small> : null}</div>
                             <b>{money(cartLineAmount(line))}</b>
                           </div>
                         ))}
@@ -2889,7 +3042,7 @@ export default function PosWorkspace() {
 
           {visibleOrderPanelTab === "current" && (
             <footer className="pos-order-actions">
-              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length} title={isAddingMoreToExistingOrder ? "Send only the new items in Current Order; previously sent items are not resent." : "Send the current order items as a KOT / BOT batch."} aria-label={isAddingMoreToExistingOrder ? "Send only new Current Order items as the next KOT / BOT batch" : "Send Current Order items as KOT / BOT"}>KOT / BOT</button>
+              <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length} title={isAddingMoreToExistingOrder ? "Send only the new items in New Order; previously sent items are not resent." : "Send the New Order items as a KOT / BOT batch."} aria-label={isAddingMoreToExistingOrder ? "Send only newly added items as the next KOT / BOT batch" : "Send New Order items as KOT / BOT"}>KOT / BOT</button>
             </footer>
           )}
         </aside>
@@ -3162,7 +3315,7 @@ export default function PosWorkspace() {
             <Icon name="search" size={16} />
             <input type="search" value={stewardSearch} onChange={(event) => setStewardSearch(event.target.value)} placeholder="Search by User ID or User Name…" aria-label="Search stewards by User ID or User Name" />
           </label>
-          <p className="pos-steward-hint">Only User ID, User Name, and Picture are shown.</p>
+          <p className="pos-steward-hint">Only enabled stewards with GroupID 002 are shown. User ID, User Name, and Picture are displayed.</p>
           <div className="pos-steward-grid" role="listbox" aria-label="Available stewards">
             {stewardsLoading && <div className="pos-steward-empty" role="status">Loading stewards…</div>}
             {!stewardsLoading && stewardsError && (
@@ -3300,7 +3453,7 @@ export default function PosWorkspace() {
                         disabled={isAdded}
                         title={isAdded ? "Items from this order are already in the current cart." : "Add these QR-order items to the current cart."}
                       >
-                        {isAdded ? <><Icon name="check" size={14} /> Added to current order</> : <><Icon name="plus" size={14} /> Add to current order</>}
+                        {isAdded ? <><Icon name="check" size={14} /> Added to New Order</> : <><Icon name="plus" size={14} /> Add to New Order</>}
                       </button>
                     </footer>
                   </article>
@@ -3474,16 +3627,28 @@ export default function PosWorkspace() {
               {serviceType === "Dining" && selectedTable ? (
                 <section className="pos-dining-person-picker" aria-label="Assign item to diners">
                   <header>
-                    <div><strong>Assign to person(s)</strong><small>Choose one or more diners from this table.</small></div>
+                    <div><strong>Assign to pax</strong><small>P1, P2, etc. follow the party count. Rename is optional.</small></div>
                     <span>{selectedDiningCapacity} seat{selectedDiningCapacity === 1 ? "" : "s"}</span>
                   </header>
                   <div className="pos-dining-person-options">
                     {diningPeople.map((person) => (
-                      <button key={person} type="button" className={diningPersonDraft.includes(person) ? "is-selected" : ""} aria-pressed={diningPersonDraft.includes(person)} onClick={() => toggleDiningPerson(person)}>{person}</button>
+                      <div className="pos-dining-person-option" key={person}>
+                        <button
+                          className={`pos-dining-person-choice ${paxToneClass(person)} ${diningPersonDraft.includes(person) ? "is-selected" : ""}`}
+                          type="button"
+                          aria-pressed={diningPersonDraft.includes(person)}
+                          title={paxDisplayLabel(person, paxNames)}
+                          onClick={() => toggleDiningPerson(person)}
+                        >
+                          <strong>{person}</strong>
+                          {paxNames[person] && <small>{paxNames[person]}</small>}
+                        </button>
+                        <button className={`pos-dining-person-rename ${paxToneClass(person)}`} type="button" aria-label={`Rename ${person}${paxNames[person] ? `, ${paxNames[person]}` : ""}`} title={`Rename ${person}`} onClick={() => openPaxNameEditor(person)}>✎</button>
+                      </div>
                     ))}
-                    <button className="pos-dining-person-add" type="button" onClick={addExtraDiningPerson} disabled={diningPeopleLimit >= 99} aria-label={`Add a person beyond table capacity${diningPeopleLimit < 99 ? `, P${diningPeopleLimit + 1}` : ""}`} title={diningPeopleLimit < 99 ? `Add P${diningPeopleLimit + 1} beyond capacity` : "Person limit reached"}>+</button>
+                    {!diningPeople.length && <span className="pos-dining-person-empty">Set the guest count to show pax labels.</span>}
                   </div>
-                  <div className="pos-dining-assigned-summary"><span>Assigned to</span><strong>{diningPersonDraft.length ? diningPersonDraft.join(" · ") : "No person selected"}</strong></div>
+                  <div className="pos-dining-assigned-summary"><span>Assigned to</span><strong>{diningPersonDraft.length ? diningPersonDraft.map((person) => paxDisplayLabel(person, paxNames)).join(" · ") : "No person selected"}</strong></div>
                   {tableConfigurationError && <p className="pos-table-capacity-note">Live capacity could not be loaded; the POS floor-plan chair count is being used.</p>}
                 </section>
               ) : serviceType === "Dining" ? (
@@ -3508,6 +3673,15 @@ export default function PosWorkspace() {
             </aside>
             {renderRemarkPickerPanel("pos-quantity-remark-picker-panel")}
           </div>
+          {paxNameTarget && (
+            <div className="pos-pax-rename-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setPaxNameTarget(null); setPaxNameDraft(""); } }}>
+              <section className="pos-pax-rename-dialog" role="dialog" aria-modal="true" aria-labelledby="pos-pax-rename-title">
+                <header><h3 id="pos-pax-rename-title">Rename {paxNameTarget}</h3><p>Optional label for this pax. Leave blank to restore {paxNameTarget}.</p></header>
+                <label className="pos-field"><span>Guest name</span><input autoComplete="off" maxLength={24} value={paxNameDraft} onChange={(event) => setPaxNameDraft(event.target.value)} placeholder={`Name for ${paxNameTarget}`} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); savePaxName(); } }} /></label>
+                <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => { setPaxNameTarget(null); setPaxNameDraft(""); }}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={savePaxName}>Save name</button></div>
+              </section>
+            </div>
+          )}
           <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={closeItemEditor}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={confirmQuantity}>{editingCartLineId ? "Save Changes" : "Add to Order"}</button></div>
         </ModalFrame>
       )}
@@ -3515,7 +3689,7 @@ export default function PosWorkspace() {
       {modal === "tables" && (
         <ModalFrame
           title="Table Layout"
-          description="Set local and foreign pax above the floor plan. Tap a suitable available table to continue straight to Steward."
+          description="Set local and foreign pax above the floor plan. Exact-fit and larger tables proceed directly; smaller available tables ask for confirmation."
           className="pos-modal-floorplan"
           fullScreen
           onClose={cancelServiceSwitch}
@@ -3546,19 +3720,19 @@ export default function PosWorkspace() {
           <div className="pos-floorplan-pax-toolbar" aria-label="Dining guest counts">
             <div className="pos-floorplan-pax-copy">
               <strong>Guest count before table selection</strong>
-              <small>Counts start at zero. Add at least one pax to unlock tables.</small>
+              <small>Counts start at zero. Keep +/−, or tap a displayed count for direct numpad entry.</small>
             </div>
             <div className="pos-floorplan-pax-controls">
               <div className="pos-floorplan-pax-control">
                 <span>Local Pax</span>
                 <button type="button" aria-label="Decrease Local Pax" disabled={tablePaxLocal <= 0} onClick={() => adjustPaxDraft("local", -1)}>−</button>
-                <strong aria-live="polite">{tablePaxLocal}</strong>
+                <button className="pos-floorplan-pax-value" type="button" aria-label={`Enter Local Pax directly; currently ${tablePaxLocal}`} onClick={() => openFloorPaxKeypad("local")}>{tablePaxLocal}</button>
                 <button type="button" aria-label="Increase Local Pax" disabled={tablePaxLocal >= 99} onClick={() => adjustPaxDraft("local", 1)}>+</button>
               </div>
               <div className="pos-floorplan-pax-control">
                 <span>Foreign Pax</span>
                 <button type="button" aria-label="Decrease Foreign Pax" disabled={tablePaxForeign <= 0} onClick={() => adjustPaxDraft("foreign", -1)}>−</button>
-                <strong aria-live="polite">{tablePaxForeign}</strong>
+                <button className="pos-floorplan-pax-value" type="button" aria-label={`Enter Foreign Pax directly; currently ${tablePaxForeign}`} onClick={() => openFloorPaxKeypad("foreign")}>{tablePaxForeign}</button>
                 <button type="button" aria-label="Increase Foreign Pax" disabled={tablePaxForeign >= 99} onClick={() => adjustPaxDraft("foreign", 1)}>+</button>
               </div>
               <div className="pos-floorplan-pax-total"><strong>{tablePaxTotal}</strong><span>Total Pax</span></div>
@@ -3567,7 +3741,7 @@ export default function PosWorkspace() {
           <div className="pos-floorplan-pax-hint" role="status" aria-live="polite">
             {tablePaxTotal < 1
               ? "Add at least one Local or Foreign Pax. Table selection is locked until pax is entered."
-              : <><strong>{paxEligibleMapTables.length} available table{paxEligibleMapTables.length === 1 ? "" : "s"} fit {tablePaxTotal} guest{tablePaxTotal === 1 ? "" : "s"}.</strong> Exact-capacity matches ({exactPaxTableCount}) bounce; larger suitable tables remain selectable without animation.</>}
+              : <><strong>{paxEligibleMapTables.length} available table{paxEligibleMapTables.length === 1 ? "" : "s"} meet or exceed {tablePaxTotal} pax.</strong> {exactPaxTableCount} exact-fit table{exactPaxTableCount === 1 ? " gets" : "s get"} a ripple highlight; larger tables proceed directly.{paxUnderCapacityMapTables.length ? ` ${paxUnderCapacityMapTables.length} smaller available table${paxUnderCapacityMapTables.length === 1 ? " requires" : "s require"} confirmation.` : ""}</>}
           </div>
 
           <div className="pos-floorplan-layout">
@@ -3580,24 +3754,28 @@ export default function PosWorkspace() {
                 {visibleMapTables.map((table) => {
                   const occupied = currentArea.occupied.includes(table.number);
                   const seatCapacity = capacityForMapTable(areaName, table);
-                  const isEligible = tablePaxTotal > 0 && !occupied && seatCapacity >= tablePaxTotal;
-                  const isExactFit = isEligible && seatCapacity === tablePaxTotal;
+                  const isAvailableAfterPax = tablePaxTotal > 0 && !occupied;
+                  const isEligible = isAvailableAfterPax && seatCapacity >= tablePaxTotal;
+                  const isExactFit = isAvailableAfterPax && seatCapacity === tablePaxTotal;
+                  const isUndersized = isAvailableAfterPax && seatCapacity < tablePaxTotal;
                   const tableFitClass = occupied
                     ? "is-occupied"
-                    : isExactFit
-                      ? "is-exact-fit"
-                      : isEligible
-                        ? "is-pax-fit"
-                        : tablePaxTotal > 0
-                          ? "is-pax-ineligible"
-                          : "is-pax-unset";
+                    : tablePaxTotal < 1
+                      ? "is-pax-unset"
+                      : isExactFit
+                        ? "is-exact-fit"
+                        : isUndersized
+                          ? "is-pax-under-capacity"
+                          : "is-pax-fit";
                   const tableStatusDescription = occupied
                     ? "occupied"
                     : tablePaxTotal < 1
                       ? "add pax before selecting"
-                      : isEligible
-                        ? isExactFit ? "exact capacity match" : "available and fits your party"
-                        : `too small for ${tablePaxTotal} guests`;
+                      : isExactFit
+                        ? "available, exact capacity; select directly"
+                        : isEligible
+                          ? "available and larger than the party; select directly"
+                          : "available but below the pax count; confirmation required";
                   return (
                     <div key={`${areaName}-${table.number}`} className={`pos-floor-table ${tableFitClass}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
                       {Array.from({ length: seatCapacity }, (_, seatIndex) => {
@@ -3611,7 +3789,8 @@ export default function PosWorkspace() {
                         className="pos-floor-table-button"
                         type="button"
                         data-status={occupied ? "occupied" : "available"}
-                        disabled={!isEligible}
+                        disabled={occupied || tablePaxTotal < 1}
+                        aria-disabled={occupied || tablePaxTotal < 1}
                         aria-label={`${tableLabel(table.number)}, seating capacity ${seatCapacity}, ${tableStatusDescription}`}
                         title={`${tableLabel(table.number)} · ${seatCapacity} seats · ${tableStatusDescription}`}
                         onClick={() => confirmTableSelection(table)}
@@ -3632,6 +3811,31 @@ export default function PosWorkspace() {
 
           </div>
 
+          {floorPaxKeypadTarget && (
+            <div className="pos-floorplan-pax-keypad-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setFloorPaxKeypadTarget(null); setFloorPaxKeypadValue(""); } }}>
+              <section className="pos-floorplan-pax-keypad" role="dialog" aria-modal="true" aria-labelledby="pos-floor-pax-keypad-title" onMouseDown={(event) => event.stopPropagation()}>
+                <header>
+                  <div><h3 id="pos-floor-pax-keypad-title">Enter {floorPaxKeypadTarget === "local" ? "Local" : "Foreign"} Pax</h3><p>Current count: {floorPaxKeypadTarget === "local" ? tablePaxLocal : tablePaxForeign}. Enter 0–99.</p></div>
+                  <button className="pos-icon-button" type="button" aria-label="Close pax numpad" onClick={() => { setFloorPaxKeypadTarget(null); setFloorPaxKeypadValue(""); }}><Icon name="close" size={16} /></button>
+                </header>
+                <div className="pos-floorplan-pax-keypad-display" aria-live="polite"><span>New count</span><strong>{floorPaxKeypadValue || "—"}</strong></div>
+                <div className="pos-floorplan-pax-keypad-grid">
+                  {["1", "2", "3", "4", "5", "6", "7", "8", "9", "Clear", "0", "⌫"].map((key) => <button key={key} className={key === "Clear" ? "is-clear" : key === "⌫" ? "is-backspace" : ""} type="button" onClick={() => handleFloorPaxKeypad(key)}>{key}</button>)}
+                </div>
+                <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => { setFloorPaxKeypadTarget(null); setFloorPaxKeypadValue(""); }}>Cancel</button><button className="pos-button pos-button-primary" type="button" disabled={!/^\d{1,2}$/.test(floorPaxKeypadValue)} onClick={applyFloorPaxKeypad}>Apply count</button></div>
+              </section>
+            </div>
+          )}
+          {pendingUndersizedTable && (
+            <div className="pos-floorplan-capacity-confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setPendingUndersizedTable(null); }}>
+              <section className="pos-floorplan-capacity-confirm" role="alertdialog" aria-modal="true" aria-labelledby="pos-floor-capacity-confirm-title" aria-describedby="pos-floor-capacity-confirm-message" onMouseDown={(event) => event.stopPropagation()}>
+                <span className="pos-floorplan-capacity-confirm-icon" aria-hidden="true">!</span>
+                <h3 id="pos-floor-capacity-confirm-title">Confirm smaller-capacity table</h3>
+                <p id="pos-floor-capacity-confirm-message"><strong>{tableLabel(pendingUndersizedTable.table.number)}</strong> seats {pendingUndersizedTable.capacity}, but the pax count is {pendingUndersizedTable.paxCount}. Continue with this table?</p>
+                <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setPendingUndersizedTable(null)}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={confirmUndersizedTable}>OK</button></div>
+              </section>
+            </div>
+          )}
         </ModalFrame>
       )}
 

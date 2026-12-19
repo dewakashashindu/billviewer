@@ -63,6 +63,7 @@ export async function GET(request: NextRequest) {
         FROM MMRESTAURANT.dbo.Tbl_UserDetails WITH (NOLOCK)
         WHERE LTRIM(RTRIM(LOCCODE)) = LTRIM(RTRIM(@loc))
           AND ISNULL(Enable, 0) = 1
+          AND LTRIM(RTRIM(ISNULL(GroupId, ''))) = '002'
           AND NULLIF(LTRIM(RTRIM(ISNULL(UserId, ''))), '') IS NOT NULL
           AND NULLIF(LTRIM(RTRIM(ISNULL(UserName, ''))), '') IS NOT NULL
         ORDER BY LTRIM(RTRIM(UserName)), LTRIM(RTRIM(UserId));
