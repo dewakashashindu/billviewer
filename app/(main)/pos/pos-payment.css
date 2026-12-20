@@ -779,3 +779,23 @@
   .pos-payment-available-heading strong { font-size: 8.5px; }
   .pos-payment-mode-strip button { min-height: 32px; padding-inline: 7px; font-size: 7.5px; }
 }
+
+/* ── Orders ⇄ Payment resize grip + Payment fullscreen (see pos-ui-preview.html) ── */
+.pos-orders-payment-layout { position: relative; }
+/* Visibility lives in CSS only: hidden by default, shown while the split exists. */
+.pos-orders-payment-layout > .pos-panel-grip { display: none; }
+.pos-orders-payment-layout.has-payment-selection > .pos-orders-grip {
+  display: block;
+  left: 50%; /* equal 1fr columns, no gap → boundary is the midpoint */
+}
+@media (max-width: 767px) {
+  .pos-orders-payment-layout.has-payment-selection > .pos-orders-grip { display: none; }
+}
+@media (min-width: 768px) {
+  .pos-orders-payment-layout.has-payment-selection.is-payment-fullscreen {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "payment";
+  }
+  .pos-orders-payment-layout.has-payment-selection.is-payment-fullscreen .pos-orders-left { display: none; }
+  .pos-orders-payment-layout.has-payment-selection.is-payment-fullscreen .pos-orders-grip { display: none; }
+}

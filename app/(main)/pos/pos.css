@@ -2581,3 +2581,83 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
   .pos-workspace { grid-template-columns: minmax(0, 1fr) 350px; grid-template-areas: "menu order"; gap: 8px; }
   .pos-workspace.is-reversed { grid-template-columns: 350px minmax(0, 1fr); grid-template-areas: "order menu"; }
 }
+
+/* ── Panel resize grip + New Order fullscreen (see pos-ui-preview.html) ── */
+.pos-workspace { position: relative; }
+.pos-panel-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  /* Default centred in the 14px gap: right column is 380px (387 = 380 + half gap). */
+  left: calc(100% - 387px);
+  transform: translateX(-50%);
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+/* Swap sides → the order panel becomes the left column. */
+.pos-workspace.is-reversed > .pos-panel-grip { left: 387px; }
+@media (max-width: 1180px) and (min-width: 981px) {
+  .pos-workspace > .pos-panel-grip { left: calc(100% - 355px); }
+  .pos-workspace.is-reversed > .pos-panel-grip { left: 355px; }
+}
+.pos-panel-grip::after {
+  content: "↔";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #E6DAC8;
+  border-radius: 8px;
+  background: #fff;
+  color: #A3937D;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 2px 7px rgba(69, 48, 29, .14);
+  opacity: .8;
+  transition: opacity .15s ease, background .15s ease, color .15s ease, transform .15s ease;
+  pointer-events: none;
+}
+.pos-panel-grip:hover::after,
+.pos-panel-grip:active::after {
+  opacity: 1;
+  background: #5B3C26;
+  border-color: #5B3C26;
+  color: #FFE7C4;
+  transform: translate(-50%, -50%) scale(1.06);
+}
+body.pos-resizing { user-select: none; cursor: col-resize; }
+body.pos-resizing * { cursor: col-resize !important; }
+.pos-fs-button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--pos-line, #E6DAC8);
+  border-radius: 8px;
+  background: #fff;
+  color: #6D6152;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+.pos-fs-button:hover { border-color: #7A5236; color: #7A5236; }
+.pos-fs-button.is-active { background: #5B3C26; border-color: #5B3C26; color: #FFE7C4; }
+@media (max-width: 767px) {
+  .pos-fs-button { display: none; }
+}
+@media (max-width: 980px) {
+  .pos-workspace > .pos-panel-grip { display: none; }
+}
+@media (min-width: 768px) {
+  .pos-workspace.is-order-fullscreen { grid-template-columns: minmax(0, 1fr); grid-template-areas: "order"; }
+  .pos-workspace.is-order-fullscreen .pos-menu-panel { display: none; }
+  .pos-workspace.is-order-fullscreen .pos-panel-grip { display: none; }
+}

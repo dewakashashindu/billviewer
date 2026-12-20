@@ -1,7 +1,10 @@
 // ============================================================
 // LOCATION: app/api/pos/holdups/route.ts
 // POST — KOT/BOT batch write into dbo.Tbl_HoldUps (legacy
-// kitchen/bar ticket feed). One row per cart line of the batch.
+//         kitchen/bar ticket feed). One row per cart line of the batch.
+// GET  — loads the open tickets back as Orders-panel orders: rows are
+//         grouped per TableNo + TxnDate day (TableNo is the order's
+//         own number: T-07 / TA00023 / PU00001 / DL00001).
 // CostPrice + KOTBOT (K/B) are re-read from Tbl_MenuItems so the
 // ticket always carries authoritative menu-master values; the
 // client-sent values remain as fallback. Any failure rolls the
@@ -274,6 +277,167 @@ export async function POST(req: NextRequest) {
     console.error("HoldUps KOT write failed:", error);
     return NextResponse.json(
       { ok: false, error: "KOT write failed — nothing was sent. Please try again." },
+      { status: 500 },
+    );
+  }
+}
+
+/** OrderMode → service type shown in the Orders panel. */
+const SERVICE_BY_MODE: Record<string, string> = {
+  DI: "Dining",
+  TA: "Take Away",
+  DL: "Delivery",
+  PU: "Pick Up",
+};
+
+type HoldUpsLineDto = {
+  itemCode: string;
+  itemDes: string;
+  qty: number;
+  unitPrice: number;
+  itmCost: number;
+  kotBot: string;
+  openItm: string;
+  openItemDes: string;
+  setMenu: number;
+};
+
+type HoldUpsOrderDto = {
+  id: string;
+  reference: string;
+  serviceType: string;
+  time: string;
+  stewardId: string;
+  stewardName: string;
+  tableContext: string;
+  localPax: number;
+  foreignPax: number;
+  total: number;
+  items: number;
+  lines: HoldUpsLineDto[];
+};
+
+/**
+ * GET /api/pos/holdups — open tickets for the Orders panel.
+ * Rows are read newest-first; each (TableNo, TxnDate day) group becomes one
+ * order with its latest batch's time/steward/pax and all of its lines.
+ */
+export async function GET(req: NextRequest) {
+  try {
+    const token = req.cookies.get(SESSION_COOKIE)?.value;
+    const session = token ? await verifySessionValue(token) : null;
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Please log in to view orders." }, { status: 401 });
+    }
+
+    try {
+      await requireWebPermission(session, "pos:VIEW");
+    } catch (error) {
+      if (error instanceof AccessDeniedError) {
+        return NextResponse.json({ ok: false, error: "You do not have access to view orders." }, { status: 403 });
+      }
+      console.error("HoldUps authorization unavailable:", error);
+      return NextResponse.json({ ok: false, error: "Orders service is temporarily unavailable." }, { status: 503 });
+    }
+
+    if (!isDbConfigured()) {
+      return NextResponse.json({ ok: false, error: "Database not configured (DB_* env vars missing)." }, { status: 503 });
+    }
+
+    const pool = await getPool();
+    const locCode = await resolveLocCode(pool, String(session.userId ?? ""));
+
+    const result = await pool
+      .request()
+      .input("loc", sql.VarChar(10), locCode)
+      .query(
+        `SELECT TOP 10000
+           LTRIM(RTRIM(h.TableNo)) AS TableNo,
+           LTRIM(RTRIM(h.StewId)) AS StewId,
+           LTRIM(RTRIM(h.OrderMode)) AS OrderMode,
+           LTRIM(RTRIM(h.ItemCode)) AS ItemCode,
+           h.ItemDes AS ItemDes,
+           h.Qty AS Qty,
+           h.SalesPrice AS SalesPrice,
+           h.ItmCost AS ItmCost,
+           LTRIM(RTRIM(h.KOTBOT)) AS KOTBOT,
+           LTRIM(RTRIM(h.OpenItm)) AS OpenItm,
+           h.OpenItemDes AS OpenItemDes,
+           h.SetMenu AS SetMenu,
+           h.NOPax AS NOPax,
+           h.ForiPax AS ForiPax,
+           h.TxnDate AS TxnDate,
+           h.TxnTime AS TxnTime,
+           u.UserName AS StewardName
+         FROM dbo.Tbl_HoldUps h WITH (NOLOCK)
+         LEFT JOIN dbo.Tbl_UserDetails u WITH (NOLOCK)
+           ON LTRIM(RTRIM(u.UserId)) = LTRIM(RTRIM(h.StewId))
+         WHERE ISNULL(h.CANCEL, 0) = 0
+           AND (@loc = '' OR LTRIM(RTRIM(h.LocCode)) IN (@loc, ''))
+         ORDER BY h.TxnDate DESC, h.TxnTime DESC`,
+      );
+
+    const groups = new Map<string, HoldUpsOrderDto>();
+    for (const row of result.recordset) {
+      const txDate = row.TxnDate instanceof Date ? row.TxnDate : new Date(row.TxnDate);
+      if (Number.isNaN(txDate.getTime())) continue;
+      const tableNo = str(row.TableNo, 20).trim();
+      const dayKey = `${txDate.getFullYear()}-${String(txDate.getMonth() + 1).padStart(2, "0")}-${String(txDate.getDate()).padStart(2, "0")}`;
+      const key = `${tableNo || "notable"}::${dayKey}`;
+
+      const mode = str(row.OrderMode, 2).trim().toUpperCase();
+      const serviceType = SERVICE_BY_MODE[mode] ?? "Take Away";
+      const qty = Math.max(1, Math.floor(num(row.Qty, 1)));
+      const unitPrice = Math.max(0, num(row.SalesPrice, 0));
+      const itemCode = str(row.ItemCode, 10).trim();
+
+      let group = groups.get(key);
+      if (!group) {
+        // First row seen per group is the newest batch (DESC order) →
+        // its time / steward / pax mirror the session's last-save values.
+        const txTime = row.TxnTime instanceof Date ? row.TxnTime : txDate;
+        const nopax = Math.max(0, Math.floor(num(String(row.NOPax ?? "").trim(), 0)));
+        const foriPax = Math.max(0, Math.floor(num(row.ForiPax, 0)));
+        group = {
+          id: `holdup-${tableNo || "notable"}-${dayKey}`,
+          reference: tableNo,
+          serviceType,
+          time: txTime.toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" }),
+          stewardId: str(row.StewId, 10).trim(),
+          stewardName: str(row.StewardName, 50).trim(),
+          tableContext: serviceType === "Dining" ? tableNo : "",
+          localPax: serviceType === "Dining" ? Math.max(0, nopax - foriPax) : 0,
+          foreignPax: serviceType === "Dining" ? foriPax : 0,
+          total: 0,
+          items: 0,
+          lines: [],
+        };
+        groups.set(key, group);
+      }
+
+      const rawFlag = str(row.KOTBOT, 2).trim().toUpperCase();
+      group.lines.push({
+        itemCode,
+        itemDes: str(row.ItemDes, 100).trim() || itemCode,
+        qty,
+        unitPrice,
+        itmCost: Math.max(0, num(row.ItmCost, 0)),
+        kotBot: rawFlag === "B" ? "B" : "K",
+        openItm: str(row.OpenItm, 1).toUpperCase() === "Y" ? "Y" : "N",
+        openItemDes: str(row.OpenItemDes, 100).trim(),
+        setMenu: row.SetMenu ? 1 : 0,
+      });
+      group.total = Math.round((group.total + qty * unitPrice) * 100) / 100;
+      group.items += qty;
+    }
+
+    // Rows were pushed newest-first; restore oldest-first line order per order.
+    const orders = [...groups.values()].map((group) => ({ ...group, lines: group.lines.reverse() }));
+    return NextResponse.json({ ok: true, orders });
+  } catch (error) {
+    console.error("HoldUps order list failed:", error);
+    return NextResponse.json(
+      { ok: false, error: "Could not load orders from HoldUps." },
       { status: 500 },
     );
   }

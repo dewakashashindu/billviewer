@@ -338,6 +338,131 @@ const mergeTicketLines = (previous: CartLine[], additions: CartLine[]): CartLine
   return merged;
 };
 
+// ── Orders loaded from dbo.Tbl_HoldUps (GET /api/pos/holdups) ──────────────
+type HoldUpsOrderLineDto = {
+  itemCode: string;
+  itemDes: string;
+  qty: number;
+  unitPrice: number;
+  itmCost: number;
+  kotBot: string;
+  openItm: string;
+  openItemDes: string;
+  setMenu: number;
+};
+
+type HoldUpsOrderDto = {
+  id: string;
+  reference: string;
+  serviceType: string;
+  time: string;
+  stewardId: string;
+  stewardName: string;
+  tableContext: string;
+  localPax: number;
+  foreignPax: number;
+  total: number;
+  items: number;
+  lines: HoldUpsOrderLineDto[];
+};
+
+/** Fetch open tickets from HoldUps and map them into PosOrder cards. */
+async function fetchHoldUpsOrders(): Promise<PosOrder[]> {
+  try {
+    const response = await fetch("/api/pos/holdups");
+    if (!response.ok) return [];
+    const payload = await response.json();
+    if (!payload?.ok || !Array.isArray(payload.orders)) return [];
+    return (payload.orders as HoldUpsOrderDto[]).map((dto): PosOrder => {
+      const rawLines: CartLine[] = dto.lines.map((line, index) => ({
+        id: `${dto.id}-${index}`,
+        product: {
+          id: line.itemCode,
+          name: line.itemDes,
+          price: line.unitPrice,
+          cost: line.itmCost,
+          kotBot: line.kotBot,
+          category: "O",
+          levels: [],
+          description: "",
+          available: true,
+          fastMoving: false,
+          imageUrl: null,
+          listOrder: 0,
+          askForPrice: false,
+          setMenu: line.setMenu === 1,
+          comboItem: false,
+          comboTypeCode: "",
+        },
+        qty: line.qty,
+        unitPrice: line.unitPrice,
+        remark: "",
+        openItm: line.openItm === "Y" ? "Y" : undefined,
+        openItemDes: line.openItemDes || undefined,
+        isSetMenu: line.setMenu === 1 || undefined,
+        people: [],
+      }));
+      return {
+        id: dto.id,
+        reference: dto.reference,
+        serviceType: dto.serviceType as ServiceType,
+        time: dto.time,
+        steward: { id: dto.stewardId, name: dto.stewardName, picture: null },
+        lines: mergeTicketLines([], rawLines),
+        total: dto.total,
+        items: dto.items,
+        status: "Preparing",
+        tableContext: dto.tableContext,
+        localPax: dto.localPax,
+        foreignPax: dto.foreignPax,
+        paxNames: {},
+        capacityOverride: null,
+        customer: { ...EMPTY_CUSTOMER },
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * HoldUps is the source of truth for what is still open. In-session copies
+ * win by reference so customer/pax/steward details collected in this session
+ * survive the merge; anything the database no longer returns disappears.
+ */
+/** Day part of an order's identity: holdup ids end with YYYY-MM-DD; session orders are today's. */
+const holdUpsOrderDay = (order: PosOrder): string => {
+  const suffix = order.id.slice(-10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(suffix)) return suffix;
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+};
+
+function mergeHoldUpsOrders(current: PosOrder[], loaded: PosOrder[]): PosOrder[] {
+  if (!loaded.length) return current;
+  // Match per reference + day: the same TableNo (or TA/PU/DL number) can be
+  // open on different days, and mapping two loaded orders onto one session
+  // copy would duplicate React keys.
+  const byKey = new Map<string, PosOrder>();
+  for (const order of current) {
+    if (order.reference) {
+      const key = `${order.reference}::${holdUpsOrderDay(order)}`;
+      if (!byKey.has(key)) byKey.set(key, order);
+    }
+  }
+  return loaded.map((order) => byKey.get(`${order.reference}::${holdUpsOrderDay(order)}`) ?? order);
+}
+
+/** Highest numeric suffix of `PREFIX00001`-style references (e.g. PU, DL, TA). */
+const maxReferenceSequence = (orders: PosOrder[], prefix: string): number => {
+  let maximum = 0;
+  for (const order of orders) {
+    const match = order.reference.match(new RegExp(`^${prefix}(\\d{1,7})$`));
+    if (match) maximum = Math.max(maximum, Number(match[1]) || 0);
+  }
+  return maximum;
+};
+
 const comboDraftKey = (plate: number, comboTypeCode: string) => `${plate}::${comboTypeCode}`;
 
 const toggleRemarkSuggestion = (current: string, suggestion: string) => {
@@ -629,6 +754,12 @@ export default function PosWorkspace() {
   const [comboRmksDraft, setComboRmksDraft] = useState<Record<number, string>>({});
   const [panelsReversed, setPanelsReversed] = useState(false);
   const [paymentPanelsReversed, setPaymentPanelsReversed] = useState(false);
+  const [orderCardFullscreen, setOrderCardFullscreen] = useState(false);
+  const [paymentFullscreen, setPaymentFullscreen] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const regGripRef = useRef<HTMLDivElement | null>(null);
+  const ordersLayoutRef = useRef<HTMLDivElement | null>(null);
+  const ordGripRef = useRef<HTMLDivElement | null>(null);
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
   const [pendingServiceType, setPendingServiceType] = useState<ServiceType | null>(null);
   const serviceSwitchSnapshotRef = useRef<ServiceSwitchSnapshot | null>(null);
@@ -658,6 +789,8 @@ export default function PosWorkspace() {
   const [customer, setCustomer] = useState<CustomerDetails>(EMPTY_CUSTOMER);
   const [customerDraft, setCustomerDraft] = useState<CustomerDetails>(EMPTY_CUSTOMER);
   const [takeawaySequence, setTakeawaySequence] = useState(23);
+  const [pickupSequence, setPickupSequence] = useState(1);
+  const [deliverySequence, setDeliverySequence] = useState(1);
   const [orderIdSequence, setOrderIdSequence] = useState(1);
   const [orderStatus, setOrderStatus] = useState("New");
   const [activeSection, setActiveSection] = useState<PosSection>("registration");
@@ -1190,7 +1323,6 @@ export default function PosWorkspace() {
     return order.customer.phone.replace(/\D/g, "") === currentCustomerDigits;
   }), [currentCustomerDigits, editingOrderId, orders, selectedTable, serviceType]);
   const showSamplePreviousHistory = currentCustomerDigits.length >= 9 && currentCustomerDigits.endsWith("1234567");
-  const previousHistoryCount = previousOrders.length || (showSamplePreviousHistory ? SAMPLE_HISTORY.length : 0);
   const showPreviousOrderTab = isAddingMoreToExistingOrder && Boolean(editingOrderId);
   const visibleOrderPanelTab: OrderPanelTab = showPreviousOrderTab ? orderPanelTab : "current";
   const qrIndicatorStatus = qrOrdersLoading && qrOrders.length === 0
@@ -1199,18 +1331,162 @@ export default function PosWorkspace() {
       ? "Unavailable"
       : `${qrOrders.length} waiting`;
   const takeawayReference = `TA${String(takeawaySequence).padStart(5, "0")}`;
+  const pickupReference = `PU${String(pickupSequence).padStart(5, "0")}`;
+  const deliveryReference = `DL${String(deliverySequence).padStart(5, "0")}`;
   const currentReference = editingOrderId && editingReference
     ? editingReference
     : serviceType === "Dining"
       ? selectedTable.split(" · ")[0] || "Select table"
       : serviceType === "Take Away"
         ? takeawayReference
-        : customer.name || customerDraft.name || "Enter customer details";
+        : serviceType === "Pick Up"
+          ? pickupReference
+          : serviceType === "Delivery"
+            ? deliveryReference
+            : customer.name || customerDraft.name || "Enter customer details";
 
   const notify = (message: string) => {
     setToast(message);
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 2500);
+  };
+
+  // Pull open tickets from dbo.Tbl_HoldUps so the Orders panel survives a
+  // page reload and reflects KOTs sent from other devices. Fresh references
+  // always stay ahead of whatever already exists in the table.
+  const refreshOrdersFromHoldups = async () => {
+    try {
+      const loaded = await fetchHoldUpsOrders();
+      if (!loaded.length) return;
+      setOrders((current) => mergeHoldUpsOrders(current, loaded));
+      const maxPickup = maxReferenceSequence(loaded, "PU");
+      const maxDelivery = maxReferenceSequence(loaded, "DL");
+      const maxTakeaway = maxReferenceSequence(loaded, "TA");
+      if (maxPickup > 0) setPickupSequence((current) => Math.max(current, maxPickup + 1));
+      if (maxDelivery > 0) setDeliverySequence((current) => Math.max(current, maxDelivery + 1));
+      if (maxTakeaway > 0) setTakeawaySequence((current) => Math.max(current, maxTakeaway + 1));
+    } catch {
+      /* keep whatever the session already has */
+    }
+  };
+
+  useEffect(() => {
+    // Mount-time load: one async fetch of open HoldUps tickets (no sync state write).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshOrdersFromHoldups();
+  }, []);
+
+  // ── Drag-to-resize between the two panels of a split view ──────────────────
+  const beginPanelResize = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    container: HTMLElement | null,
+    grip: HTMLElement | null,
+    minWidth: number,
+    gapHalf: number,
+  ) => {
+    if (!container || window.innerWidth < minWidth) return;
+    event.preventDefault();
+    const apply = (clientX: number) => {
+      const rect = container.getBoundingClientRect();
+      if (!rect.width) return;
+      let percent = ((clientX - rect.left) / rect.width) * 100;
+      percent = Math.max(26, Math.min(74, percent));
+      container.style.gridTemplateColumns = `${percent.toFixed(2)}% minmax(0, 1fr)`;
+      // Grip rides the boundary: first column width + half the gap between panels.
+      if (grip) grip.style.left = `${Math.round((rect.width * percent) / 100 + gapHalf)}px`;
+    };
+    const onMove = (moveEvent: PointerEvent) => apply(moveEvent.clientX);
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("pos-resizing");
+    };
+    document.body.classList.add("pos-resizing");
+    apply(event.clientX);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  // Keep the registration grip pinned to the menu/order boundary. This only
+  // adjusts POSITION — visibility is CSS-controlled so the grip can never get
+  // stuck hidden by a stale measurement. A ResizeObserver re-runs it after any
+  // layout change (tab switches, panel swaps, window resizes, font loads).
+  useEffect(() => {
+    const container = workspaceRef.current;
+    const grip = regGripRef.current;
+    const menu = container?.querySelector<HTMLElement>(".pos-menu-panel");
+    if (!container || !grip || !menu) return;
+    let frame = 0;
+    const place = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const rect = container.getBoundingClientRect();
+        const menuRect = menu.getBoundingClientRect();
+        if (!rect.width || !menuRect.width) return;
+        const center = panelsReversed
+          ? menuRect.left - rect.left - 7
+          : menuRect.right - rect.left + 7;
+        grip.style.left = `${Math.round(center)}px`;
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(container);
+    observer.observe(menu);
+    const slow = window.setTimeout(place, 400);
+    const slower = window.setTimeout(place, 1200);
+    window.addEventListener("resize", place);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.clearTimeout(slow);
+      window.clearTimeout(slower);
+      window.removeEventListener("resize", place);
+    };
+  }, [panelsReversed]);
+
+  // Same for the Orders ⇄ Payment grip (shown/hidden by CSS via has-payment-selection).
+  useEffect(() => {
+    const container = ordersLayoutRef.current;
+    const grip = ordGripRef.current;
+    const ordersLeft = container?.querySelector<HTMLElement>(".pos-orders-left");
+    if (!container || !grip || !ordersLeft) return;
+    let frame = 0;
+    const place = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const rect = container.getBoundingClientRect();
+        const leftRect = ordersLeft.getBoundingClientRect();
+        if (!rect.width || !leftRect.width) return;
+        grip.style.left = `${Math.round(leftRect.right - rect.left)}px`;
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(container);
+    observer.observe(ordersLeft);
+    const slow = window.setTimeout(place, 400);
+    window.addEventListener("resize", place);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.clearTimeout(slow);
+      window.removeEventListener("resize", place);
+    };
+  }, [selectedPaymentOrder?.id, paymentPanelsReversed]);
+
+  const toggleOrderCardFullscreen = () => {
+    // Drop drag-set column sizes AND grip position so the CSS class rules win;
+    // the ResizeObserver re-pins the grip when the split comes back.
+    if (workspaceRef.current) workspaceRef.current.style.gridTemplateColumns = "";
+    regGripRef.current?.style.removeProperty("left");
+    setOrderCardFullscreen((current) => !current);
+  };
+
+  const togglePaymentFullscreen = () => {
+    if (ordersLayoutRef.current) ordersLayoutRef.current.style.gridTemplateColumns = "";
+    ordGripRef.current?.style.removeProperty("left");
+    setPaymentFullscreen((current) => !current);
   };
 
   const cancelServiceSwitch = () => {
@@ -2212,14 +2488,9 @@ export default function PosWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           serviceType,
-          // Dining → table number; Take Away → the take away number (the
-          // same `reference` shown in Orders); other modes → none for now.
-          tableNo:
-            serviceType === "Dining"
-              ? selectedTable.split(" · ")[0] ?? ""
-              : serviceType === "Take Away"
-                ? reference
-                : "",
+          // Dining → table number; every other mode → the order's own
+          // reference (TA00023 / PU00001 / DL00001), which is its TableNo.
+          tableNo: serviceType === "Dining" ? (selectedTable.split(" · ")[0] ?? "") : reference,
           stewardId: currentSteward?.id ?? steward,
           localPax: localPaxCount,
           foreignPax: foreignPaxCount,
@@ -2272,6 +2543,8 @@ export default function PosWorkspace() {
     if (!editingOrderId) {
       setOrderIdSequence((current) => current + 1);
       if (serviceType === "Take Away") setTakeawaySequence((current) => current + 1);
+      if (serviceType === "Pick Up") setPickupSequence((current) => current + 1);
+      if (serviceType === "Delivery") setDeliverySequence((current) => current + 1);
     }
 
     setOrderServiceFilter(serviceType);
@@ -2282,6 +2555,9 @@ export default function PosWorkspace() {
     notify(existingOrder
       ? `KOT / BOT batch recorded · ${currentTicketItemCount} new item${currentTicketItemCount === 1 ? "" : "s"} added to ${reference}; previous items were not resent. A clean New Order is ready.`
       : `KOT / BOT batch recorded · ${reference} added to Orders. A clean New Order is ready.`);
+    // Refresh the panel from HoldUps so the DB copy of this order replaces
+    // nothing (session copy wins) and other devices' tickets show up too.
+    void refreshOrdersFromHoldups();
   };
 
   const addMoreToOrder = (order: PosOrder) => {
@@ -2892,7 +3168,7 @@ export default function PosWorkspace() {
 
       {activeSection === "registration" ? (
       <section className="pos-registration-view" id="pos-registration-panel" role="tabpanel" aria-labelledby="pos-registration-tab">
-      <div className={`pos-workspace ${panelsReversed ? "is-reversed" : ""}`}>
+      <div ref={workspaceRef} className={`pos-workspace ${panelsReversed ? "is-reversed" : ""} ${orderCardFullscreen ? "is-order-fullscreen" : ""}`}>
         <section className="pos-menu-panel" aria-label="Menu items">
           <div className="pos-menu-top">
             <div className="pos-menu-title-row">
@@ -3082,9 +3358,16 @@ export default function PosWorkspace() {
               <button className="pos-notepad-pill" type="button" onClick={openNotepad} title="Open the full-screen Order Notepad">
                 <span aria-hidden="true">📝</span> Notepad
               </button>
-              {visibleOrderPanelTab === "current"
-                ? <span className={`pos-order-status ${orderStatus !== "New" ? "is-sent" : ""}`}>{orderStatus}</span>
-                : <span className="pos-order-status is-history">{editingSavedOrder ? `${editingSavedOrder.items} sent item${editingSavedOrder.items === 1 ? "" : "s"}` : previousHistoryCount ? `${previousHistoryCount} order${previousHistoryCount === 1 ? "" : "s"}` : "No history"}</span>}
+              <button
+                className={`pos-fs-button ${orderCardFullscreen ? "is-active" : ""}`}
+                type="button"
+                onClick={toggleOrderCardFullscreen}
+                aria-pressed={orderCardFullscreen}
+                title={orderCardFullscreen ? "Back to split view" : "Show New Order full screen"}
+                aria-label={orderCardFullscreen ? "Exit full screen" : "New Order full screen"}
+              >
+                {orderCardFullscreen ? "⇲" : "⛶"}
+              </button>
               <button className="pos-icon-button pos-order-close" type="button" onClick={() => setOrderPanelOpen(false)} aria-label="Close order panel">
                 <Icon name="close" size={16} />
               </button>
@@ -3276,6 +3559,15 @@ export default function PosWorkspace() {
           )}
         </aside>
 
+        <div
+          ref={regGripRef}
+          className="pos-panel-grip"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize menu and order panels"
+          title="Drag to resize panels"
+          onPointerDown={(event) => beginPanelResize(event, workspaceRef.current, regGripRef.current, 981, 7)}
+        />
       </div>
 
       <button className="pos-mobile-orderbar" type="button" onClick={() => setOrderPanelOpen((open) => !open)} aria-expanded={orderPanelOpen}>
@@ -3289,7 +3581,7 @@ export default function PosWorkspace() {
           <button type="button" role="tab" aria-selected={mobilePaymentView === "orders"} className={mobilePaymentView === "orders" ? "is-active" : ""} onClick={() => setMobilePaymentView("orders")}>Orders <b>{orders.length}</b></button>
           <button type="button" role="tab" aria-selected={mobilePaymentView === "payment"} className={mobilePaymentView === "payment" ? "is-active" : ""} onClick={() => setMobilePaymentView("payment")} disabled={!selectedPaymentOrder}>Payment{selectedPaymentOrder ? <b>{selectedPaymentOrder.reference}</b> : null}</button>
         </div>
-        <div className={`pos-orders-payment-layout ${selectedPaymentOrder ? "has-payment-selection" : "is-orders-fullscreen"} ${mobilePaymentView === "payment" ? "is-mobile-payment" : ""} ${paymentPanelsReversed ? "is-reversed" : ""}`}>
+        <div ref={ordersLayoutRef} className={`pos-orders-payment-layout ${selectedPaymentOrder ? "has-payment-selection" : "is-orders-fullscreen"} ${mobilePaymentView === "payment" ? "is-mobile-payment" : ""} ${paymentPanelsReversed ? "is-reversed" : ""} ${paymentFullscreen ? "is-payment-fullscreen" : ""}`}>
           <section className="pos-orders-left" aria-label="Orders by service mode">
             <header className="pos-orders-header">
               <div>
@@ -3381,6 +3673,16 @@ export default function PosWorkspace() {
                   </div>
                   <div className="pos-payment-head-actions">
                     <span className="pos-payment-due-chip">{selectedPaymentBalance > 0 ? `${money(selectedPaymentBalance)} due` : `${money(selectedPaymentNet)} ready`}</span>
+                    <button
+                      className={`pos-fs-button ${paymentFullscreen ? "is-active" : ""}`}
+                      type="button"
+                      onClick={togglePaymentFullscreen}
+                      aria-pressed={paymentFullscreen}
+                      title={paymentFullscreen ? "Back to split view" : "Show payment details full screen"}
+                      aria-label={paymentFullscreen ? "Exit full screen" : "Payment details full screen"}
+                    >
+                      {paymentFullscreen ? "⇲" : "⛶"}
+                    </button>
                     <button className="pos-payment-close" type="button" onClick={cancelSelectedPayment} aria-label="Close payment details"><Icon name="close" size={16} /></button>
                   </div>
                 </header>
@@ -3479,6 +3781,15 @@ export default function PosWorkspace() {
               </div>
             )}
           </aside>
+          <div
+            ref={ordGripRef}
+            className="pos-panel-grip pos-orders-grip"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize orders and payment panels"
+            title="Drag to resize panels"
+            onPointerDown={(event) => beginPanelResize(event, ordersLayoutRef.current, ordGripRef.current, 768, 0)}
+          />
         </div>
       </section>
       )}

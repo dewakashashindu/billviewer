@@ -180,14 +180,22 @@ export default function OrderNotepad({
   };
 
   const remarkPresetsFor = (row: NotepadRow): string[] => {
-    const term = row.remark.trim().toLocaleLowerCase();
-    // Show all loaded presets; if the user typed a search-like remark, filter.
-    // Selected presets stay visible so they can be toggled off.
-    const selected = row.remark.split(";").map((note) => note.trim().toLocaleLowerCase()).filter(Boolean);
-    const filtered = remarkSuggestions.filter(
-      (preset) => !term || preset.toLocaleLowerCase().includes(term) || selected.includes(preset.toLocaleLowerCase()),
+    // The remark is a "; "-joined list of notes. Only free text typed after the
+    // last note acts as a search term — a finished preset selection must NOT
+    // filter the list, otherwise only one predefined note could ever be added.
+    const segments = row.remark.split(";").map((note) => note.trim()).filter(Boolean);
+    const last = segments.length ? segments[segments.length - 1] : "";
+    const lastIsPreset = remarkSuggestions.some(
+      (preset) => preset.toLocaleLowerCase() === last.toLocaleLowerCase(),
     );
-    return filtered.slice(0, 30);
+    const term = lastIsPreset ? "" : last.toLocaleLowerCase();
+    const matching = term
+      ? remarkSuggestions.filter((preset) => preset.toLocaleLowerCase().includes(term))
+      : remarkSuggestions;
+    // Custom text that matches nothing → fall back to the full list so every
+    // preset stays addable (and earlier notes stay toggleable).
+    const source = term && matching.length === 0 ? remarkSuggestions : matching;
+    return source.slice(0, 30);
   };
 
   const isRemarkSelected = (row: NotepadRow, preset: string) =>
