@@ -1222,3 +1222,67 @@
   .pos-payment-pane .pos-payment-entry-card { grid-column:1; grid-row:3; min-height:380px; height:auto; }
   .pos-payment-pane .pos-payment-method-row { grid-template-columns:minmax(90px,.8fr) minmax(95px,.9fr) minmax(95px,1fr) 34px; }
 }
+
+/* Payment Details readability pass: clearer key amounts, tighter spacing, same behavior. */
+.pos-payment-pane .pos-payment-scroll { gap: 7px; padding: 8px; }
+.pos-payment-pane .pos-payment-section-heading { min-height: 40px; padding: 7px 11px; }
+.pos-payment-pane .pos-payment-section-heading > div > strong { font-size: 13px; }
+.pos-payment-pane .pos-payment-section-heading > div > small { font-size: 9px; }
+.pos-payment-pane .pos-payment-item-table th { padding: 7px 7px; font-size: 9px; }
+.pos-payment-pane .pos-payment-item-table td { padding: 7px 7px; font-size: 10px; }
+.pos-payment-pane .pos-payment-item-table td:first-child { font-size: 9px; }
+.pos-payment-pane .pos-payment-totals-strip { gap: 6px; padding: 7px 9px; }
+.pos-payment-pane .pos-payment-total-box { min-height: 54px; padding: 6px 9px; }
+.pos-payment-pane .pos-payment-total-box small { font-size: 9px; }
+.pos-payment-pane .pos-payment-total-box strong { margin-top: 2px; font-size: 17px; }
+.pos-payment-pane .pos-payment-total-box.is-net { border-color: #C7A77F; background: #F5E9D8; box-shadow: inset 0 0 0 1px #E8D2B6; }
+.pos-payment-pane .pos-payment-total-box.is-net strong { color: #563A22; }
+.pos-payment-pane .pos-payment-total-box.is-balance { border-color: #D2AE7B; background: #FFF6E8; box-shadow: inset 0 0 0 1px #F2E2C9; }
+.pos-payment-pane .pos-payment-total-box.is-balance small { color: #805521; }
+.pos-payment-pane .pos-payment-total-box.is-balance strong { color: #754A19; font-size: 18px; }
+.pos-payment-pane .pos-payment-total-box.is-change { border-color: #9FC5A8; background: #EAF5EC; }
+.pos-payment-pane .pos-payment-total-box.is-change strong { color: #28633B; }
+.pos-payment-pane .pos-payment-available { padding: 7px 10px; }
+.pos-payment-pane .pos-payment-available-heading { margin-bottom: 5px; }
+.pos-payment-pane .pos-payment-available-heading strong { font-size: 10px; }
+.pos-payment-pane .pos-payment-mode-strip { gap: 5px; }
+.pos-payment-pane .pos-payment-mode-strip button { min-height: 32px; padding-inline: 8px; font-size: 10px; }
+.pos-payment-pane .pos-payment-mode-strip button > span { width: 17px; height: 17px; font-size: 10px; }
+.pos-payment-pane .pos-payment-tender-label { padding: 7px 11px 4px; font-size: 9px; }
+.pos-payment-pane .pos-payment-tender-label small { font-size: 9px; }
+.pos-payment-pane .pos-payment-table-head { min-height: 26px; font-size: 9px; }
+.pos-payment-pane .pos-payment-method-list { padding: 5px 8px; }
+.pos-payment-pane .pos-payment-method-row { min-height: 44px; gap: 5px; margin-bottom: 4px; padding: 4px 6px; }
+.pos-payment-pane .pos-payment-method-name { min-height: 36px; gap: 6px; padding-inline: 6px; font-size: 11px; }
+.pos-payment-pane .pos-payment-method-name > span { width: 23px; height: 23px; flex-basis: 23px; font-size: 9px; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-amount-field { height: 37px; gap: 4px; padding-inline: 7px; background: #F8F1E7; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-amount-field > span { font-size: 9px; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-amount-input { width: 0; min-width: 0; height: 30px; flex: 1 1 auto; padding: 0; border: 0; outline: 0; background: transparent; color: #4F351F; font-size: 13px; font-weight: 900; text-align: right; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-remark-input { min-height: 37px; height: 37px; padding-inline: 7px; font-size: 10px; }
+.pos-payment-pane .pos-payment-method-row.is-active { border-color: #B68C5E; background: #F6EBDD; box-shadow: inset 4px 0 #775333; }
+.pos-payment-pane .pos-payment-method-row.is-active .pos-payment-method-name { color: #49321E; }
+.pos-payment-pane .pos-payment-method-remove { width: 30px; height: 30px; font-size: 18px; }
+.pos-payment-pane .pos-payment-entry-actions { gap: 6px; padding: 7px 9px; }
+.pos-payment-pane .pos-payment-entry-actions button { min-height: 36px; font-size: 10px; }
+.pos-payment-pane .pos-payment-entry-actions button.is-primary { border-color: #563A23; background: #563A23; color: #fff; }
+.pos-payment-pane .pos-payment-entry-actions button.is-primary:hover { background: #432D1C; }
+.pos-payment-pane .pos-payment-billtypes { gap: 5px; padding: 6px 8px; }
+.pos-payment-pane .pos-payment-billtypes button { min-height: 35px; font-size: 10px; }
+.pos-payment-pane .pos-payment-credit-toggle { gap: 5px; padding: 6px 8px 4px; }
+.pos-payment-pane .pos-payment-credit-toggle button,
+.pos-payment-pane .pos-payment-guest-type button { min-height: 30px; font-size: 9px; }
+.pos-payment-pane .pos-payment-credit-values { margin-inline: 8px; padding: 4px 2px; font-size: 9px; }
+.pos-payment-pane .pos-payment-guest-type { padding: 5px 8px 7px; }
+.pos-payment-pane .pos-payment-guest-type > span { margin-bottom: 3px; font-size: 9px; }
+.pos-payment-pane .pos-payment-summary-discount { min-height: 35px; margin: 5px 8px; padding: 4px 8px; font-size: 10px; }
+.pos-payment-pane .pos-payment-summary-discount input { height: 28px; font-size: 11px; }
+.pos-payment-pane .pos-payment-breakdown-toggle { min-height: 34px; margin: 5px 8px; font-size: 10px; }
+.pos-payment-pane .pos-payment-breakdown-toggle > small { font-size: 9px; }
+.pos-payment-pane .pos-payment-breakdown-details { margin-inline: 8px; }
+.pos-payment-pane .pos-payment-breakdown-totals > div { min-height: 21px; font-size: 9px; }
+.pos-payment-pane .pos-payment-breakdown-totals dd { font-size: 9px; }
+@media (max-width: 767px) {
+  .pos-payment-pane .pos-payment-total-box strong { font-size: 15px; }
+  .pos-payment-pane .pos-payment-total-box.is-balance strong { font-size: 16px; }
+  .pos-payment-pane .pos-payment-method-row { grid-template-columns: minmax(90px,.8fr) minmax(95px,.9fr) minmax(95px,1fr) 32px; }
+}
