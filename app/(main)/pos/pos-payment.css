@@ -835,3 +835,60 @@
   .pos-orders-left .pos-order-action { min-width: 0; width: 100%; min-height: 42px; padding-inline: 2px; font-size: 7.5px; }
   .pos-payment-scroll .pos-payment-method-list { align-content: start; }
 }
+
+/* Keep the two primary order actions visible and readable at narrow widths. */
+.pos-orders-left .pos-order-card-bottom { display: flex; min-width: 0; }
+.pos-orders-left .pos-order-card-actions { display: flex; width: 100%; min-width: 0; flex-wrap: nowrap; }
+.pos-orders-left .pos-order-action { display: inline-flex; flex: 1 1 0; min-width: 0; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; }
+.pos-orders-left .pos-order-action.is-add-more { border-color: #B99A77; background: #F8F0E6; color: #553A24; }
+.pos-orders-left .pos-order-action.is-pay { border-color: #4F6F91; background: #4F6F91; color: #fff; }
+.pos-orders-left .pos-order-action.is-add-more:hover { background: #F0E3D2; }
+.pos-orders-left .pos-order-action.is-pay:not(:disabled):hover { background: #3D5874; }
+@media (max-width: 520px) {
+  .pos-orders-left .pos-order-action { min-height: 40px; padding-inline: 5px; font-size: 8px; }
+}
+
+/* Always reserve room for visible Add More / Pay actions in compact order cards. */
+.pos-orders-left .pos-order-card { min-height: 148px; }
+.pos-orders-left .pos-order-card-main { flex: 1 1 auto; min-height: 0; }
+.pos-orders-left .pos-order-card-bottom { display: block; flex: 0 0 auto; visibility: visible; }
+.pos-orders-left .pos-order-card-actions { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); visibility: visible; }
+.pos-orders-left .pos-order-action { display: inline-flex; min-height: 40px; visibility: visible; opacity: 1; }
+
+/* Table/order identifier sits at the far right of the Payment Details heading. */
+.pos-payment-head-actions { gap: 8px; }
+.pos-payment-table-identifier-right { display: inline-flex; min-height: 36px; align-items: center; gap: 7px; margin: 0; padding: 4px 9px; border: 1px solid #DCC8AC; border-radius: 9px; background: #F8F1E7; white-space: nowrap; }
+.pos-payment-table-identifier-right > span { color: #8D7A67; font-size: 6.5px; font-weight: 900; letter-spacing: .07em; }
+.pos-payment-table-identifier-right > strong { color: #3F2D1D; font-size: 17px; font-weight: 950; line-height: 1; letter-spacing: 0; }
+@media (max-width: 767px) {
+  .pos-orders-left .pos-order-card { min-height: 144px; }
+  .pos-payment-head-actions { gap: 5px; }
+  .pos-payment-table-identifier-right { min-height: 31px; gap: 4px; padding: 3px 6px; }
+  .pos-payment-table-identifier-right > span { font-size: 5.5px; }
+  .pos-payment-table-identifier-right > strong { font-size: 14px; }
+  .pos-payment-due-chip { max-width: 95px; padding-inline: 5px; font-size: 6px; }
+}
+
+/* Compact action buttons: keep them visible without stretching across the card. */
+.pos-orders-left .pos-order-card-bottom { display: flex; justify-content: flex-end; padding: 6px 10px 8px; }
+.pos-orders-left .pos-order-card-actions { display: flex; width: auto; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.pos-orders-left .pos-order-action { flex: 0 0 auto; width: auto; min-width: 0; min-height: 35px; padding: 0 12px; font-size: 8.5px; }
+.pos-orders-left .pos-order-action.is-add-more { min-width: 112px; }
+.pos-orders-left .pos-order-action.is-pay { min-width: 82px; }
+@media (max-width: 767px) {
+  .pos-orders-left .pos-order-card-actions { width: 100%; flex-wrap: nowrap; }
+  .pos-orders-left .pos-order-action { flex: 1 1 0; min-width: 0; min-height: 38px; padding-inline: 6px; }
+}
+.pos-payment-table-identifier-right { appearance: none; -webkit-appearance: none; font-family: inherit; cursor: pointer; }
+.pos-payment-table-identifier-right:hover { border-color: #B8956C; background: #F1E5D5; }
+.pos-payment-table-identifier-right:focus-visible { outline: 2px solid #4F6F91; outline-offset: 2px; }
+
+/* Let compact order cards flow into as many columns as the resizable pane allows. */
+.pos-orders-payment-layout.has-payment-selection .pos-orders-left .pos-order-grid {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+@media (max-width: 767px) {
+  .pos-orders-payment-layout.has-payment-selection .pos-orders-left .pos-order-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+}

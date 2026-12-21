@@ -779,12 +779,16 @@ export default function PosWorkspace() {
   const [foreignPaxCount, setForeignPaxCount] = useState(0);
   const [paxDraft, setPaxDraft] = useState<PaxDraft>({ local: "1", foreign: "0" });
   const [paxNames, setPaxNames] = useState<Record<string, string>>({});
+  const [paxColors, setPaxColors] = useState<Record<string, number>>({});
   const [capacityOverride, setCapacityOverride] = useState<TableCapacityApproval | null>(null);
   const [pendingUndersizedTable, setPendingUndersizedTable] = useState<PendingUndersizedTable | null>(null);
   const [floorPaxKeypadTarget, setFloorPaxKeypadTarget] = useState<"local" | "foreign" | null>(null);
   const [floorPaxKeypadValue, setFloorPaxKeypadValue] = useState("");
-  const [paxNameTarget, setPaxNameTarget] = useState<string | null>(null);
-  const [paxNameDraft, setPaxNameDraft] = useState("");
+  const [paxManagerOpen, setPaxManagerOpen] = useState(false);
+  const [paxNameDrafts, setPaxNameDrafts] = useState<Record<string, string>>({});
+  const [paxColorDrafts, setPaxColorDrafts] = useState<Record<string, number | null>>({});
+  const [paxPhotoDrafts, setPaxPhotoDrafts] = useState<Record<string, string>>({});
+  const [paxPhotos, setPaxPhotos] = useState<Record<string, string>>({});
   const [diningSetupInProgress, setDiningSetupInProgress] = useState(false);
   const [selectedMapTable, setSelectedMapTable] = useState(1);
   const [tableStatusFilter, setTableStatusFilter] = useState<"all" | "available" | "occupied">("all");
@@ -1407,6 +1411,14 @@ export default function PosWorkspace() {
       return null;
     }
   }, [activeSection, calculationConfigReady, forwardConfig, forwardConfigMode, orderTotal, serviceType]);
+  const previousOrderCalculation = useMemo<ForwardCalculationResult | null>(() => {
+    if (!editingSavedOrder || !calculationConfigReady || !forwardConfig || forwardConfigMode !== serviceModeCode[editingSavedOrder.serviceType] || forwardConfig.itemWiseVatCalculation) return null;
+    try {
+      return calculateForwardTotal({ gross: editingSavedOrder.total }, forwardConfig);
+    } catch {
+      return null;
+    }
+  }, [editingSavedOrder, calculationConfigReady, forwardConfig, forwardConfigMode]);
   const currentCustomerDigits = customer.phone.replace(/\D/g, "");
   const previousOrders = useMemo(() => orders.filter((order) => {
     if (order.id === editingOrderId) return true;
@@ -1623,8 +1635,7 @@ export default function PosWorkspace() {
     setDiningSetupInProgress(false);
     setPendingUndersizedTable(null);
     setFloorPaxKeypadTarget(null);
-    setPaxNameTarget(null);
-    setPaxNameDraft("");
+    setPaxManagerOpen(false);
     setModal(null);
   };
 
@@ -1710,7 +1721,7 @@ export default function PosWorkspace() {
       if (event.key !== "Escape") return;
       if (optionsOpen) setOptionsOpen(false);
       else if (pendingUndersizedTable) setPendingUndersizedTable(null);
-      else if (paxNameTarget) { setPaxNameTarget(null); setPaxNameDraft(""); }
+      else if (paxManagerOpen) setPaxManagerOpen(false);
       else if (floorPaxKeypadTarget) { setFloorPaxKeypadTarget(null); setFloorPaxKeypadValue(""); }
       else if (modal === "quantity" || modal === "open-item" || modal === "set-menu") {
         setModal(null);
@@ -1727,7 +1738,7 @@ export default function PosWorkspace() {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [diningSetupInProgress, floorPaxKeypadTarget, modal, optionsOpen, paxNameTarget, pendingUndersizedTable]);
+  }, [diningSetupInProgress, floorPaxKeypadTarget, modal, optionsOpen, paxManagerOpen, pendingUndersizedTable]);
 
   useEffect(() => {
     if (!optionsOpen) {
@@ -1786,8 +1797,7 @@ export default function PosWorkspace() {
     setSelectedProduct(null);
     setEditingCartLineId(null);
     setDiningPersonDraft([]);
-    setPaxNameTarget(null);
-    setPaxNameDraft("");
+    setPaxManagerOpen(false);
     setRemarkPickerOpen(false);
     setRemarkSearch("");
   };
@@ -1930,7 +1940,7 @@ export default function PosWorkspace() {
   const addOneFromMenu = (product: Product) => {
     addProduct(product, 1);
     notify(`${product.name} added · Qty 1.`);
-  }; 
+  };
 
   const handleProductTap = (product: Product) => {
     if (product.askForPrice) {
@@ -2135,24 +2145,30 @@ export default function PosWorkspace() {
     setFloorPaxKeypadValue("");
   };
 
-  const openPaxNameEditor = (person: string) => {
-    setPaxNameTarget(person);
-    setPaxNameDraft(paxNames[person] ?? "");
+  const openPaxManager = () => {
+    setPaxNameDrafts({ ...paxNames });
+    setPaxColorDrafts(Object.fromEntries(diningPeople.map((person) => [person, paxColors[person] ?? null])));
+    setPaxPhotoDrafts({ ...paxPhotos });
+    setPaxManagerOpen(true);
   };
 
-  const savePaxName = () => {
-    if (!paxNameTarget) return;
-    const person = paxNameTarget;
-    const name = paxNameDraft.trim().slice(0, 24);
-    setPaxNames((current) => {
-      const nextNames = { ...current };
+  const savePaxManager = () => {
+    const nextNames: Record<string, string> = {};
+    const nextColors: Record<string, number> = {};
+    const nextPhotos: Record<string, string> = { ...paxPhotos };
+    diningPeople.forEach((person) => {
+      const name = (paxNameDrafts[person] ?? "").trim().slice(0, 24);
       if (name) nextNames[person] = name;
-      else delete nextNames[person];
-      return nextNames;
+      const hue = paxColorDrafts[person];
+      if (hue !== null && hue !== undefined) nextColors[person] = hue;
+      const photo = paxPhotoDrafts[person];
+      if (photo) nextPhotos[person] = photo;
     });
-    setPaxNameTarget(null);
-    setPaxNameDraft("");
-    notify(name ? `${person} renamed to ${name}.` : `${person} label restored.`);
+    setPaxNames(nextNames);
+    setPaxColors(nextColors);
+    setPaxPhotos(nextPhotos);
+    setPaxManagerOpen(false);
+    notify("Pax details saved.");
   };
 
   const applyTableSelection = (table: TableLayoutPoint, approval: TableCapacityApproval | null) => {
@@ -2519,10 +2535,11 @@ export default function PosWorkspace() {
     setLocalPaxCount(1);
     setForeignPaxCount(0);
     setPaxNames({});
+    setPaxColors({});
+    setPaxPhotos({});
     setCapacityOverride(null);
     setPendingUndersizedTable(null);
-    setPaxNameTarget(null);
-    setPaxNameDraft("");
+    setPaxManagerOpen(false);
     setFloorPaxKeypadTarget(null);
     setFloorPaxKeypadValue("");
     setPaxDraft({ local: "1", foreign: "0" });
@@ -3583,13 +3600,15 @@ export default function PosWorkspace() {
                           <strong>{cartLineName(line)}</strong>
                           <small>{line.isSetMenu ? `Set Menu · ${money(line.unitPrice)} per plate` : `${money(line.unitPrice)} each`}</small>
                           {line.openItm === "Y" && <small className="pos-cart-item-flag">Open Item</small>}
-                          {line.remark && <em>{line.remark}</em>}
-                          {line.comboSelections?.map((selection, index) => <small className="pos-cart-combo-detail" key={`${selection.plate}-${selection.comboTypeCode}-${selection.itemId}-${index}`}>Plate {selection.plate} · {selection.comboTypeName}: {selection.itemName} (+{money(selection.price)})</small>)}
-                          {line.comboRmks?.map((entry) => <em className="pos-cart-combo-remark" key={`plate-note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</em>)}
+                          {(line.remark || line.comboSelections?.length || line.comboRmks?.length) && <span className="pos-cart-tree-branch">
+                            {line.remark && <span className="pos-cart-tree-detail">{line.remark}</span>}
+                            {line.comboSelections?.map((selection, index) => <span className="pos-cart-tree-detail" key={`${selection.plate}-${selection.comboTypeCode}-${selection.itemId}-${index}`}>Plate {selection.plate} · {selection.comboTypeName}: {selection.itemName} (+{money(selection.price)})</span>)}
+                            {line.comboRmks?.map((entry) => <span className="pos-cart-tree-detail" key={`plate-note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</span>)}
+                          </span>}
                         </button>
                         {serviceType === "Dining" && line.people?.length ? (
-                          <div className="pos-cart-people" aria-label={`Assigned to ${line.people.map((person) => paxDisplayLabel(person, paxNames)).join(", ")}`}>
-                            {line.people.map((person) => <span className={`pos-cart-person-tag ${paxToneClass(person)}`} key={person}><strong>{person}</strong>{paxNames[person] && <small>{paxNames[person]}</small>}</span>)}
+                          <div className="pos-cart-people pos-cart-tree-branch" aria-label={`Assigned to ${line.people.map((person) => paxDisplayLabel(person, paxNames)).join(", ")}`}>
+                            {line.people.map((person) => <span className={`pos-cart-person-tag ${paxToneClass(person)}`} style={paxColors[person] === undefined ? { backgroundColor: "#F3F1ED", borderColor: "#D9D3CA", color: "#60594F" } : { backgroundColor: `hsl(${paxColors[person]} 75% 95%)`, borderColor: `hsl(${paxColors[person]} 45% 76%)`, color: `hsl(${paxColors[person]} 45% 30%)` }} key={person}><strong>{person}</strong>{paxNames[person] && <small>{paxNames[person]}</small>}</span>)}
                           </div>
                         ) : null}
                         {openCartActionsLineId === line.id && (
@@ -3616,7 +3635,8 @@ export default function PosWorkspace() {
 
             <div className="pos-order-summary pos-order-summary-compact">
               <div className="pos-count-row"><span>Items</span><strong>{totalItems}</strong></div>
-              <div className="pos-total-row"><span>Net Total</span><strong>{registrationCalculation ? money(registrationCalculation.netTotal) : "—"}</strong></div>
+              <div className="pos-total-row"><span>{isAddingMoreToExistingOrder ? "New Order Net Total" : "Net Total"}</span><strong>{registrationCalculation ? money(registrationCalculation.netTotal) : "—"}</strong></div>
+              {isAddingMoreToExistingOrder && <div className="pos-new-batch-total"><span>Total price · new items only</span><strong>{registrationCalculation ? money(registrationCalculation.netTotal) : "—"}</strong></div>}
             </div>
           </div>
           ) : (
@@ -3628,7 +3648,7 @@ export default function PosWorkspace() {
                       <div><strong>{editingSavedOrder.reference}</strong><small>{editingSavedOrder.serviceType} · {editingSavedOrder.time}</small></div>
                       <div className="pos-previous-order-summary">
                         <span className={`pos-order-status pos-previous-status is-${editingSavedOrder.status.toLocaleLowerCase()}`}>{editingSavedOrder.status}</span>
-                        <b>{money(editingSavedOrder.total)}</b>
+                        <span className="pos-previous-net-label">Previous Order Net Total</span><b>{previousOrderCalculation ? money(previousOrderCalculation.netTotal) : "—"}</b>
                       </div>
                     </header>
                     {editingSavedOrder.tableContext && <p className="pos-previous-order-context">{editingSavedOrder.tableContext}</p>}
@@ -3636,7 +3656,7 @@ export default function PosWorkspace() {
                       {editingSavedOrder.lines.map((line) => (
                         <div className="pos-previous-order-line" key={line.id}>
                           <span>{line.qty}×</span>
-                          <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.map((person) => paxDisplayLabel(person, editingSavedOrder.paxNames)).join(" · ")}</small> : null}</div>
+                          <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{(line.remark || line.comboSelections?.length || line.comboRmks?.length || line.people?.length) ? <span className="pos-previous-tree-branch">{line.remark && <small>{line.remark}</small>}{line.comboSelections?.map((entry, index) => <small key={`${entry.plate}-${entry.itemId}-${index}`}>Plate {entry.plate} · {entry.itemName}</small>)}{line.comboRmks?.map((entry) => <small key={`note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</small>)}{line.people?.length ? <small>{line.people.map((person) => paxDisplayLabel(person, editingSavedOrder.paxNames)).join(" · ")}</small> : null}</span> : null}</div>
                           <b>{money(cartLineAmount(line))}</b>
                           <button className="pos-previous-add-button" type="button" onClick={() => addPreviousOrderLineToNewOrder(line)} aria-label={`Add one ${cartLineName(line)} to New Order`} title="Add one to New Order">＋</button>
                         </div>
@@ -3661,7 +3681,7 @@ export default function PosWorkspace() {
                         {order.lines.map((line) => (
                           <div className="pos-previous-order-line" key={line.id}>
                             <span>{line.qty}×</span>
-                            <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.map((person) => paxDisplayLabel(person, order.paxNames)).join(" · ")}</small> : null}</div>
+                            <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{(line.remark || line.comboSelections?.length || line.comboRmks?.length || line.people?.length) ? <span className="pos-previous-tree-branch">{line.remark && <small>{line.remark}</small>}{line.comboSelections?.map((entry, index) => <small key={`${entry.plate}-${entry.itemId}-${index}`}>Plate {entry.plate} · {entry.itemName}</small>)}{line.comboRmks?.map((entry) => <small key={`note-${entry.plate}`}>Plate {entry.plate} note: {entry.remark}</small>)}{line.people?.length ? <small>{line.people.map((person) => paxDisplayLabel(person, order.paxNames)).join(" · ")}</small> : null}</span> : null}</div>
                             <b>{money(cartLineAmount(line))}</b>
                             <button className="pos-previous-add-button" type="button" onClick={() => addPreviousOrderLineToNewOrder(line)} aria-label={`Add one ${cartLineName(line)} to New Order`} title="Add one to New Order">＋</button>
                           </div>
@@ -3807,13 +3827,19 @@ export default function PosWorkspace() {
                   <div className="pos-payment-heading-copy">
                     <span className="pos-orders-eyebrow">SETTLEMENT · {selectedPaymentOrder.serviceType.toLocaleUpperCase()}</span>
                     <h2>Payment Details</h2>
-                    <div className="pos-payment-table-identifier">
-                      <span>{selectedPaymentOrder.serviceType === "Dining" ? "TABLE NUMBER" : "ORDER NUMBER"}</span>
-                      <strong>{selectedPaymentOrder.serviceType === "Dining" ? selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference : selectedPaymentOrder.reference}</strong>
-                    </div>
                     <p>{selectedPaymentOrder.time} · {selectedPaymentOrder.items} items</p>
                   </div>
                   <div className="pos-payment-head-actions">
+                    <button
+                      className="pos-payment-table-identifier pos-payment-table-identifier-right"
+                      type="button"
+                      onClick={togglePaymentFullscreen}
+                      aria-label="Toggle Payment Details full screen"
+                      title={paymentFullscreen ? "Exit Payment Details full screen" : "Show Payment Details full screen"}
+                    >
+                      <span>{selectedPaymentOrder.serviceType === "Dining" ? "TABLE NO." : "ORDER NO."}</span>
+                      <strong>{selectedPaymentOrder.serviceType === "Dining" ? selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference : selectedPaymentOrder.reference}</strong>
+                    </button>
                     <span className="pos-payment-due-chip">{selectedPaymentBalance > 0 ? `${money(selectedPaymentBalance)} due` : `${money(selectedPaymentNet)} ready`}</span>
                     <button
                       className={`pos-fs-button ${paymentFullscreen ? "is-active" : ""}`}
@@ -4321,14 +4347,15 @@ export default function PosWorkspace() {
               {serviceType === "Dining" && selectedTable ? (
                 <section className="pos-dining-person-picker" aria-label="Assign item to diners">
                   <header>
-                    <div><strong>Assign to pax</strong><small>P1, P2, etc. follow the party count. Rename is optional.</small></div>
-                    <span>{selectedDiningCapacity} seat{selectedDiningCapacity === 1 ? "" : "s"}</span>
+                    <div><strong>Assign to pax</strong><small>P1, P2, etc. follow the party count. Details are optional.</small></div>
+                    <div className="pos-pax-header-actions"><span>{selectedDiningCapacity} seat{selectedDiningCapacity === 1 ? "" : "s"}</span><button type="button" className="pos-manage-pax-button" onClick={openPaxManager}>Manage pax</button></div>
                   </header>
                   <div className="pos-dining-person-options">
                     {diningPeople.map((person) => (
                       <div className="pos-dining-person-option" key={person}>
                         <button
                           className={`pos-dining-person-choice ${paxToneClass(person)} ${diningPersonDraft.includes(person) ? "is-selected" : ""}`}
+                          style={paxColors[person] === undefined ? { backgroundColor: "#F3F1ED", borderColor: "#D9D3CA", color: "#60594F" } : { backgroundColor: `hsl(${paxColors[person]} 75% 95%)`, borderColor: `hsl(${paxColors[person]} 45% 76%)`, color: `hsl(${paxColors[person]} 45% 30%)` }}
                           type="button"
                           aria-pressed={diningPersonDraft.includes(person)}
                           title={paxDisplayLabel(person, paxNames)}
@@ -4337,7 +4364,6 @@ export default function PosWorkspace() {
                           <strong>{person}</strong>
                           {paxNames[person] && <small>{paxNames[person]}</small>}
                         </button>
-                        <button className={`pos-dining-person-rename ${paxToneClass(person)}`} type="button" aria-label={`Rename ${person}${paxNames[person] ? `, ${paxNames[person]}` : ""}`} title={`Rename ${person}`} onClick={() => openPaxNameEditor(person)}>✎</button>
                       </div>
                     ))}
                     {!diningPeople.length && <span className="pos-dining-person-empty">Set the guest count to show pax labels.</span>}
@@ -4367,12 +4393,26 @@ export default function PosWorkspace() {
             </aside>
             {renderRemarkPickerPanel("pos-quantity-remark-picker-panel")}
           </div>
-          {paxNameTarget && (
-            <div className="pos-pax-rename-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) { setPaxNameTarget(null); setPaxNameDraft(""); } }}>
-              <section className="pos-pax-rename-dialog" role="dialog" aria-modal="true" aria-labelledby="pos-pax-rename-title">
-                <header><h3 id="pos-pax-rename-title">Rename {paxNameTarget}</h3><p>Optional label for this pax. Leave blank to restore {paxNameTarget}.</p></header>
-                <label className="pos-field"><span>Guest name</span><input autoComplete="off" maxLength={24} value={paxNameDraft} onChange={(event) => setPaxNameDraft(event.target.value)} placeholder={`Name for ${paxNameTarget}`} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); savePaxName(); } }} /></label>
-                <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => { setPaxNameTarget(null); setPaxNameDraft(""); }}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={savePaxName}>Save name</button></div>
+          {paxManagerOpen && (
+            <div className="pos-pax-rename-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setPaxManagerOpen(false); }}>
+              <section className="pos-pax-manager-dialog" role="dialog" aria-modal="true" aria-labelledby="pos-pax-manager-title">
+                <header><div><h3 id="pos-pax-manager-title">Manage pax</h3><p>Names, colors, and photos are optional. Colors start unset.</p></div><button className="pos-pax-manager-close" type="button" aria-label="Close" onClick={() => setPaxManagerOpen(false)}>×</button></header>
+                <div className="pos-pax-manager-rows">
+                  {diningPeople.map((person) => (
+                    <div className="pos-pax-manager-row" key={person}>
+                      <strong className="pos-pax-manager-label">{person}</strong>
+                      <label className="pos-pax-manager-name"><span className="pos-sr-only">Optional name for {person}</span><input maxLength={24} value={paxNameDrafts[person] ?? ""} onChange={(event) => setPaxNameDrafts((current) => ({ ...current, [person]: event.target.value }))} placeholder="Optional name" /></label>
+                      <label className="pos-pax-color-picker"><span>Color <small>{paxColorDrafts[person] == null ? "Not set" : `Hue ${paxColorDrafts[person]}°`}</small></span><input aria-label={`Choose color for ${person}`} type="range" min="0" max="359" step="1" value={paxColorDrafts[person] ?? 180} onChange={(event) => setPaxColorDrafts((current) => ({ ...current, [person]: Number(event.target.value) }))} /></label>
+                      <button className="pos-pax-color-clear" type="button" onClick={() => setPaxColorDrafts((current) => ({ ...current, [person]: null }))} disabled={paxColorDrafts[person] == null}>Clear</button>
+                      <div className="pos-pax-photo-control">
+                        {paxPhotoDrafts[person] && <Image src={paxPhotoDrafts[person]} alt={`${person} preview`} width={32} height={32} unoptimized />}
+                        <label className="pos-pax-camera-button" title={`Take or choose photo for ${person}`} aria-label={`Take or choose photo for ${person}`}><span aria-hidden="true">📷</span><input type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => { if (typeof reader.result === "string") setPaxPhotoDrafts((current) => ({ ...current, [person]: reader.result as string })); }; reader.readAsDataURL(file); }} /></label>
+                      </div>
+                    </div>
+                  ))}
+                  {!diningPeople.length && <p className="pos-pax-manager-empty">Set the guest count to show P1, P2, etc.</p>}
+                </div>
+                <footer><button className="pos-button" type="button" onClick={() => setPaxManagerOpen(false)}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={savePaxManager}>Save pax details</button></footer>
               </section>
             </div>
           )}
