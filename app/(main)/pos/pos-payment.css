@@ -799,3 +799,39 @@
   .pos-orders-payment-layout.has-payment-selection.is-payment-fullscreen .pos-orders-left { display: none; }
   .pos-orders-payment-layout.has-payment-selection.is-payment-fullscreen .pos-orders-grip { display: none; }
 }
+
+/* Keep every order card and both action buttons inside the split Orders column. */
+.pos-orders-payment-layout.has-payment-selection .pos-orders-left .pos-order-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pos-orders-left .pos-order-card,
+.pos-orders-left .pos-order-card-main,
+.pos-orders-left .pos-order-card-bottom,
+.pos-orders-left .pos-order-card-actions { min-width: 0; }
+.pos-orders-left .pos-order-card-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pos-orders-left .pos-order-action { min-width: 0; width: 100%; padding-inline: 4px; white-space: nowrap; }
+
+/* The selected table/order identifier is a clear visual anchor in Payment Details. */
+.pos-payment-header { min-height: 82px; }
+.pos-payment-heading-copy h2 { margin-top: 1px; }
+.pos-payment-table-identifier { display: flex; align-items: baseline; gap: 9px; margin-top: 4px; }
+.pos-payment-table-identifier > span { color: #8D7A67; font-size: 8px; font-weight: 900; letter-spacing: .1em; }
+.pos-payment-table-identifier > strong { color: #3F2D1D; font-size: 27px; font-weight: 950; line-height: 1; letter-spacing: -.02em; }
+.pos-payment-heading-copy p { margin-top: 5px; }
+
+/* Payment rows start directly below the controls; they do not stretch apart vertically. */
+.pos-payment-scroll .pos-payment-method-list {
+  flex: 0 0 auto;
+  align-content: start;
+  gap: 6px;
+  padding-top: 7px;
+}
+.pos-payment-entry-card { align-self: start; }
+.pos-payment-entry-actions { margin-top: auto; }
+@media (max-width: 767px) {
+  .pos-payment-header { min-height: 78px; }
+  .pos-payment-table-identifier > strong { font-size: 23px; }
+  .pos-orders-left .pos-order-card-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .pos-orders-left .pos-order-action { min-width: 0; width: 100%; min-height: 42px; padding-inline: 2px; font-size: 7.5px; }
+  .pos-payment-scroll .pos-payment-method-list { align-content: start; }
+}

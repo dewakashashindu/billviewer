@@ -33,7 +33,7 @@ export type ForwardCalculationResult = {
   netTotal: number;
 };
 
-const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+const roundMoney = (value: number) => Math.round(Number((value * 100).toPrecision(15))) / 100;
 
 /**
  * Forward calculation as documented in Forward_Calculation_Note.txt.

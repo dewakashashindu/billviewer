@@ -303,6 +303,12 @@ const cartLineMergeKey = (line: CartLine) => JSON.stringify([
 const regularCartLineId = (productId: string, remark: string, people: string[] = []) =>
   `${productId}::${remark.trim().toLocaleLowerCase() || "no-remark"}${people.length ? `::${people.slice().sort().join("-")}` : ""}`;
 
+const previousOrderLineMergeKey = (line: CartLine) => JSON.stringify([
+  cartLineMergeKey(line),
+  line.openItm === "Y",
+  (line.openItemDes ?? "").trim().toLocaleLowerCase(),
+]);
+
 const sentLineMergeKey = (line: CartLine): string | null =>
   line.openItm === "Y" ? null : cartLineMergeKey(line);
 
@@ -1897,10 +1903,34 @@ export default function PosWorkspace() {
     setOrderStatus("New");
   };
 
+  const addPreviousOrderLineToNewOrder = (sourceLine: CartLine) => {
+    const lineToAdd = cloneCartLine(sourceLine);
+    const mergeKey = previousOrderLineMergeKey(lineToAdd);
+    const newLineId = `${sourceLine.product.id}::previous-${++cartLineSequence.current}`;
+    const existing = cart.find((line) => previousOrderLineMergeKey(line) === mergeKey);
+    const selectedId = existing?.id ?? newLineId;
+    lineToAdd.id = newLineId;
+    lineToAdd.qty = 1;
+    setCart((current) => {
+      const currentMatch = current.find((line) => previousOrderLineMergeKey(line) === mergeKey);
+      if (currentMatch) {
+        return current.map((line) => line.id === currentMatch.id ? { ...line, qty: line.qty + 1 } : line);
+      }
+      return [...current, lineToAdd];
+    });
+    setSelectedLineId(selectedId);
+    setEditingCartLineId(null);
+    setOpenCartActionsLineId(null);
+    setOrderStatus("New");
+    if (editingOrderId) setIsAddingMoreToExistingOrder(true);
+    setOrderPanelTab("current");
+    notify(`${cartLineName(sourceLine)} added to New Order · Qty +1.`);
+  };
+
   const addOneFromMenu = (product: Product) => {
     addProduct(product, 1);
     notify(`${product.name} added · Qty 1.`);
-  };
+  }; 
 
   const handleProductTap = (product: Product) => {
     if (product.askForPrice) {
@@ -3584,25 +3614,8 @@ export default function PosWorkspace() {
               </table>
             </div>
 
-            <div className="pos-order-summary">
+            <div className="pos-order-summary pos-order-summary-compact">
               <div className="pos-count-row"><span>Items</span><strong>{totalItems}</strong></div>
-              {registrationCalculation ? (
-                <div className="pos-forward-breakdown" aria-label="Forward calculation preview">
-                  <div><span>Gross</span><b>{money(registrationCalculation.gross)}</b></div>
-                  <div><span>Discount</span><b>−{money(registrationCalculation.discount)}</b></div>
-                  <div><span>Gross After Discount</span><b>{money(registrationCalculation.grossAfterDiscount)}</b></div>
-                  <div><span>Service Charge</span><b>{money(registrationCalculation.serviceCharge)}</b></div>
-                  <div><span>TDL</span><b>{money(registrationCalculation.tdl)}</b></div>
-                  <div><span>{registrationCalculation.otherVatName}</span><b>{money(registrationCalculation.otherVat)}</b></div>
-                  <div><span>VAT</span><b>{money(registrationCalculation.vat)}</b></div>
-                  <div><span>Delivery Charge</span><b>{money(registrationCalculation.deliveryCharge)}</b></div>
-                </div>
-              ) : (
-                <div className="pos-forward-calculation-message" role="status">
-                  <span>{calculationUnavailableReason || "Loading current tax settings…"}</span>
-                  {!forwardConfigLoading && (!calculationConfigReady || forwardConfigError) && <button type="button" className="pos-forward-retry" onClick={() => setForwardConfigReload((value) => value + 1)}>Retry</button>}
-                </div>
-              )}
               <div className="pos-total-row"><span>Net Total</span><strong>{registrationCalculation ? money(registrationCalculation.netTotal) : "—"}</strong></div>
             </div>
           </div>
@@ -3621,14 +3634,15 @@ export default function PosWorkspace() {
                     {editingSavedOrder.tableContext && <p className="pos-previous-order-context">{editingSavedOrder.tableContext}</p>}
                     <div className="pos-previous-order-lines">
                       {editingSavedOrder.lines.map((line) => (
-                        <div key={line.id}>
+                        <div className="pos-previous-order-line" key={line.id}>
                           <span>{line.qty}×</span>
                           <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.map((person) => paxDisplayLabel(person, editingSavedOrder.paxNames)).join(" · ")}</small> : null}</div>
                           <b>{money(cartLineAmount(line))}</b>
+                          <button className="pos-previous-add-button" type="button" onClick={() => addPreviousOrderLineToNewOrder(line)} aria-label={`Add one ${cartLineName(line)} to New Order`} title="Add one to New Order">＋</button>
                         </div>
                       ))}
                     </div>
-                    <footer>Previously sent lines · read only. The next KOT / BOT uses New Order items only.</footer>
+                    <footer>Previously sent items stay unchanged. Tap + to copy one unit into New Order.</footer>
                   </article>
                 </div>
               ) : previousOrders.length ? (
@@ -3645,10 +3659,11 @@ export default function PosWorkspace() {
                       {order.tableContext && <p className="pos-previous-order-context">{order.tableContext}</p>}
                       <div className="pos-previous-order-lines">
                         {order.lines.map((line) => (
-                          <div key={line.id}>
+                          <div className="pos-previous-order-line" key={line.id}>
                             <span>{line.qty}×</span>
                             <div className="pos-previous-line-details"><strong>{cartLineName(line)}</strong>{line.people?.length ? <small>For {line.people.map((person) => paxDisplayLabel(person, order.paxNames)).join(" · ")}</small> : null}</div>
                             <b>{money(cartLineAmount(line))}</b>
+                            <button className="pos-previous-add-button" type="button" onClick={() => addPreviousOrderLineToNewOrder(line)} aria-label={`Add one ${cartLineName(line)} to New Order`} title="Add one to New Order">＋</button>
                           </div>
                         ))}
                       </div>
@@ -3792,7 +3807,11 @@ export default function PosWorkspace() {
                   <div className="pos-payment-heading-copy">
                     <span className="pos-orders-eyebrow">SETTLEMENT · {selectedPaymentOrder.serviceType.toLocaleUpperCase()}</span>
                     <h2>Payment Details</h2>
-                    <p>{selectedPaymentOrder.reference} · {selectedPaymentOrder.time} · {selectedPaymentOrder.items} items</p>
+                    <div className="pos-payment-table-identifier">
+                      <span>{selectedPaymentOrder.serviceType === "Dining" ? "TABLE NUMBER" : "ORDER NUMBER"}</span>
+                      <strong>{selectedPaymentOrder.serviceType === "Dining" ? selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference : selectedPaymentOrder.reference}</strong>
+                    </div>
+                    <p>{selectedPaymentOrder.time} · {selectedPaymentOrder.items} items</p>
                   </div>
                   <div className="pos-payment-head-actions">
                     <span className="pos-payment-due-chip">{selectedPaymentBalance > 0 ? `${money(selectedPaymentBalance)} due` : `${money(selectedPaymentNet)} ready`}</span>
