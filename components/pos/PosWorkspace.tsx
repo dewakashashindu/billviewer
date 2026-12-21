@@ -822,6 +822,7 @@ export default function PosWorkspace() {
   const [paymentModeOptions, setPaymentModeOptions] = useState<PaymentModeOption[]>([]);
   const [paymentModesStatus, setPaymentModesStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [paymentDiscounts, setPaymentDiscounts] = useState<Record<string, number>>({});
+  const [paymentBreakdownExpanded, setPaymentBreakdownExpanded] = useState(false);
   const [paymentDeliveryCharges, setPaymentDeliveryCharges] = useState<Record<string, number>>({});
   const [forwardConfig, setForwardConfig] = useState<ForwardCalculationConfig | null>(null);
   const [forwardConfigMode, setForwardConfigMode] = useState<string>("");
@@ -2750,6 +2751,7 @@ export default function PosWorkspace() {
 
   const openPaymentForOrder = (order: PosOrder) => {
     if (settledOrderIds.has(order.id)) return;
+    setPaymentBreakdownExpanded(false);
     setPaymentOrderId(order.id);
     const initialRows = paymentMethodRowsByOrder[order.id]
       ?? paymentModeCatalog.filter((mode) => mode.defLoad).map((mode) => mode.code);
@@ -3872,7 +3874,12 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Details</strong><small>Tap an amount to enter payment. Choose a mode above to add it below; remove any row to return it.</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Select a mode and enter the amount to pay</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-totals-strip" aria-label="Payment totals">
+                        <div className="pos-payment-total-box is-net"><small>Net total</small><strong>{selectedPaymentBillType === "Complimentary" ? money(0) : paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</strong></div>
+                        <div className="pos-payment-total-box"><small>Paid amount</small><strong>{money(selectedPaymentPaid)}</strong></div>
+                        <div className={`pos-payment-total-box ${selectedPaymentChange > 0 ? "is-change" : "is-balance"}`}><small>{selectedPaymentChange > 0 ? "Change due" : "Balance due"}</small><strong>{paymentCalculationReady ? money(selectedPaymentChange > 0 ? selectedPaymentChange : selectedPaymentBalance) : "—"}</strong></div>
+                      </div>
                       <div className="pos-payment-available" aria-label="Available payment modes">
                         <div className="pos-payment-available-heading"><strong>Available payment modes</strong><small>{availablePaymentModes.length} available · scroll sideways</small></div>
                         {availablePaymentModes.length > 0 ? (
@@ -3883,6 +3890,7 @@ export default function PosWorkspace() {
                           <p className="pos-payment-no-modes">{paymentModesStatus === "loading" ? "Loading available modes…" : paymentModesStatus === "unavailable" ? "Payment modes could not be loaded." : "All available payment modes are already listed."}</p>
                         )}
                       </div>
+                      <div className="pos-payment-tender-label"><span>Active tenders</span><small>{selectedPaymentModes.length} payment method{selectedPaymentModes.length === 1 ? "" : "s"}</small></div>
                       <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span><span aria-label="Remove payment row">×</span></div>
                       <div className="pos-payment-method-list">
                         {selectedPaymentModes.map((mode) => {
@@ -3910,40 +3918,53 @@ export default function PosWorkspace() {
                       <div className="pos-payment-billtypes" role="group" aria-label="Bill type">
                         {(["Standard", "Cost", "Complimentary"] as const).map((type) => <button type="button" key={type} className={selectedPaymentBillType === type ? "is-active" : ""} aria-pressed={selectedPaymentBillType === type} onClick={() => setPaymentBillTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}><span aria-hidden="true">{type === "Standard" ? "⌂" : type === "Cost" ? "▤" : "◇"}</span>{type}</button>)}
                       </div>
-                      <label className="pos-payment-discount"><span>Discount</span><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentDiscount} onClick={() => openPaymentKeypad({ kind: "discount" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount" }); } }} aria-haspopup="dialog" aria-label="Discount amount · open touch keypad" title="Tap to enter a discount with the touch keypad" /></span></label>
-                      {selectedPaymentOrder.serviceType === "Delivery" && (
-                        <label className="pos-payment-discount"><span>Delivery Charge</span><span>Rs. <input type="number" min="0" step="0.01" inputMode="decimal" value={selectedPaymentDeliveryCharge} onChange={(event) => updatePaymentDeliveryCharge(Number(event.target.value))} aria-label="Delivery charge amount" /></span></label>
-                      )}
-                      {calculationUnavailableReason && selectedPaymentBillType !== "Complimentary" && (
-                        <div className="pos-forward-calculation-message" role="alert">
-                          <span>{calculationUnavailableReason}</span>
-                          {!forwardConfigLoading && (!calculationConfigReady || forwardConfigError) && <button type="button" className="pos-forward-retry" onClick={() => setForwardConfigReload((value) => value + 1)}>Retry</button>}
-                        </div>
-                      )}
-                      <dl className="pos-payment-totals">
-                        <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
-                        <div><dt>Gross After Dis</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
-                        <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
-                        <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
-                        <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
-                        <div><dt>{paymentCalculation?.otherVatName ?? forwardConfig?.otherVatName ?? "SSCL"}</dt><dd>{money(paymentCalculation?.otherVat ?? 0)}</dd></div>
-                        <div><dt>VAT</dt><dd>{money(paymentCalculation?.vat ?? 0)}</dd></div>
-                        <div><dt>Delivery Chg</dt><dd>{money(paymentCalculation?.deliveryCharge ?? 0)}</dd></div>
-                        <div className="is-net"><dt>Net Total</dt><dd>{selectedPaymentBillType === "Complimentary" ? money(0) : paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</dd></div>
-                        <div><dt>Paid Amount</dt><dd className="is-paid">{money(selectedPaymentPaid)}</dd></div>
-                        <div className="is-balance"><dt>Balance</dt><dd>{paymentCalculationReady ? money(selectedPaymentBalance) : "—"}</dd></div>
-                        {selectedPaymentChange > 0 && <div className="is-change"><dt>Change</dt><dd>{money(selectedPaymentChange)}</dd></div>}
-                      </dl>
                       <div className="pos-payment-credit-toggle" role="group" aria-label="Customer credit type">
                         <button type="button" className={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "credit" ? "is-active" : ""} aria-pressed={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "credit"} onClick={() => setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "credit" }))}>Credit Cus</button>
                         <button type="button" className={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "non-credit" ? "is-active" : ""} aria-pressed={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "non-credit"} onClick={() => setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "non-credit" }))}>Non Credit Cus</button>
                       </div>
                       <div className="pos-payment-credit-values"><span>Used Credit <b>{money(0)}</b></span><span>Ava Credit <b>{money(0)}</b></span></div>
                       <div className="pos-payment-guest-type"><span>Guest Type</span><div role="group" aria-label="Guest type">{(["Standard Guest", "VAT Free"] as const).map((type) => <button type="button" key={type} className={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type ? "is-active" : ""} aria-pressed={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type} onClick={() => setPaymentGuestTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}>{type === "Standard Guest" ? "Std.Guest" : "VAT Free"}</button>)}</div></div>
+                      <label className="pos-payment-summary-discount"><span>Bill Discount</span><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentDiscount} onClick={() => openPaymentKeypad({ kind: "discount" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount" }); } }} aria-haspopup="dialog" aria-label="Discount amount · open touch keypad" title="Tap to enter a discount with the touch keypad" /></span></label>
+                      <button
+                        className="pos-payment-breakdown-toggle"
+                        type="button"
+                        aria-expanded={paymentBreakdownExpanded}
+                        aria-controls="pos-payment-breakdown-details"
+                        onClick={() => setPaymentBreakdownExpanded((expanded) => !expanded)}
+                      >
+                        <span><span className="pos-payment-breakdown-chevron" aria-hidden="true">⌄</span> Tax &amp; charge breakdown</span>
+                        <small>{paymentBreakdownExpanded ? "Hide details" : "Show details"}</small>
+                      </button>
+                      {paymentBreakdownExpanded && (
+                        <div className="pos-payment-breakdown-details" id="pos-payment-breakdown-details">
+                          {selectedPaymentOrder.serviceType === "Delivery" && (
+                            <label className="pos-payment-discount"><span>Delivery Charge</span><span>Rs. <input type="number" min="0" step="0.01" inputMode="decimal" value={selectedPaymentDeliveryCharge} onChange={(event) => updatePaymentDeliveryCharge(Number(event.target.value))} aria-label="Delivery charge amount" /></span></label>
+                          )}
+                          {calculationUnavailableReason && selectedPaymentBillType !== "Complimentary" && (
+                            <div className="pos-forward-calculation-message" role="alert">
+                              <span>{calculationUnavailableReason}</span>
+                              {!forwardConfigLoading && (!calculationConfigReady || forwardConfigError) && <button type="button" className="pos-forward-retry" onClick={() => setForwardConfigReload((value) => value + 1)}>Retry</button>}
+                            </div>
+                          )}
+                          <dl className="pos-payment-totals pos-payment-breakdown-totals">
+                            <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
+                            <div><dt>Gross After Dis</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
+                            <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
+                            <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
+                            <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
+                            <div><dt>{paymentCalculation?.otherVatName ?? forwardConfig?.otherVatName ?? "SSCL"}</dt><dd>{money(paymentCalculation?.otherVat ?? 0)}</dd></div>
+                            <div><dt>VAT</dt><dd>{money(paymentCalculation?.vat ?? 0)}</dd></div>
+                            <div><dt>Delivery Chg</dt><dd>{money(paymentCalculation?.deliveryCharge ?? 0)}</dd></div>
+                          </dl>
+                        </div>
+                      )}
+
+
                     </section>
                   </div>
                 </div>
                 <div className="pos-payment-actions">
+                  <span className="pos-payment-settlement-status">{selectedPaymentOrder.serviceType === "Dining" ? `Table ${selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference}` : `Order ${selectedPaymentOrder.reference}`} · {paymentCalculationReady ? "Ready for settlement" : "Calculating total…"}</span>
                   <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady} title={!paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">✓</span><span>Settlement</span></button>
                   <button className="is-slip" type="button" onClick={printCustomerSlip} disabled={!paymentCalculationReady}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
                   <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
