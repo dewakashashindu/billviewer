@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { getPosTableConfigurationDataAction, type PosTableConfigurationRecord } from "@/app/actions/posTableConfiguration";
 import { getPosPaymentModesAction } from "@/app/actions/posPaymentModes";
 import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
+import { calculateForwardTotal, type ForwardCalculationConfig, type ForwardCalculationResult } from "@/lib/forwardCalculation";
 import type { LiveOrder } from "@/lib/orderService";
 import OrderNotepad from "@/components/pos/notepad/OrderNotepad";
 import DiningSetupScreen from "@/components/pos/notepad/DiningSetupScreen";
@@ -19,6 +20,7 @@ import {
 } from "@/components/pos/notepad/types";
 
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
+const serviceModeCode: Record<ServiceType, string> = { Dining: "DI", "Take Away": "TA", Delivery: "DL", "Pick Up": "PU" };
 type PaymentMethod = string;
 type PaymentModeOption = { code: PaymentMethod; label: string; isCash: boolean; defLoad: boolean };
 type PaymentAmounts = Record<PaymentMethod, number>;
@@ -810,6 +812,12 @@ export default function PosWorkspace() {
   const [paymentModeOptions, setPaymentModeOptions] = useState<PaymentModeOption[]>([]);
   const [paymentModesStatus, setPaymentModesStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [paymentDiscounts, setPaymentDiscounts] = useState<Record<string, number>>({});
+  const [paymentDeliveryCharges, setPaymentDeliveryCharges] = useState<Record<string, number>>({});
+  const [forwardConfig, setForwardConfig] = useState<ForwardCalculationConfig | null>(null);
+  const [forwardConfigMode, setForwardConfigMode] = useState<string>("");
+  const [forwardConfigLoading, setForwardConfigLoading] = useState(false);
+  const [forwardConfigError, setForwardConfigError] = useState("");
+  const [forwardConfigReload, setForwardConfigReload] = useState(0);
   const [paymentBillTypes, setPaymentBillTypes] = useState<Record<string, PaymentBillType>>({});
   const [paymentGuestTypes, setPaymentGuestTypes] = useState<Record<string, PaymentGuestType>>({});
   const [paymentCustomerModes, setPaymentCustomerModes] = useState<Record<string, PaymentCustomerMode>>({});
@@ -1309,10 +1317,90 @@ export default function PosWorkspace() {
   const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
   const selectedPaymentDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
   const selectedPaymentGross = selectedPaymentOrder?.total ?? 0;
-  const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : Math.max(0, selectedPaymentGross - selectedPaymentDiscount);
+  const selectedPaymentDeliveryCharge = selectedPaymentOrder ? Math.max(0, paymentDeliveryCharges[selectedPaymentOrder.id] ?? 0) : 0;
+  const selectedCalculationService = activeSection === "orders"
+    ? (selectedPaymentOrder?.serviceType ?? null)
+    : serviceType;
+  const selectedCalculationMode = selectedCalculationService ? serviceModeCode[selectedCalculationService] : "";
+  const calculationConfigReady = Boolean(forwardConfig && forwardConfigMode === selectedCalculationMode && !forwardConfigLoading && !forwardConfigError);
+  const calculationUnavailableReason = !selectedCalculationMode
+    ? ""
+    : forwardConfigLoading
+      ? "Loading current tax settings…"
+      : forwardConfigError
+        ? forwardConfigError
+        : !calculationConfigReady
+          ? "Current tax settings are unavailable. Retry by switching the order mode."
+          : forwardConfig?.itemWiseVatCalculation
+            ? "Item-wise VAT is enabled in Tbl_VATRates, but item-level calculation rules are not configured yet. Settlement is paused to avoid an incorrect total."
+            : "";
+  const paymentCalculation = useMemo<ForwardCalculationResult | null>(() => {
+    if (!selectedPaymentOrder || !calculationConfigReady || !forwardConfig || forwardConfigMode !== serviceModeCode[selectedPaymentOrder.serviceType]) return null;
+    if (forwardConfig.itemWiseVatCalculation) return null;
+    try {
+      return calculateForwardTotal({
+        gross: selectedPaymentGross,
+        discount: selectedPaymentDiscount,
+        deliveryCharge: selectedPaymentOrder.serviceType === "Delivery" ? selectedPaymentDeliveryCharge : 0,
+      }, forwardConfig);
+    } catch {
+      return null;
+    }
+  }, [calculationConfigReady, forwardConfig, forwardConfigMode, selectedPaymentOrder, selectedPaymentGross, selectedPaymentDiscount, selectedPaymentDeliveryCharge]);
+  const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : paymentCalculation?.netTotal ?? 0;
+  const paymentCalculationReady = selectedPaymentBillType === "Complimentary" || Boolean(paymentCalculation);
   const selectedPaymentPaid = selectedPaymentMethodIds.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
   const selectedPaymentBalance = Math.max(0, selectedPaymentNet - selectedPaymentPaid);
   const selectedPaymentChange = Math.max(0, selectedPaymentPaid - selectedPaymentNet);
+
+  useEffect(() => {
+    if (!selectedCalculationMode) return;
+    let active = true;
+    let controller: AbortController | null = null;
+    const loadSettings = async () => {
+      controller?.abort();
+      const currentController = new AbortController();
+      controller = currentController;
+      setForwardConfigLoading(true);
+      setForwardConfigError("");
+      try {
+        const response = await fetch(`/api/pos/forward-calculation?mode=${encodeURIComponent(selectedCalculationMode)}`, {
+          cache: "no-store",
+          signal: currentController.signal,
+        });
+        const payload = await response.json().catch(() => null) as { config?: ForwardCalculationConfig; error?: string } | null;
+        if (!response.ok || !payload?.config) throw new Error(payload?.error || "Unable to load current tax settings.");
+        if (active && controller === currentController) {
+          setForwardConfig(payload.config);
+          setForwardConfigMode(selectedCalculationMode);
+          setForwardConfigError("");
+        }
+      } catch (error) {
+        if (!active || controller !== currentController || (error instanceof Error && error.name === "AbortError")) return;
+        setForwardConfig(null);
+        setForwardConfigMode(selectedCalculationMode);
+        setForwardConfigError(error instanceof Error ? error.message : "Unable to load current tax settings.");
+      } finally {
+        if (active && controller === currentController) setForwardConfigLoading(false);
+      }
+    };
+    void loadSettings();
+    const refreshTimer = window.setInterval(() => { void loadSettings(); }, 30_000);
+    return () => {
+      active = false;
+      controller?.abort();
+      window.clearInterval(refreshTimer);
+    };
+  }, [forwardConfigReload, selectedCalculationMode]);
+
+  const registrationCalculation = useMemo<ForwardCalculationResult | null>(() => {
+    if (activeSection !== "registration" || !calculationConfigReady || !forwardConfig || forwardConfigMode !== serviceModeCode[serviceType] || forwardConfig.itemWiseVatCalculation) return null;
+    try {
+      return calculateForwardTotal({ gross: orderTotal }, forwardConfig);
+    } catch {
+      return null;
+    }
+  }, [activeSection, calculationConfigReady, forwardConfig, forwardConfigMode, orderTotal, serviceType]);
   const currentCustomerDigits = customer.phone.replace(/\D/g, "");
   const previousOrders = useMemo(() => orders.filter((order) => {
     if (order.id === editingOrderId) return true;
@@ -2731,6 +2819,12 @@ export default function PosWorkspace() {
     setPaymentDiscounts((current) => ({ ...current, [selectedPaymentOrder.id]: discount }));
   };
 
+  const updatePaymentDeliveryCharge = (value: number) => {
+    if (!selectedPaymentOrder || selectedPaymentOrder.serviceType !== "Delivery") return;
+    const charge = Number.isFinite(value) ? Math.max(0, value) : 0;
+    setPaymentDeliveryCharges((current) => ({ ...current, [selectedPaymentOrder.id]: charge }));
+  };
+
   const updatePaymentRemark = (method: PaymentMethod, value: string) => {
     if (!selectedPaymentOrder) return;
     setPaymentRemarks((current) => ({
@@ -2741,6 +2835,10 @@ export default function PosWorkspace() {
 
   const settleSelectedPayment = () => {
     if (!selectedPaymentOrder) return;
+    if (!paymentCalculationReady) {
+      notify(calculationUnavailableReason || "Current tax settings are not ready. Settlement is paused.");
+      return;
+    }
     if (selectedPaymentBalance > 0.005) {
       notify(`Amount due: ${money(selectedPaymentBalance)}. Add payment before settling.`);
       return;
@@ -3488,7 +3586,24 @@ export default function PosWorkspace() {
 
             <div className="pos-order-summary">
               <div className="pos-count-row"><span>Items</span><strong>{totalItems}</strong></div>
-              <div className="pos-total-row"><span>Net Total</span><strong>{money(orderTotal)}</strong></div>
+              {registrationCalculation ? (
+                <div className="pos-forward-breakdown" aria-label="Forward calculation preview">
+                  <div><span>Gross</span><b>{money(registrationCalculation.gross)}</b></div>
+                  <div><span>Discount</span><b>−{money(registrationCalculation.discount)}</b></div>
+                  <div><span>Gross After Discount</span><b>{money(registrationCalculation.grossAfterDiscount)}</b></div>
+                  <div><span>Service Charge</span><b>{money(registrationCalculation.serviceCharge)}</b></div>
+                  <div><span>TDL</span><b>{money(registrationCalculation.tdl)}</b></div>
+                  <div><span>{registrationCalculation.otherVatName}</span><b>{money(registrationCalculation.otherVat)}</b></div>
+                  <div><span>VAT</span><b>{money(registrationCalculation.vat)}</b></div>
+                  <div><span>Delivery Charge</span><b>{money(registrationCalculation.deliveryCharge)}</b></div>
+                </div>
+              ) : (
+                <div className="pos-forward-calculation-message" role="status">
+                  <span>{calculationUnavailableReason || "Loading current tax settings…"}</span>
+                  {!forwardConfigLoading && (!calculationConfigReady || forwardConfigError) && <button type="button" className="pos-forward-retry" onClick={() => setForwardConfigReload((value) => value + 1)}>Retry</button>}
+                </div>
+              )}
+              <div className="pos-total-row"><span>Net Total</span><strong>{registrationCalculation ? money(registrationCalculation.netTotal) : "—"}</strong></div>
             </div>
           </div>
           ) : (
@@ -3580,7 +3695,7 @@ export default function PosWorkspace() {
 
       <button className="pos-mobile-orderbar" type="button" onClick={() => setOrderPanelOpen((open) => !open)} aria-expanded={orderPanelOpen}>
         <span><Icon name="cart" size={17} /> View order · {totalItems} item{totalItems === 1 ? "" : "s"}</span>
-        <strong>{money(orderTotal)}</strong>
+        <strong>{registrationCalculation ? money(registrationCalculation.netTotal) : "—"}</strong>
       </button>
       </section>
       ) : (
@@ -3751,18 +3866,27 @@ export default function PosWorkspace() {
                         {(["Standard", "Cost", "Complimentary"] as const).map((type) => <button type="button" key={type} className={selectedPaymentBillType === type ? "is-active" : ""} aria-pressed={selectedPaymentBillType === type} onClick={() => setPaymentBillTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}><span aria-hidden="true">{type === "Standard" ? "⌂" : type === "Cost" ? "▤" : "◇"}</span>{type}</button>)}
                       </div>
                       <label className="pos-payment-discount"><span>Discount</span><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentDiscount} onClick={() => openPaymentKeypad({ kind: "discount" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount" }); } }} aria-haspopup="dialog" aria-label="Discount amount · open touch keypad" title="Tap to enter a discount with the touch keypad" /></span></label>
+                      {selectedPaymentOrder.serviceType === "Delivery" && (
+                        <label className="pos-payment-discount"><span>Delivery Charge</span><span>Rs. <input type="number" min="0" step="0.01" inputMode="decimal" value={selectedPaymentDeliveryCharge} onChange={(event) => updatePaymentDeliveryCharge(Number(event.target.value))} aria-label="Delivery charge amount" /></span></label>
+                      )}
+                      {calculationUnavailableReason && selectedPaymentBillType !== "Complimentary" && (
+                        <div className="pos-forward-calculation-message" role="alert">
+                          <span>{calculationUnavailableReason}</span>
+                          {!forwardConfigLoading && (!calculationConfigReady || forwardConfigError) && <button type="button" className="pos-forward-retry" onClick={() => setForwardConfigReload((value) => value + 1)}>Retry</button>}
+                        </div>
+                      )}
                       <dl className="pos-payment-totals">
                         <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
-                        <div><dt>Gross After Dis</dt><dd>{money(Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
-                        <div><dt>Ser. Chg</dt><dd>{money(0)}</dd></div>
+                        <div><dt>Gross After Dis</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
+                        <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
                         <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
-                        <div><dt>TDL</dt><dd>{money(0)}</dd></div>
-                        <div><dt>VAT</dt><dd>{money(0)}</dd></div>
-                        <div><dt>SSCL</dt><dd>{money(0)}</dd></div>
-                        <div><dt>Delivery Chg</dt><dd>{money(0)}</dd></div>
-                        <div className="is-net"><dt>Net Total</dt><dd>{money(selectedPaymentNet)}</dd></div>
+                        <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
+                        <div><dt>{paymentCalculation?.otherVatName ?? forwardConfig?.otherVatName ?? "SSCL"}</dt><dd>{money(paymentCalculation?.otherVat ?? 0)}</dd></div>
+                        <div><dt>VAT</dt><dd>{money(paymentCalculation?.vat ?? 0)}</dd></div>
+                        <div><dt>Delivery Chg</dt><dd>{money(paymentCalculation?.deliveryCharge ?? 0)}</dd></div>
+                        <div className="is-net"><dt>Net Total</dt><dd>{selectedPaymentBillType === "Complimentary" ? money(0) : paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</dd></div>
                         <div><dt>Paid Amount</dt><dd className="is-paid">{money(selectedPaymentPaid)}</dd></div>
-                        <div className="is-balance"><dt>Balance</dt><dd>{money(selectedPaymentBalance)}</dd></div>
+                        <div className="is-balance"><dt>Balance</dt><dd>{paymentCalculationReady ? money(selectedPaymentBalance) : "—"}</dd></div>
                         {selectedPaymentChange > 0 && <div className="is-change"><dt>Change</dt><dd>{money(selectedPaymentChange)}</dd></div>}
                       </dl>
                       <div className="pos-payment-credit-toggle" role="group" aria-label="Customer credit type">
@@ -3775,8 +3899,8 @@ export default function PosWorkspace() {
                   </div>
                 </div>
                 <div className="pos-payment-actions">
-                  <button className="is-settle" type="button" onClick={settleSelectedPayment}><span aria-hidden="true">✓</span><span>Settlement</span></button>
-                  <button className="is-slip" type="button" onClick={printCustomerSlip}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
+                  <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady} title={!paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">✓</span><span>Settlement</span></button>
+                  <button className="is-slip" type="button" onClick={printCustomerSlip} disabled={!paymentCalculationReady}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
                   <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
                 </div>
               </>

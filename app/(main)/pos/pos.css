@@ -143,6 +143,11 @@
 .pos-count-row strong { color: var(--pos-ink); }
 .pos-total-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 3px 0 9px; color: var(--pos-ink); font-size: 16px; font-weight: 850; }
 .pos-total-row strong { font-size: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pos-forward-breakdown { display: grid; gap: 3px; margin: 7px 0 3px; padding: 7px 8px; border: 1px solid var(--pos-line-2); border-radius: 7px; background: #FCFAF7; }
+.pos-forward-breakdown > div { display: flex; justify-content: space-between; gap: 8px; color: var(--pos-mid); font-size: 9px; }
+.pos-forward-breakdown b { color: var(--pos-ink); font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pos-forward-calculation-message { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0; padding: 8px 9px; border: 1px solid #E8C997; border-radius: 7px; background: #FFF8E9; color: #75501F; font-size: 10px; line-height: 1.4; }
+.pos-forward-retry { flex: 0 0 auto; padding: 4px 7px; border: 1px solid #D5B578; border-radius: 5px; background: #fff; color: #75501F; font-size: 9px; font-weight: 800; cursor: pointer; }
 .pos-order-actions { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 9px 12px 11px; border-top: 1px solid var(--pos-line-2); background: #FCFAF7; }
 .pos-order-actions button { min-height: 34px; padding: 5px 6px; border: 1px solid var(--pos-line); border-radius: 8px; background: var(--pos-soft); color: var(--pos-brown); font-size: 9px; font-weight: 800; cursor: pointer; }
 .pos-order-actions button:hover:not(:disabled) { background: #EAD9C2; }
