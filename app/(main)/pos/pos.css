@@ -2589,8 +2589,10 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
   top: 0;
   bottom: 0;
   width: 16px;
-  /* Default centred in the 14px gap: right column is 380px (387 = 380 + half gap). */
-  left: calc(100% - 387px);
+  /* Centre of the gap. Real grid (see .pos-workspace overrides above):
+     order column = clamp(420px, 30vw, 490px), gap = clamp(8px, .8vw, 12px)
+     → half-gap = clamp(4px, .4vw, 6px). */
+  left: calc(100% - clamp(420px, 30vw, 490px) - clamp(4px, .4vw, 6px));
   transform: translateX(-50%);
   z-index: 6;
   cursor: col-resize;
@@ -2598,10 +2600,16 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
   background: transparent;
 }
 /* Swap sides → the order panel becomes the left column. */
-.pos-workspace.is-reversed > .pos-panel-grip { left: 387px; }
+.pos-workspace.is-reversed > .pos-panel-grip {
+  left: calc(clamp(420px, 30vw, 490px) + clamp(4px, .4vw, 6px));
+}
 @media (max-width: 1180px) and (min-width: 981px) {
-  .pos-workspace > .pos-panel-grip { left: calc(100% - 355px); }
-  .pos-workspace.is-reversed > .pos-panel-grip { left: 355px; }
+  .pos-workspace > .pos-panel-grip {
+    left: calc(100% - clamp(370px, 32vw, 405px) - clamp(4px, .4vw, 6px));
+  }
+  .pos-workspace.is-reversed > .pos-panel-grip {
+    left: calc(clamp(370px, 32vw, 405px) + clamp(4px, .4vw, 6px));
+  }
 }
 .pos-panel-grip::after {
   content: "↔";

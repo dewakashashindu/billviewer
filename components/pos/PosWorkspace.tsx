@@ -1382,7 +1382,6 @@ export default function PosWorkspace() {
     container: HTMLElement | null,
     grip: HTMLElement | null,
     minWidth: number,
-    gapHalf: number,
   ) => {
     if (!container || window.innerWidth < minWidth) return;
     event.preventDefault();
@@ -1392,8 +1391,9 @@ export default function PosWorkspace() {
       let percent = ((clientX - rect.left) / rect.width) * 100;
       percent = Math.max(26, Math.min(74, percent));
       container.style.gridTemplateColumns = `${percent.toFixed(2)}% minmax(0, 1fr)`;
-      // Grip rides the boundary: first column width + half the gap between panels.
-      if (grip) grip.style.left = `${Math.round((rect.width * percent) / 100 + gapHalf)}px`;
+      // Grip rides the boundary: first column width + half the live column gap.
+      const gap = parseFloat(window.getComputedStyle(container).columnGap || "") || 0;
+      if (grip) grip.style.left = `${Math.round((rect.width * percent) / 100 + gap / 2)}px`;
     };
     const onMove = (moveEvent: PointerEvent) => apply(moveEvent.clientX);
     const onUp = () => {
@@ -1423,9 +1423,12 @@ export default function PosWorkspace() {
         const rect = container.getBoundingClientRect();
         const menuRect = menu.getBoundingClientRect();
         if (!rect.width || !menuRect.width) return;
+        // Gap is clamp(8px, .8vw, 12px) — read it live instead of hardcoding.
+        const gap = parseFloat(window.getComputedStyle(container).columnGap || "") || 0;
+        const half = gap / 2;
         const center = panelsReversed
-          ? menuRect.left - rect.left - 7
-          : menuRect.right - rect.left + 7;
+          ? menuRect.left - rect.left - half
+          : menuRect.right - rect.left + half;
         grip.style.left = `${Math.round(center)}px`;
       });
     };
@@ -1443,7 +1446,9 @@ export default function PosWorkspace() {
       window.clearTimeout(slower);
       window.removeEventListener("resize", place);
     };
-  }, [panelsReversed]);
+    // activeSection matters: the workspace UNMOUNTS on tab switch, so the
+    // effect must re-run on return to re-attach to the fresh container/grip.
+  }, [panelsReversed, activeSection]);
 
   // Same for the Orders ⇄ Payment grip (shown/hidden by CSS via has-payment-selection).
   useEffect(() => {
@@ -1458,7 +1463,8 @@ export default function PosWorkspace() {
         const rect = container.getBoundingClientRect();
         const leftRect = ordersLeft.getBoundingClientRect();
         if (!rect.width || !leftRect.width) return;
-        grip.style.left = `${Math.round(leftRect.right - rect.left)}px`;
+        const gap = parseFloat(window.getComputedStyle(container).columnGap || "") || 0;
+        grip.style.left = `${Math.round(leftRect.right - rect.left + gap / 2)}px`;
       });
     };
     place();
@@ -1473,7 +1479,9 @@ export default function PosWorkspace() {
       window.clearTimeout(slow);
       window.removeEventListener("resize", place);
     };
-  }, [selectedPaymentOrder?.id, paymentPanelsReversed]);
+    // activeSection: the orders section unmounts while on Registration —
+    // re-run on return so the observer binds to the fresh elements.
+  }, [selectedPaymentOrder?.id, paymentPanelsReversed, activeSection]);
 
   const toggleOrderCardFullscreen = () => {
     // Drop drag-set column sizes AND grip position so the CSS class rules win;
@@ -3566,7 +3574,7 @@ export default function PosWorkspace() {
           aria-orientation="vertical"
           aria-label="Resize menu and order panels"
           title="Drag to resize panels"
-          onPointerDown={(event) => beginPanelResize(event, workspaceRef.current, regGripRef.current, 981, 7)}
+          onPointerDown={(event) => beginPanelResize(event, workspaceRef.current, regGripRef.current, 981)}
         />
       </div>
 
@@ -3788,7 +3796,7 @@ export default function PosWorkspace() {
             aria-orientation="vertical"
             aria-label="Resize orders and payment panels"
             title="Drag to resize panels"
-            onPointerDown={(event) => beginPanelResize(event, ordersLayoutRef.current, ordGripRef.current, 768, 0)}
+            onPointerDown={(event) => beginPanelResize(event, ordersLayoutRef.current, ordGripRef.current, 768)}
           />
         </div>
       </section>
