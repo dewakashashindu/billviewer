@@ -2984,6 +2984,10 @@ export default function PosWorkspace() {
     if (settledOrderIds.has(order.id)) return;
     setPaymentItemsModalOpen(false);
     setPaymentBreakdownExpanded(false);
+    // Presentation only: open the selected order in the full-screen settlement workspace.
+    if (ordersLayoutRef.current) ordersLayoutRef.current.style.gridTemplateColumns = "";
+    ordGripRef.current?.style.removeProperty("left");
+    setPaymentFullscreen(true);
     setPaymentOrderId(order.id);
     const initialRows = paymentMethodRowsByOrder[order.id]
       ?? paymentModeCatalog.filter((mode) => mode.defLoad).map((mode) => mode.code);
