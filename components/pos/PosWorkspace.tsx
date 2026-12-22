@@ -118,6 +118,8 @@ type PosOrder = {
   localPax: number;
   foreignPax: number;
   paxNames: Record<string, string>;
+  paxColors: Record<string, number>;
+  paxPhotos: Record<string, string>;
   capacityOverride: TableCapacityApproval | null;
   customer: CustomerDetails;
 };
@@ -129,6 +131,8 @@ type ServiceSwitchSnapshot = {
   localPaxCount: number;
   foreignPaxCount: number;
   paxNames: Record<string, string>;
+  paxColors: Record<string, number>;
+  paxPhotos: Record<string, string>;
   capacityOverride: TableCapacityApproval | null;
   paxDraft: PaxDraft;
   diningSetupInProgress: boolean;
@@ -383,6 +387,9 @@ type HoldUpsOrderDto = {
   tableContext: string;
   localPax: number;
   foreignPax: number;
+  paxAssignments: Record<string, string>;
+  paxColors: Record<string, number>;
+  paxImages: Record<string, string>;
   total: number;
   items: number;
   lines: HoldUpsOrderLineDto[];
@@ -437,7 +444,9 @@ async function fetchHoldUpsOrders(): Promise<PosOrder[]> {
         tableContext: dto.tableContext,
         localPax: dto.localPax,
         foreignPax: dto.foreignPax,
-        paxNames: {},
+        paxNames: dto.paxAssignments,
+        paxColors: dto.paxColors,
+        paxPhotos: dto.paxImages,
         capacityOverride: null,
         customer: { ...EMPTY_CUSTOMER },
       };
@@ -799,6 +808,11 @@ export default function PosWorkspace() {
   const [floorPaxKeypadTarget, setFloorPaxKeypadTarget] = useState<"local" | "foreign" | null>(null);
   const [floorPaxKeypadValue, setFloorPaxKeypadValue] = useState("");
   const [paxManagerOpen, setPaxManagerOpen] = useState(false);
+  const [paxCameraTarget, setPaxCameraTarget] = useState<string | null>(null);
+  const [pendingPaxCapture, setPendingPaxCapture] = useState<{ person: string; dataUrl: string } | null>(null);
+  const [paxCameraError, setPaxCameraError] = useState("");
+  const paxCameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const paxCameraStreamRef = useRef<MediaStream | null>(null);
   const [paxNameDrafts, setPaxNameDrafts] = useState<Record<string, string>>({});
   const [paxColorDrafts, setPaxColorDrafts] = useState<Record<string, number | null>>({});
   const [paxPhotoDrafts, setPaxPhotoDrafts] = useState<Record<string, string>>({});
@@ -889,6 +903,39 @@ export default function PosWorkspace() {
   useEffect(() => {
     if (menuSearchOpen) menuSearchInputRef.current?.focus({ preventScroll: true });
   }, [menuSearchOpen]);
+
+  useEffect(() => {
+    if (!paxCameraTarget) return;
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    const startCamera = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setPaxCameraError("Camera access is unavailable here. Choose an image file instead.");
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        paxCameraStreamRef.current = stream;
+        if (paxCameraVideoRef.current) {
+          paxCameraVideoRef.current.srcObject = stream;
+          await paxCameraVideoRef.current.play().catch(() => undefined);
+        }
+        setPaxCameraError("");
+      } catch {
+        setPaxCameraError("Camera permission was not granted or no camera was found. Choose an image file instead.");
+      }
+    };
+    void startCamera();
+    return () => {
+      cancelled = true;
+      stream?.getTracks().forEach((track) => track.stop());
+      if (paxCameraStreamRef.current === stream) paxCameraStreamRef.current = null;
+    };
+  }, [paxCameraTarget]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1159,12 +1206,16 @@ export default function PosWorkspace() {
   }).sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true })), [menuItems, activeCategory]);
   const searchTerm = search.trim().toLocaleLowerCase();
   const pathItems = useMemo(() => {
-    const inSelectedLevels = categoryItems.filter((item) =>
+    // Search is global and returns matching menu items directly, not category/level folders.
+    if (searchTerm) {
+      return menuItems
+        .filter((item) => `${item.id} ${item.name}`.toLocaleLowerCase().includes(searchTerm))
+        .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }));
+    }
+    return categoryItems.filter((item) =>
       selectedLevels.every((selected) => item.levels.some((level) => level.level === selected.level && level.id === selected.id)),
     );
-    if (!searchTerm) return inSelectedLevels;
-    return inSelectedLevels.filter((item) => `${item.name} ${item.description}`.toLocaleLowerCase().includes(searchTerm));
-  }, [categoryItems, searchTerm, selectedLevels]);
+  }, [categoryItems, menuItems, searchTerm, selectedLevels]);
   const availableLevelNumbers = useMemo(() => {
     const numbers = new Set(pathItems.flatMap((item) => item.levels.map((level) => level.level)));
     return Array.from(numbers).sort((left, right) => left - right);
@@ -1173,7 +1224,7 @@ export default function PosWorkspace() {
     ? selectedLevelNumber
     : availableLevelNumbers[0] ?? selectedLevelNumber;
   const levelOptions = useMemo(() => {
-    if (activeCategory === "FastMoving") return [];
+    if (searchTerm || activeCategory === "FastMoving") return [];
     const groups = new Map<string, MenuLevelNode>();
     for (const item of pathItems) {
       const level = item.levels.find((entry) => entry.level === activeLevelNumber);
@@ -1185,18 +1236,18 @@ export default function PosWorkspace() {
     return Array.from(groups.values()).sort((left, right) =>
       compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }),
     );
-  }, [activeCategory, activeLevelNumber, pathItems, selectedLevels]);
+  }, [activeCategory, activeLevelNumber, pathItems, searchTerm, selectedLevels]);
   const currentViewDepth = Math.max(
     activeLevelNumber - 1,
     selectedLevels[selectedLevels.length - 1]?.level ?? 0,
   );
   const visibleProducts = useMemo(() => {
-    if (activeCategory === "FastMoving") return pathItems;
+    if (searchTerm || activeCategory === "FastMoving") return pathItems;
     if (levelOptions.length) return [];
     return pathItems
       .filter((item) => !item.levels.some((level) => level.level > currentViewDepth))
       .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }));
-  }, [activeCategory, currentViewDepth, levelOptions.length, pathItems]);
+  }, [activeCategory, currentViewDepth, levelOptions.length, pathItems, searchTerm]);
   const comboGroups = useMemo<ComboTypeGroup[]>(() => {
     const itemsByType = new Map<string, Map<string, Product>>();
     for (const item of menuItems) {
@@ -1696,6 +1747,8 @@ export default function PosWorkspace() {
       setLocalPaxCount(snapshot.localPaxCount);
       setForeignPaxCount(snapshot.foreignPaxCount);
       setPaxNames({ ...snapshot.paxNames });
+      setPaxColors({ ...snapshot.paxColors });
+      setPaxPhotos({ ...snapshot.paxPhotos });
       setCapacityOverride(snapshot.capacityOverride ? { ...snapshot.capacityOverride } : null);
       setPaxDraft({ ...snapshot.paxDraft });
       setSelectedMapTable(snapshot.selectedMapTable);
@@ -2229,6 +2282,92 @@ export default function PosWorkspace() {
     setFloorPaxKeypadValue("");
   };
 
+  const compressPaxPhoto = (source: CanvasImageSource, width: number, height: number) => {
+    const maxDimension = 1024;
+    const scale = Math.min(1, maxDimension / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return "";
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.78, 0.68, 0.58, 0.48, 0.38]) {
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (dataUrl.length <= 480_000) return dataUrl;
+    }
+    return "";
+  };
+
+  const openPaxCamera = (person: string) => {
+    setPaxCameraError("");
+    setPendingPaxCapture(null);
+    setPaxCameraTarget(person);
+  };
+
+  const capturePaxPhoto = () => {
+    const video = paxCameraVideoRef.current;
+    if (!paxCameraTarget || !video?.videoWidth || !video.videoHeight) {
+      setPaxCameraError("The camera is not ready yet. Please wait or choose an image file.");
+      return;
+    }
+    const dataUrl = compressPaxPhoto(video, video.videoWidth, video.videoHeight);
+    if (!dataUrl) {
+      setPaxCameraError("This photo is too large to save. Move closer and try again.");
+      return;
+    }
+    paxCameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    paxCameraStreamRef.current = null;
+    setPendingPaxCapture({ person: paxCameraTarget, dataUrl });
+    setPaxCameraError("");
+  };
+
+  const confirmPaxPhoto = () => {
+    if (!pendingPaxCapture) return;
+    setPaxPhotoDrafts((current) => ({ ...current, [pendingPaxCapture.person]: pendingPaxCapture.dataUrl }));
+    closePaxCamera();
+  };
+
+  const retakePaxPhoto = () => {
+    const person = pendingPaxCapture?.person ?? paxCameraTarget;
+    paxCameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    paxCameraStreamRef.current = null;
+    setPendingPaxCapture(null);
+    setPaxCameraTarget(null);
+    setPaxCameraError("");
+    if (person) window.setTimeout(() => setPaxCameraTarget(person), 0);
+  };
+
+  const closePaxCamera = () => {
+    paxCameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    paxCameraStreamRef.current = null;
+    setPaxCameraTarget(null);
+    setPendingPaxCapture(null);
+    setPaxCameraError("");
+  };
+
+  const readPaxPhoto = (file: File, person: string) => loadPaxPhotoFile(person, file);
+
+  const loadPaxPhotoFile = (person: string, file: File) => {
+    const objectUrl = URL.createObjectURL(file);
+    const image = new window.Image();
+    image.onload = () => {
+      const dataUrl = compressPaxPhoto(image, image.naturalWidth, image.naturalHeight);
+      URL.revokeObjectURL(objectUrl);
+      if (!dataUrl) {
+        setPaxCameraError("This photo is too large to save. Choose a smaller image.");
+        return;
+      }
+      setPaxPhotoDrafts((current) => ({ ...current, [person]: dataUrl }));
+      setPaxCameraTarget(null);
+      setPaxCameraError("");
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setPaxCameraError("Could not open that image. Please choose another photo.");
+    };
+    image.src = objectUrl;
+  };
+
   const openPaxManager = () => {
     setPaxNameDrafts({ ...paxNames });
     setPaxColorDrafts(Object.fromEntries(diningPeople.map((person) => [person, paxColors[person] ?? null])));
@@ -2239,7 +2378,7 @@ export default function PosWorkspace() {
   const savePaxManager = () => {
     const nextNames: Record<string, string> = {};
     const nextColors: Record<string, number> = {};
-    const nextPhotos: Record<string, string> = { ...paxPhotos };
+    const nextPhotos: Record<string, string> = {};
     diningPeople.forEach((person) => {
       const name = (paxNameDrafts[person] ?? "").trim().slice(0, 24);
       if (name) nextNames[person] = name;
@@ -2392,6 +2531,8 @@ export default function PosWorkspace() {
       localPaxCount,
       foreignPaxCount,
       paxNames: { ...paxNames },
+      paxColors: { ...paxColors },
+      paxPhotos: { ...paxPhotos },
       capacityOverride: capacityOverride ? { ...capacityOverride } : null,
       paxDraft: { ...paxDraft },
       diningSetupInProgress,
@@ -2721,6 +2862,9 @@ export default function PosWorkspace() {
           stewardId: currentSteward?.id ?? steward,
           localPax: localPaxCount,
           foreignPax: foreignPaxCount,
+          paxAssignments: serviceType === "Dining" ? paxNames : {},
+          paxColors: serviceType === "Dining" ? paxColors : {},
+          paxImages: serviceType === "Dining" ? paxPhotos : {},
           rows: holdUpRows,
         }),
       });
@@ -2754,7 +2898,9 @@ export default function PosWorkspace() {
       tableContext: serviceType === "Dining" ? selectedTable : "",
       localPax: serviceType === "Dining" ? localPaxCount : 0,
       foreignPax: serviceType === "Dining" ? foreignPaxCount : 0,
-      paxNames: { ...(existingOrder?.paxNames ?? {}), ...paxNames },
+      paxNames: { ...paxNames },
+      paxColors: { ...paxColors },
+      paxPhotos: { ...paxPhotos },
       capacityOverride: serviceType === "Dining" && selectedDiningCapacity < registrationPaxTotal && hasCurrentCapacityOverride && capacityOverride
         ? { ...capacityOverride }
         : null,
@@ -2800,6 +2946,8 @@ export default function PosWorkspace() {
     setLocalPaxCount(order.localPax);
     setForeignPaxCount(order.foreignPax);
     setPaxNames({ ...order.paxNames });
+    setPaxColors({ ...order.paxColors });
+    setPaxPhotos({ ...order.paxPhotos });
     setCapacityOverride(order.capacityOverride ? { ...order.capacityOverride } : null);
     setPendingUndersizedTable(null);
     setPaxDraft({ local: String(order.localPax), foreign: String(order.foreignPax) });
@@ -3427,10 +3575,10 @@ export default function PosWorkspace() {
               </div>
               <span className="pos-menu-count">{pathItems.length} items</span>
             </div>
-            <div className="pos-filter-split" aria-label="Menu filters">
+            <div className={`pos-filter-split ${searchTerm ? "is-searching" : ""}`} aria-label="Menu filters">
               <section className="pos-filter-half pos-level-filter-half" aria-label="Menu path">
                 <div className="pos-filter-heading">
-                  <span>LEVELS</span>
+                  <span>{searchTerm ? "SEARCH RESULTS" : "LEVELS"}</span>
                 </div>
                 <div className="pos-level-toolbar">
                   <nav className="pos-level-path" aria-label="Current menu path">
@@ -3469,7 +3617,7 @@ export default function PosWorkspace() {
                               closeMenuSearch();
                             }
                           }}
-                          placeholder="Search menu…"
+                          placeholder="Search item name or code…"
                           aria-label="Search menu items"
                         />
                       </>
@@ -3488,7 +3636,7 @@ export default function PosWorkspace() {
                   </div>
                 </div>
               </section>
-              <section className="pos-filter-half pos-category-filter-half" aria-label="Categories">
+              {!searchTerm && <section className="pos-filter-half pos-category-filter-half" aria-label="Categories">
                 <div className="pos-filter-heading">
                   <span>CATEGORIES</span>
                 </div>
@@ -3507,7 +3655,7 @@ export default function PosWorkspace() {
                     </button>
                   ))}
                 </div>
-              </section>
+              </section>}
             </div>
           </div>
 
@@ -4567,6 +4715,8 @@ export default function PosWorkspace() {
               <section className="pos-pax-manager-dialog" role="dialog" aria-modal="true" aria-labelledby="pos-pax-manager-title">
                 <header><div><h3 id="pos-pax-manager-title">Manage pax</h3><p>Names, colors, and photos are optional. Colors start unset.</p></div><button className="pos-pax-manager-close" type="button" aria-label="Close" onClick={() => setPaxManagerOpen(false)}>×</button></header>
                 <div className="pos-pax-manager-rows">
+                  {paxCameraTarget && <div className="pos-pax-camera-preview">{pendingPaxCapture ? <Image className="pos-pax-captured-preview" src={pendingPaxCapture.dataUrl} alt={`Captured photo preview for ${pendingPaxCapture.person}`} width={320} height={240} unoptimized /> : <video ref={paxCameraVideoRef} autoPlay muted playsInline aria-label="Live camera preview"/>}<div>{pendingPaxCapture ? <><button className="pos-button" type="button" onClick={retakePaxPhoto}>Retake photo</button><button className="pos-button pos-button-primary" type="button" onClick={confirmPaxPhoto}>Use this photo</button></> : <><button className="pos-button pos-button-primary" type="button" onClick={capturePaxPhoto}>Capture photo</button><button className="pos-button" type="button" onClick={closePaxCamera}>Close camera</button></>}</div></div>}
+                  {paxCameraError && <p className="pos-pax-camera-error" role="status">{paxCameraError}</p>}
                   {diningPeople.map((person) => (
                     <div className="pos-pax-manager-row" key={person}>
                       <strong className="pos-pax-manager-label">{person}</strong>
@@ -4575,7 +4725,8 @@ export default function PosWorkspace() {
                       <button className="pos-pax-color-clear" type="button" onClick={() => setPaxColorDrafts((current) => ({ ...current, [person]: null }))} disabled={paxColorDrafts[person] == null}>Clear</button>
                       <div className="pos-pax-photo-control">
                         {paxPhotoDrafts[person] && <Image src={paxPhotoDrafts[person]} alt={`${person} preview`} width={32} height={32} unoptimized />}
-                        <label className="pos-pax-camera-button" title={`Take or choose photo for ${person}`} aria-label={`Take or choose photo for ${person}`}><span aria-hidden="true">📷</span><input type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => { if (typeof reader.result === "string") setPaxPhotoDrafts((current) => ({ ...current, [person]: reader.result as string })); }; reader.readAsDataURL(file); }} /></label>
+                        <button className="pos-pax-camera-button" type="button" title={`Take photo for ${person}`} aria-label={`Take photo for ${person}`} onClick={() => openPaxCamera(person)}><span aria-hidden="true">📷</span><span>Take photo</span></button>
+                        <label className="pos-pax-camera-button pos-pax-upload-button" title={`Choose image for ${person}`} aria-label={`Choose image for ${person}`}><span aria-hidden="true">＋</span><span>Upload</span><input type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) readPaxPhoto(file, person); event.currentTarget.value = ""; }} /></label>
                       </div>
                     </div>
                   ))}

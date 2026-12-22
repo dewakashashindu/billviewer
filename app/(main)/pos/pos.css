@@ -1125,6 +1125,8 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
   gap: 9px;
   margin: 0 0 8px;
 }
+.pos-filter-split.is-searching { grid-template-columns: minmax(0,1fr); }
+.pos-filter-split.is-searching .pos-level-filter-half { min-height: 54px; }
 .pos-filter-half {
   display: flex;
   min-width: 0;
@@ -2804,19 +2806,26 @@ body.pos-resizing * { cursor: col-resize !important; }
 .pos-pax-manager-row .pos-pax-color-picker input[type="range"] { height: 18px; }
 .pos-pax-manager-row .pos-pax-photo-control { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .pos-pax-photo-control img { width: 32px; height: 32px; border: 1px solid #E0D4C5; border-radius: 50%; object-fit: cover; }
-.pos-pax-camera-button { position: relative; display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #D8C8B4; border-radius: 7px; background: #F9F4ED; color: #65452D; font-size: 16px; cursor: pointer; }
+.pos-pax-camera-button { position: relative; display: inline-flex; min-width: 64px; height: 34px; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; border: 1px solid #D8C8B4; border-radius: 7px; background: #F9F4ED; color: #65452D; font: inherit; font-size: 9px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; }
+.pos-pax-camera-button > span[aria-hidden="true"] { font-size: 13px; }
 .pos-pax-camera-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.pos-pax-camera-preview { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; padding: 10px; border: 1px solid #D9C8B1; border-radius: 10px; background: #FBF7F1; }
+.pos-pax-camera-preview video, .pos-pax-captured-preview { display: block; width: 100%; max-height: 260px; aspect-ratio: 4 / 3; border-radius: 7px; background: #201A15; object-fit: contain; }
+.pos-pax-camera-preview > div { display: grid; gap: 7px; }
+.pos-pax-camera-error { margin: 0; padding: 8px 10px; border: 1px solid #E6C8BB; border-radius: 7px; background: #FFF8F5; color: #8C3724; font-size: 10px; }
+.pos-pax-photo-control .pos-pax-camera-button { border: 1px solid #D8C8B4; }
+@media (max-width: 560px) { .pos-pax-camera-preview { grid-template-columns: 1fr; } .pos-pax-camera-preview > div { grid-template-columns: 1fr 1fr; } }
 .pos-pax-manager-empty { padding: 14px; color: #87745F; font-size: 9px; text-align: center; }
 .pos-pax-manager-dialog > footer { display: flex; justify-content: flex-end; gap: 7px; padding: 10px 15px 14px; border-top: 1px solid #EEE7DE; }
 .pos-pax-manager-dialog > footer .pos-button { min-height: 35px; padding: 0 11px; font-size: 9px; }
 @media (max-width: 560px) {
   .pos-pax-manager-dialog { max-height: 90dvh; }
-  .pos-pax-manager-row { grid-template-columns: 30px minmax(0,1fr) 36px; gap: 6px; }
+  .pos-pax-manager-row { grid-template-columns: 30px minmax(0,1fr) minmax(132px,auto); gap: 6px; }
   .pos-pax-manager-row .pos-pax-color-picker { grid-column: 2 / 4; grid-row: 2; }
   .pos-pax-manager-row .pos-pax-photo-control { grid-column: 3; grid-row: 1; }
   .pos-pax-header-actions { gap: 4px; }
 }
-.pos-pax-manager-row { grid-template-columns: 34px minmax(95px,.8fr) minmax(150px,1.2fr) 40px 38px; }
+.pos-pax-manager-row { grid-template-columns: 34px minmax(90px,.8fr) minmax(140px,1.2fr) 40px minmax(148px,auto); }
 .pos-pax-color-clear { min-height: 27px; padding: 0 5px; border: 1px solid #E3D8CA; border-radius: 6px; background: #fff; color: #6F5B45; font-size: 7px; font-weight: 800; cursor: pointer; }
 .pos-pax-color-clear:disabled { color: #A69B8D; background: #F7F4EF; cursor: default; }
 @media (max-width: 560px) {

@@ -40,6 +40,9 @@ type HoldUpBody = {
   stewardId?: unknown;
   localPax?: unknown;
   foreignPax?: unknown;
+  paxAssignments?: unknown;
+  paxColors?: unknown;
+  paxImages?: unknown;
   rows?: unknown;
 };
 
@@ -70,14 +73,62 @@ const ORDER_MODES: Record<string, string> = {
 
 const MAX_ROWS = 200;
 
+type PaxColumnStatus = { assignments: boolean; colors: boolean; images: boolean };
+const getPaxColumnStatus = async (pool: sql.ConnectionPool): Promise<PaxColumnStatus> => {
+  const result = await pool.request().query(`
+    SELECT
+      CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxAssignments') IS NULL THEN 0 ELSE 1 END AS HasAssignments,
+      CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxColors') IS NULL THEN 0 ELSE 1 END AS HasColors,
+      CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxImages') IS NULL THEN 0 ELSE 1 END AS HasImages;
+  `);
+  const row = result.recordset[0] ?? {};
+  return {
+    assignments: Number(row.HasAssignments) === 1,
+    colors: Number(row.HasColors) === 1,
+    images: Number(row.HasImages) === 1,
+  };
+};
+
 const str = (value: unknown, max: number) => String(value ?? "").slice(0, max);
 const num = (value: unknown, fallback = 0) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 const kotFlag = (value: unknown) => (String(value ?? "").trim().toUpperCase() === "B" ? "B" : "K");
+const PAX_KEY = /^P\d{1,2}$/;
+const asPaxRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const normalizePaxAssignments = (value: unknown): Record<string, string> => Object.fromEntries(
+  Object.entries(asPaxRecord(value))
+    .filter(([key, name]) => PAX_KEY.test(key) && typeof name === "string" && name.trim().length > 0)
+    .slice(0, 30)
+    .map(([key, name]) => [key, String(name).trim().slice(0, 24)]),
+);
+const normalizePaxColors = (value: unknown): Record<string, number> => Object.fromEntries(
+  Object.entries(asPaxRecord(value))
+    .filter(([key, hue]) => PAX_KEY.test(key) && Number.isInteger(Number(hue)) && Number(hue) >= 0 && Number(hue) <= 359)
+    .slice(0, 30)
+    .map(([key, hue]) => [key, Number(hue)]),
+);
+const normalizePaxImages = (value: unknown): Record<string, string> => Object.fromEntries(
+  Object.entries(asPaxRecord(value))
+    .filter(([key, image]) => PAX_KEY.test(key) && typeof image === "string" && image.length <= 480_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image))
+    .slice(0, 30)
+    .map(([key, image]) => [key, String(image)]),
+);
+const parsePaxObject = <T extends string | number>(value: unknown, validate: (value: unknown) => value is T): Record<string, T> => {
+  try {
+    const parsed: unknown = JSON.parse(String(value ?? "{}"));
+    return Object.fromEntries(Object.entries(asPaxRecord(parsed)).filter(([key, item]) => PAX_KEY.test(key) && validate(item))) as Record<string, T>;
+  } catch {
+    return {};
+  }
+};
+const isString = (value: unknown): value is string => typeof value === "string";
+const isHue = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 359;
 
-// All 75 NOT NULL columns of dbo.Tbl_HoldUps. Calculated DisPre, DisVal,
+// Pax columns are NOT NULL and contain JSON maps; legacy rows use {}.
+// The other 75 NOT NULL columns of dbo.Tbl_HoldUps. Calculated DisPre, DisVal,
 // ServiceChg and BillNetTotal are bound from the authoritative batch
 // calculation; fields the POS does not own yet use legacy-safe defaults.
 const INSERT_SQL = `
@@ -92,7 +143,8 @@ const INSERT_SQL = `
     KOTBOTEnable, ForiPax, PickUpRemarks, PICKUPTIME, DelAddID, SetmenuCostPrice,
     PROMOCODE, DiscSchemeCode, DiscountValidatedCode, PrintKOTBOT, AdvSlipNo,
     PassengerOrStaff, DisCusID, ComboRmks, SlipPrintVal, SlipPrintRef, BIRTHNORef,
-    BillNetTotal, CloudInvNo, MemberName, SMSNO, LocCode, VoidApproved
+    BillNetTotal, CloudInvNo, MemberName, SMSNO, LocCode, VoidApproved,
+    PaxAssignments, PaxColors, PaxImages
   ) VALUES (
     @TableNo, 0, @StewId, 0, @ItemCode, @ItemDes, @Qty, @SalesPrice, @KOTBOT,
     0, @OrderMode, '', @ItmCost, @DisPre, @DisVal, '0', '0',
@@ -105,8 +157,12 @@ const INSERT_SQL = `
     '1900-01-01', '', 0, '', '',
     '', '', '', '', '',
     '', 0, '', 0, @BillNetTotal,
-    '', '', '', @LocCode, 0
+    '', '', '', @LocCode, 0,
+    @PaxAssignments, @PaxColors, @PaxImages
   );`;
+const INSERT_SQL_LEGACY = INSERT_SQL
+  .replace(/,\s*PaxAssignments, PaxColors, PaxImages/, "")
+  .replace(/,\s*@PaxAssignments, @PaxColors, @PaxImages/, "");
 
 /** Logged-in user's location: default location access first, Tbl_UserDetails.LOCCODE fallback. */
 async function resolveLocCode(pool: sql.ConnectionPool, userId: string): Promise<string> {
@@ -268,6 +324,23 @@ export async function POST(req: NextRequest) {
     const localPax = Math.max(0, Math.floor(num(body.localPax, 1)));
     const foreignPax = Math.max(0, Math.floor(num(body.foreignPax, 0)));
     const nopax = String(localPax + foreignPax);
+    const paxAssignments = normalizePaxAssignments(body.paxAssignments);
+    const paxColors = normalizePaxColors(body.paxColors);
+    const rawPaxImages = asPaxRecord(body.paxImages);
+    const invalidPaxImage = Object.entries(rawPaxImages).some(([key, image]) =>
+      PAX_KEY.test(key) && (typeof image !== "string" || image.length > 480_000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)),
+    );
+    if (invalidPaxImage) {
+      return NextResponse.json({ ok: false, error: "Pax photos must be compressed JPEG images under 350 KB each." }, { status: 400 });
+    }
+    const paxImages = normalizePaxImages(rawPaxImages);
+    const paxImagePayloadLength = Object.values(paxImages).reduce((sum, image) => sum + image.length, 0);
+    if (paxImagePayloadLength > 5_000_000) {
+      return NextResponse.json({ ok: false, error: "Pax photos exceed the 5 MB total limit. Use smaller photos." }, { status: 413 });
+    }
+    const paxAssignmentsJson = JSON.stringify(paxAssignments);
+    const paxColorsJson = JSON.stringify(paxColors);
+    const paxImagesJson = JSON.stringify(paxImages);
 
     const rows: HoldUpRow[] = [];
     for (let index = 0; index < rawRows.length; index += 1) {
@@ -298,6 +371,18 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = await getPool();
+    const paxSchema = await getPaxColumnStatus(pool);
+    const paxSchemaReady = paxSchema.assignments && paxSchema.colors && paxSchema.images;
+    const paxDetailsProvided = Object.keys(paxAssignments).length > 0
+      || Object.keys(paxColors).length > 0
+      || Object.keys(paxImages).length > 0;
+    if (!paxSchemaReady && paxDetailsProvided) {
+      return NextResponse.json(
+        { ok: false, error: "Pax details cannot be saved yet because the database columns are missing. Run sql/Tbl_HoldUps_PaxDetails.sql, then retry." },
+        { status: 503 },
+      );
+    }
+    const insertSql = paxSchemaReady ? INSERT_SQL : INSERT_SQL_LEGACY;
     const locCode = await resolveLocCode(pool, String(session.userId ?? ""));
     const menuInfo = await loadMenuInfo(pool, [...new Set(rows.map((row) => row.itemCode.toUpperCase()))]);
     const calculationConfig = await loadCalculationConfig(pool, orderMode);
@@ -334,7 +419,7 @@ export async function POST(req: NextRequest) {
         const info = menuInfo.get(row.itemCode.toUpperCase());
         const itmCost = info ? info.cost : row.itmCost;
         const kotBot = info && info.kotBot ? info.kotBot : row.kotBot;
-        await tx
+        const insertRequest = tx
           .request()
           .input("TableNo", sql.VarChar(10), tableNo)
           .input("StewId", sql.VarChar(10), stewardId)
@@ -357,8 +442,16 @@ export async function POST(req: NextRequest) {
           .input("OpenItemDes", sql.VarChar(100), row.openItemDes)
           .input("SetMenu", sql.Bit, row.setMenu === 1)
           .input("ForiPax", sql.Int, foreignPax)
-          .input("LocCode", sql.VarChar(10), locCode)
-          .query(INSERT_SQL);
+          .input("LocCode", sql.VarChar(10), locCode);
+        if (paxSchemaReady) {
+          // Save order-level Pax metadata once per batch, on its first line.
+          // Other item rows keep {} (NOT NULL) to avoid duplicating photo data.
+          insertRequest
+            .input("PaxAssignments", sql.NVarChar(sql.MAX), row.itemNo === 1 ? paxAssignmentsJson : "{}")
+            .input("PaxColors", sql.NVarChar(sql.MAX), row.itemNo === 1 ? paxColorsJson : "{}")
+            .input("PaxImages", sql.NVarChar(sql.MAX), row.itemNo === 1 ? paxImagesJson : "{}");
+        }
+        await insertRequest.query(insertSql);
       }
       await tx.commit();
     } catch (error) {
@@ -406,6 +499,9 @@ type HoldUpsOrderDto = {
   tableContext: string;
   localPax: number;
   foreignPax: number;
+  paxAssignments: Record<string, string>;
+  paxColors: Record<string, number>;
+  paxImages: Record<string, string>;
   total: number;
   items: number;
   lines: HoldUpsLineDto[];
@@ -440,6 +536,10 @@ export async function GET(req: NextRequest) {
 
     const pool = await getPool();
     const locCode = await resolveLocCode(pool, String(session.userId ?? ""));
+    const paxSchema = await getPaxColumnStatus(pool);
+    const paxAssignmentsExpr = paxSchema.assignments ? "h.PaxAssignments" : "CAST(N'{}' AS nvarchar(max))";
+    const paxColorsExpr = paxSchema.colors ? "h.PaxColors" : "CAST(N'{}' AS nvarchar(max))";
+    const paxImagesExpr = paxSchema.images ? "h.PaxImages" : "CAST(N'{}' AS nvarchar(max))";
 
     const result = await pool
       .request()
@@ -460,6 +560,10 @@ export async function GET(req: NextRequest) {
            h.SetMenu AS SetMenu,
            h.NOPax AS NOPax,
            h.ForiPax AS ForiPax,
+           ${paxAssignmentsExpr} AS PaxAssignments,
+           ${paxColorsExpr} AS PaxColors,
+           ${paxImagesExpr} AS PaxImages,
+           h.ITEMNO AS ITEMNO,
            h.TxnDate AS TxnDate,
            h.TxnTime AS TxnTime,
            u.UserName AS StewardName
@@ -468,7 +572,7 @@ export async function GET(req: NextRequest) {
            ON LTRIM(RTRIM(u.UserId)) = LTRIM(RTRIM(h.StewId))
          WHERE ISNULL(h.CANCEL, 0) = 0
            AND (@loc = '' OR LTRIM(RTRIM(h.LocCode)) IN (@loc, ''))
-         ORDER BY h.TxnDate DESC, h.TxnTime DESC`,
+         ORDER BY h.TxnDate DESC, h.TxnTime DESC, h.ITEMNO ASC`,
       );
 
     const groups = new Map<string, HoldUpsOrderDto>();
@@ -502,6 +606,9 @@ export async function GET(req: NextRequest) {
           tableContext: serviceType === "Dining" ? tableNo : "",
           localPax: serviceType === "Dining" ? Math.max(0, nopax - foriPax) : 0,
           foreignPax: serviceType === "Dining" ? foriPax : 0,
+          paxAssignments: parsePaxObject(row.PaxAssignments, isString),
+          paxColors: parsePaxObject(row.PaxColors, isHue),
+          paxImages: parsePaxObject(row.PaxImages, isString),
           total: 0,
           items: 0,
           lines: [],
