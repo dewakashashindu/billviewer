@@ -1286,3 +1286,39 @@
   .pos-payment-pane .pos-payment-total-box.is-balance strong { font-size: 16px; }
   .pos-payment-pane .pos-payment-method-row { grid-template-columns: minmax(90px,.8fr) minmax(95px,.9fr) minmax(95px,1fr) 32px; }
 }
+
+/* Small final type-size bump for payment readability. */
+.pos-payment-pane .pos-payment-heading-copy h2,
+.pos-payment-pane .pos-payment-section-heading > div > strong { font-size: 14px; }
+.pos-payment-pane .pos-payment-heading-copy p,
+.pos-payment-pane .pos-payment-section-heading > div > small { font-size: 10px; }
+.pos-payment-pane .pos-payment-item-table th { font-size: 10px; }
+.pos-payment-pane .pos-payment-item-table td { font-size: 11px; }
+.pos-payment-pane .pos-payment-total-box small { font-size: 10px; }
+.pos-payment-pane .pos-payment-total-box strong { font-size: 18px; }
+.pos-payment-pane .pos-payment-total-box.is-balance strong { font-size: 19px; }
+.pos-payment-pane .pos-payment-available-heading strong { font-size: 11px; }
+.pos-payment-pane .pos-payment-available-heading small { font-size: 10px; }
+.pos-payment-pane .pos-payment-mode-strip button { font-size: 10.5px; }
+.pos-payment-pane .pos-payment-tender-label { font-size: 10px; }
+.pos-payment-pane .pos-payment-tender-label small { font-size: 9px; }
+.pos-payment-pane .pos-payment-table-head { font-size: 10px; }
+.pos-payment-pane .pos-payment-method-name { font-size: 11px; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-amount-input { font-size: 14px; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-amount-field > span { font-size: 10px; }
+.pos-payment-pane .pos-payment-method-row .pos-payment-remark-input { font-size: 10px; }
+.pos-payment-pane .pos-payment-entry-actions button { font-size: 10px; }
+.pos-payment-pane .pos-payment-billtypes button { font-size: 10.5px; }
+.pos-payment-pane .pos-payment-credit-toggle button,
+.pos-payment-pane .pos-payment-guest-type button { font-size: 10px; }
+.pos-payment-pane .pos-payment-credit-values { font-size: 9px; }
+.pos-payment-pane .pos-payment-summary-discount { font-size: 10px; }
+.pos-payment-pane .pos-payment-summary-discount input { font-size: 11px; }
+.pos-payment-pane .pos-payment-breakdown-toggle { font-size: 10.5px; }
+.pos-payment-pane .pos-payment-breakdown-toggle > small { font-size: 9px; }
+.pos-payment-pane .pos-payment-breakdown-totals > div,
+.pos-payment-pane .pos-payment-breakdown-totals dd { font-size: 9.5px; }
+@media (max-width: 767px) {
+  .pos-payment-pane .pos-payment-total-box strong { font-size: 16px; }
+  .pos-payment-pane .pos-payment-total-box.is-balance strong { font-size: 17px; }
+}
