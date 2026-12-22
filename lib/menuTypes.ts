@@ -12,6 +12,12 @@ export interface PosMenuItem {
   price: number;
   /** Item cost (Tbl_MenuItems.CostPrice) — used for KOT/BOT HoldUps rows. */
   cost?: number;
+  /** Per-item discount flags/rate from dbo.Tbl_MenuItems. */
+  discountedItem?: boolean;
+  itemDiscountPercentage?: number;
+  /** Item-level Other VAT eligibility and service-charge exclusion. */
+  otherVatCalItem?: boolean;
+  exclSerChg?: boolean;
   /** Kitchen/bar flag from Tbl_MenuItems.KOTBOT: "K" or "B". */
   kotBot?: string;
   category: string;

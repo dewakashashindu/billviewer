@@ -1322,3 +1322,109 @@
   .pos-payment-pane .pos-payment-total-box strong { font-size: 16px; }
   .pos-payment-pane .pos-payment-total-box.is-balance strong { font-size: 17px; }
 }
+
+/* Per-item and bill-wide discount visibility, driven by Tbl_MenuItems flags/rates. */
+.pos-payment-item-table th:first-child,.pos-payment-item-table td:first-child { width: 12%; }
+.pos-payment-item-table th:nth-child(2),.pos-payment-item-table td:nth-child(2) { width: 27%; }
+.pos-payment-item-table th:nth-child(3),.pos-payment-item-table td:nth-child(3) { width: 7%; }
+.pos-payment-item-table th:nth-child(4),.pos-payment-item-table td:nth-child(4) { width: 17%; }
+.pos-payment-item-table th:nth-child(5),.pos-payment-item-table td:nth-child(5) { width: 17%; }
+.pos-payment-item-table th:nth-child(6),.pos-payment-item-table td:nth-child(6) { width: 20%; text-align: right; }
+.pos-payment-item-table td.pos-payment-item-discount { color: #704B27; white-space: nowrap; }
+.pos-payment-item-discount strong { display: inline-block; margin-right: 4px; color: #694625; font-size: 9px; }
+.pos-payment-item-discount small { display: inline-block; color: #89643D; font-size: 8px; font-weight: 800; }
+.pos-payment-item-discount.is-none span { color: #A49A8F; }
+.pos-payment-item-table tfoot tr.pos-payment-item-discount-total td { border-top: 1px solid #E7D8C4; background: #F8F1E7; color: #67482D; font-weight: 900; }
+.pos-payment-discount-summary { display: grid; gap: 4px; margin: 0 8px 6px; padding: 6px 8px; border: 1px solid #E7D9C7; border-radius: 7px; background: #FBF7F1; }
+.pos-payment-discount-summary > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #79644D; font-size: 9px; }
+.pos-payment-discount-summary > div > span { display: flex; align-items: baseline; gap: 6px; }
+.pos-payment-discount-summary small { color: #927A5E; font-size: 8px; font-weight: 800; }
+.pos-payment-discount-summary strong { color: #63472E; font-size: 9px; font-variant-numeric: tabular-nums; }
+.pos-payment-discount-summary .is-total { padding-top: 4px; border-top: 1px solid #E6D7C4; color: #4F3824; font-weight: 900; }
+.pos-payment-discount-summary .is-total strong { color: #5C3D20; font-size: 10px; }
+.pos-payment-breakdown-totals > .pos-payment-discount-total { background: #F8F1E7; color: #5B4027; font-weight: 900; }
+.pos-payment-breakdown-totals > .pos-payment-discount-total dd { color: #684727; font-weight: 900; }
+@media (max-width: 767px) {
+  .pos-payment-item-table th:first-child,.pos-payment-item-table td:first-child,
+  .pos-payment-item-table th:nth-child(4),.pos-payment-item-table td:nth-child(4) { display: none; }
+  .pos-payment-item-table th:nth-child(2),.pos-payment-item-table td:nth-child(2) { width: 39%; }
+  .pos-payment-item-table th:nth-child(3),.pos-payment-item-table td:nth-child(3) { width: 9%; }
+  .pos-payment-item-table th:nth-child(5),.pos-payment-item-table td:nth-child(5) { width: 25%; }
+  .pos-payment-item-table th:nth-child(6),.pos-payment-item-table td:nth-child(6) { width: 27%; }
+  .pos-payment-item-discount strong { display: block; margin: 0; }
+  .pos-payment-item-discount small { display: block; }
+}
+
+/* Bill-level discount: percentage and value stay visible and are keypad-editable. */
+.pos-payment-pane .pos-payment-summary-discount {
+  display: grid;
+  grid-template-columns: minmax(84px, .8fr) minmax(90px, 1fr) minmax(110px, 1.15fr);
+  align-items: end;
+  gap: 6px;
+}
+.pos-payment-pane .pos-payment-summary-discount > strong {
+  align-self: center;
+  color: #604832;
+  font-size: 9px;
+  font-weight: 900;
+}
+.pos-payment-pane .pos-payment-summary-discount > label {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  color: #89745d;
+  font-size: 8px;
+  font-weight: 800;
+}
+.pos-payment-pane .pos-payment-summary-discount > label > span {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  color: #74583b;
+  white-space: nowrap;
+}
+.pos-payment-pane .pos-payment-summary-discount input {
+  width: 100%;
+  min-width: 0;
+  text-align: right;
+}
+@media (max-width: 520px) {
+  .pos-payment-pane .pos-payment-summary-discount {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pos-payment-pane .pos-payment-summary-discount > strong {
+    grid-column: 1 / -1;
+  }
+}
+.pos-payment-tax-inline { display: block; margin-top: 3px; color: #89765f; font-size: 8px; font-weight: 700; line-height: 1.35; }
+
+/* Item Details opens as a centered, bounded popup (not a full-screen view). */
+.pos-payment-items-backdrop { position: fixed; z-index: 240; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(43,30,19,.56); backdrop-filter: blur(2px); }
+.pos-payment-items-modal { display: flex; width: min(1160px,94vw); max-height: min(82vh,820px); flex-direction: column; overflow: hidden; border: 1px solid #DDCBB6; border-radius: 14px; background: #FFFEFC; box-shadow: 0 24px 70px rgba(37,24,13,.34); }
+.pos-payment-items-modal > header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px; border-bottom: 1px solid #EEE5DA; background: linear-gradient(180deg,#fff,#FCF9F5); }
+.pos-payment-items-modal > header h2 { margin: 3px 0 2px; color: #493521; font-family: Georgia,"Times New Roman",serif; font-size: 18px; }
+.pos-payment-items-modal > header small { color: #8D7A67; font-size: 9px; }
+.pos-payment-items-modal > header button { display: grid; width: 36px; height: 36px; flex: 0 0 36px; place-items: center; border: 1px solid #E3D6C6; border-radius: 8px; background: #fff; color: #69492F; font-size: 23px; cursor: pointer; }
+.pos-payment-items-modal-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.pos-payment-items-modal-table { width: 100%; min-width: 940px; border-collapse: collapse; color: #493521; font-size: 11px; }
+.pos-payment-items-modal-table th { position: sticky; top: 0; z-index: 1; padding: 10px 9px; border-bottom: 1px solid #E8DED3; background: #F6F1E9; color: #735A40; font-size: 9px; font-weight: 900; text-align: left; white-space: nowrap; }
+.pos-payment-items-modal-table td { padding: 11px 9px; border-bottom: 1px solid #F0EAE2; vertical-align: top; }
+.pos-payment-items-modal-table th:nth-child(n+3),.pos-payment-items-modal-table td:nth-child(n+3) { text-align: right; white-space: nowrap; }
+.pos-payment-items-modal-table td:nth-child(2) { min-width: 180px; white-space: normal; }
+.pos-payment-items-modal-table td.is-discounted { color: #704B27; font-weight: 850; }
+.pos-payment-items-modal-table td.is-discounted small { display: block; color: #8D6A43; font-size: 9px; }
+.pos-payment-items-modal-table td.is-none { color: #A49A8F; }
+.pos-payment-items-modal-table td.is-line-total { color: #513820; font-weight: 900; }
+.pos-payment-items-modal-table tfoot td { position: sticky; bottom: 0; border-top: 1px solid #E2D2BD; border-bottom: 0; background: #F8F1E7; color: #60442A; font-weight: 900; }
+.pos-payment-pane .pos-payment-item-heading-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.pos-payment-pane .pos-payment-item-heading-actions > b { color: #806B56; font-size: 9px; }
+.pos-payment-pane .pos-payment-items-open { display: inline-flex; min-height: 27px; align-items: center; justify-content: center; gap: 4px; padding: 0 8px; border: 1px solid #DCC8AF; border-radius: 6px; background: #FBF6EF; color: #65472F; font-size: 9px; font-weight: 850; cursor: pointer; }
+.pos-payment-pane .pos-payment-items-open:hover { border-color: #B89268; background: #F3E8D9; }
+@media (max-width: 767px) {
+  .pos-payment-items-backdrop { padding: 12px; }
+  .pos-payment-items-modal { width: 92vw; max-height: 82vh; border-radius: 12px; }
+  .pos-payment-items-modal > header { padding: 11px 12px; }
+  .pos-payment-items-modal-table { min-width: 900px; font-size: 10px; }
+  .pos-payment-items-modal-table th,.pos-payment-items-modal-table td { padding: 9px 7px; }
+}

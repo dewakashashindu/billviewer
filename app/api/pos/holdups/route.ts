@@ -5,9 +5,10 @@
 // GET  — loads the open tickets back as Orders-panel orders: rows are
 //         grouped per TableNo + TxnDate day (TableNo is the order's
 //         own number: T-07 / TA00023 / PU00001 / DL00001).
-// CostPrice + KOTBOT (K/B) are re-read from Tbl_MenuItems so the
-// ticket always carries authoritative menu-master values; the
-// client-sent values remain as fallback. Any failure rolls the
+// CostPrice, KOTBOT, discount, OtherVATCalItem and ExclSerChg plus
+// current tax settings are read from the database on POST. Existing
+// Tbl_HoldUps fields persist discount %, discount value, service charge
+// and the calculated batch net total. Any failure rolls the
 // whole transaction back so the POS can retry without half-sent
 // rows (sendKitchenTicket aborts on a non-OK response).
 // ============================================================
@@ -16,6 +17,7 @@ import sql from "mssql";
 import { getPool, isDbConfigured } from "@/lib/db";
 import { AccessDeniedError, requireWebPermission } from "@/lib/webAuthorization";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
+import { calculateForwardTotal, type ForwardCalculationConfig } from "@/lib/forwardCalculation";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -52,6 +54,10 @@ type HoldUpRow = {
   openItemDes: string;
   setMenu: 0 | 1;
   itemNo: number;
+  discountPercentage: number;
+  discountValue: number;
+  serviceCharge: number;
+  billNetTotal: number;
 };
 
 /** ServiceType → legacy OrderMode code (DI / TA / DL / PU). */
@@ -71,10 +77,9 @@ const num = (value: unknown, fallback = 0) => {
 };
 const kotFlag = (value: unknown) => (String(value ?? "").trim().toUpperCase() === "B" ? "B" : "K");
 
-// All 75 NOT NULL columns of dbo.Tbl_HoldUps. Values the POS does not
-// own yet are fixed defaults: SerialNo/RefNo/DisPre/TRACENO = 0 (float —
-// a blank string would fail the conversion), ITEMNO = per-row sequence,
-// dates without a business meaning = '1900-01-01', bits per plan.
+// All 75 NOT NULL columns of dbo.Tbl_HoldUps. Calculated DisPre, DisVal,
+// ServiceChg and BillNetTotal are bound from the authoritative batch
+// calculation; fields the POS does not own yet use legacy-safe defaults.
 const INSERT_SQL = `
   INSERT INTO dbo.Tbl_HoldUps (
     TableNo, SerialNo, StewId, RefNo, ItemCode, ItemDes, Qty, SalesPrice, KOTBOT,
@@ -90,16 +95,16 @@ const INSERT_SQL = `
     BillNetTotal, CloudInvNo, MemberName, SMSNO, LocCode, VoidApproved
   ) VALUES (
     @TableNo, 0, @StewId, 0, @ItemCode, @ItemDes, @Qty, @SalesPrice, @KOTBOT,
-    0, @OrderMode, '', @ItmCost, 0, 0, '0', '0',
+    0, @OrderMode, '', @ItmCost, @DisPre, @DisVal, '0', '0',
     '0', '', '0', @NOPax, @TxnDate, @TxnTime, '0', @OpenItm, 0,
-    '', 0, '0', '0', 0, @ITEMNO, '',
+    '', @ServiceChg, '0', '0', 0, @ITEMNO, '',
     '', 0, '0', @OpenItemDes, @SetMenu, '', '0',
     '', '', '', '', '1900-01-01',
     'N', '', 0, '', 0,
     '', '', 1, @ForiPax, '',
     '1900-01-01', '', 0, '', '',
     '', '', '', '', '',
-    '', 0, '', 0, 0,
+    '', 0, '', 0, @BillNetTotal,
     '', '', '', @LocCode, 0
   );`;
 
@@ -134,33 +139,89 @@ async function resolveLocCode(pool: sql.ConnectionPool, userId: string): Promise
   }
 }
 
-/** Authoritative ItmCost + KOTBOT from the menu master for this batch. */
-async function loadMenuInfo(
-  pool: sql.ConnectionPool,
-  itemCodes: string[],
-): Promise<Map<string, { cost: number; kotBot: string }>> {
-  const info = new Map<string, { cost: number; kotBot: string }>();
+type MenuCalculationInfo = {
+  cost: number;
+  kotBot: string;
+  discountedItem: boolean;
+  itemDiscountPercentage: number;
+  otherVatCalItem: boolean;
+  exclSerChg: boolean;
+};
+
+const asFlag = (value: unknown) => value === true || value === 1 || ["1", "Y", "YES", "TRUE", "T"].includes(String(value ?? "").trim().toUpperCase());
+const roundMoney = (value: number) => Math.round(Number((value * 100).toPrecision(15))) / 100;
+
+/** Read current menu flags/rates from the DB; optional legacy columns default off. */
+async function loadMenuInfo(pool: sql.ConnectionPool, itemCodes: string[]): Promise<Map<string, MenuCalculationInfo>> {
+  const info = new Map<string, MenuCalculationInfo>();
   if (!itemCodes.length) return info;
-  try {
-    const request = pool.request();
-    itemCodes.forEach((code, index) => request.input(`c${index}`, sql.VarChar(50), code));
-    const found = await request.query(
-      `SELECT LTRIM(RTRIM(MenuItmId)) AS id, ISNULL(CostPrice, 0) AS CostPrice,
-              LTRIM(RTRIM(ISNULL(KOTBOT, ''))) AS KOTBOT
-       FROM dbo.Tbl_MenuItems
-       WHERE LTRIM(RTRIM(MenuItmId)) IN (${itemCodes.map((_, index) => `@c${index}`).join(", ")})`,
-    );
-    for (const item of found.recordset) {
-      const rawFlag = String(item.KOTBOT ?? "").trim().toUpperCase();
-      info.set(String(item.id ?? "").trim().toUpperCase(), {
-        cost: Math.max(0, num(item.CostPrice, 0)),
-        kotBot: rawFlag === "K" || rawFlag === "B" ? rawFlag : "",
-      });
-    }
-  } catch {
-    /* best-effort: client-sent cost/flag remain as fallback */
+  const columns = await pool.request().query(`
+    SELECT LOWER(COLUMN_NAME) AS ColumnName
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA='dbo' AND TABLE_NAME='Tbl_MenuItems';
+  `);
+  const names = new Set<string>(columns.recordset.map((row) => String(row.ColumnName ?? "").toLowerCase()));
+  const optional = (column: string, fallback: string) => names.has(column.toLowerCase()) ? `ISNULL([${column}], ${fallback})` : fallback;
+  const request = pool.request();
+  itemCodes.forEach((code, index) => request.input(`c${index}`, sql.VarChar(50), code));
+  const found = await request.query(`
+    SELECT LTRIM(RTRIM(MenuItmId)) AS id,
+      ${optional("CostPrice", "0")} AS CostPrice,
+      ${names.has("kotbot") ? "LTRIM(RTRIM(ISNULL(KOTBOT, '')))" : "CAST('' AS char(2))"} AS KOTBOT,
+      ${optional("DiscountedItem", "0")} AS DiscountedItem,
+      ${optional("ItemDiscountPercentage", "0")} AS ItemDiscountPercentage,
+      ${optional("OtherVATCalItem", "0")} AS OtherVATCalItem,
+      ${optional("ExclSerChg", "0")} AS ExclSerChg
+    FROM dbo.Tbl_MenuItems
+    WHERE LTRIM(RTRIM(MenuItmId)) IN (${itemCodes.map((_, index) => `@c${index}`).join(", ")});
+  `);
+  for (const item of found.recordset) {
+    const rawFlag = String(item.KOTBOT ?? "").trim().toUpperCase();
+    info.set(String(item.id ?? "").trim().toUpperCase(), {
+      cost: Math.max(0, num(item.CostPrice, 0)),
+      kotBot: rawFlag === "K" || rawFlag === "B" ? rawFlag : "",
+      discountedItem: asFlag(item.DiscountedItem),
+      itemDiscountPercentage: Math.min(100, Math.max(0, num(item.ItemDiscountPercentage))),
+      otherVatCalItem: asFlag(item.OtherVATCalItem),
+      exclSerChg: asFlag(item.ExclSerChg),
+    });
   }
   return info;
+}
+
+async function loadCalculationConfig(pool: sql.ConnectionPool, mode: string): Promise<ForwardCalculationConfig> {
+  const application = await pool.request().input("mode", sql.VarChar(2), mode).query(`
+    SELECT TOP (2) ServiceChg, TDL, VAT, OtherVAT
+    FROM dbo.Tbl_TaxApplication
+    WHERE UPPER(LTRIM(RTRIM(ModeID)))=@mode;
+  `);
+  const rates = await pool.request().query(`
+    SELECT TOP (2) SerChgRate, VATRate, TDLRate, OVATRate, ItemWiseVATCalculation, OthVatName
+    FROM dbo.Tbl_VATRates;
+  `);
+  if (application.recordset.length !== 1 || rates.recordset.length !== 1) {
+    throw new Error("POS tax application/rate settings are missing or duplicated; KOT was not saved.");
+  }
+  const a = application.recordset[0] as Record<string, unknown>;
+  const r = rates.recordset[0] as Record<string, unknown>;
+  const asRate = (value: unknown, name: string) => {
+    const rate = value == null || value === "" ? 0 : Number(value);
+    if (!Number.isFinite(rate) || rate < 0) throw new Error(`Invalid rate in ${name}.`);
+    return rate;
+  };
+  return {
+    mode,
+    serviceChargeEnabled: asFlag(a.ServiceChg),
+    tdlEnabled: asFlag(a.TDL),
+    vatEnabled: asFlag(a.VAT),
+    otherVatEnabled: asFlag(a.OtherVAT),
+    serviceChargeRate: asRate(r.SerChgRate, "SerChgRate"),
+    tdlRate: asRate(r.TDLRate, "TDLRate"),
+    vatRate: asRate(r.VATRate, "VATRate"),
+    otherVatRate: asRate(r.OVATRate, "OVATRate"),
+    otherVatName: String(r.OthVatName ?? "Other VAT").trim() || "Other VAT",
+    itemWiseVatCalculation: asFlag(r.ItemWiseVATCalculation),
+  };
 }
 
 export async function POST(req: NextRequest) {
@@ -229,12 +290,41 @@ export async function POST(req: NextRequest) {
         openItemDes: str(raw.openItemDes, 100).trim(),
         setMenu: num(raw.setMenu, 0) ? 1 : 0,
         itemNo: index + 1,
+        discountPercentage: 0,
+        discountValue: 0,
+        serviceCharge: 0,
+        billNetTotal: 0,
       });
     }
 
     const pool = await getPool();
     const locCode = await resolveLocCode(pool, String(session.userId ?? ""));
     const menuInfo = await loadMenuInfo(pool, [...new Set(rows.map((row) => row.itemCode.toUpperCase()))]);
+    const calculationConfig = await loadCalculationConfig(pool, orderMode);
+    const calculationLines = rows.map((row) => {
+      const info = menuInfo.get(row.itemCode.toUpperCase());
+      const gross = roundMoney(row.salesPrice * row.qty);
+      const discountPercentage = info?.discountedItem ? info.itemDiscountPercentage : 0;
+      const discountValue = roundMoney(gross * discountPercentage / 100);
+      row.discountPercentage = discountPercentage;
+      row.discountValue = discountValue;
+      return {
+        gross,
+        discount: discountValue,
+        otherVatCalItem: info?.otherVatCalItem ?? false,
+        exclSerChg: info?.exclSerChg ?? false,
+      };
+    });
+    const calculation = calculateForwardTotal({
+      gross: calculationLines.reduce((sum, line) => sum + line.gross, 0),
+      discount: calculationLines.reduce((sum, line) => sum + line.discount, 0),
+      lines: calculationLines,
+    }, calculationConfig);
+    const lineCalculations = calculation.lines ?? [];
+    rows.forEach((row, index) => {
+      row.serviceCharge = lineCalculations[index]?.serviceCharge ?? 0;
+      row.billNetTotal = calculation.netTotal;
+    });
 
     const now = new Date();
     const tx = await pool.transaction();
@@ -255,6 +345,10 @@ export async function POST(req: NextRequest) {
           .input("KOTBOT", sql.VarChar(2), kotBot)
           .input("OrderMode", sql.VarChar(2), orderMode)
           .input("ItmCost", sql.Float, itmCost)
+          .input("DisPre", sql.Float, row.discountPercentage)
+          .input("DisVal", sql.Float, row.discountValue)
+          .input("ServiceChg", sql.Float, row.serviceCharge)
+          .input("BillNetTotal", sql.Float, row.billNetTotal)
           .input("NOPax", sql.VarChar(10), nopax)
           .input("TxnDate", sql.DateTime, now)
           .input("TxnTime", sql.DateTime, now)

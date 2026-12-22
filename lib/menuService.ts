@@ -83,6 +83,10 @@ interface MenuColumns {
   fastMoving: ColSrc;
   costPrice: ColSrc;
   kotBot: ColSrc;
+  discountedItem: ColSrc;
+  itemDiscountPercentage: ColSrc;
+  otherVatCalItem: ColSrc;
+  exclSerChg: ColSrc;
 }
 let menuColsCache: MenuColumns | null = null;
 
@@ -121,6 +125,10 @@ async function resolveMenuColumns(pool: sql.ConnectionPool): Promise<MenuColumns
     fastMoving: viewCols.has("fastmoving") ? "a" : null,
     costPrice: pick("CostPrice"),
     kotBot: pick("KOTBOT"),
+    discountedItem: pick("DiscountedItem"),
+    itemDiscountPercentage: pick("ItemDiscountPercentage"),
+    otherVatCalItem: pick("OtherVATCalItem"),
+    exclSerChg: pick("ExclSerChg"),
   };
   console.log("Menu columns resolved:", menuColsCache);
   return menuColsCache;
@@ -359,6 +367,10 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
   const fastMovingCol = col(cols.fastMoving, "FastMoving");
   const costCol = col(cols.costPrice, "CostPrice");
   const kotBotCol = col(cols.kotBot, "KOTBOT");
+  const discountedItemCol = col(cols.discountedItem, "DiscountedItem");
+  const itemDiscountPercentageCol = col(cols.itemDiscountPercentage, "ItemDiscountPercentage");
+  const otherVatCalItemCol = col(cols.otherVatCalItem, "OtherVATCalItem");
+  const exclSerChgCol = col(cols.exclSerChg, "ExclSerChg");
 
   const res = await pool.request().query(`
     SELECT
@@ -372,6 +384,10 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
       a.SalesPrice,
       ${costCol ? costCol : "CAST(0 AS float)"} AS CostPrice,
       ${kotBotCol ? `LTRIM(RTRIM(${kotBotCol}))` : "CAST('K' AS char(2))"} AS KOTBOT,
+      ${discountedItemCol ? `ISNULL(${discountedItemCol}, 0)` : "CAST(0 AS bit)"} AS DiscountedItem,
+      ${itemDiscountPercentageCol ? `ISNULL(${itemDiscountPercentageCol}, 0)` : "CAST(0 AS float)"} AS ItemDiscountPercentage,
+      ${otherVatCalItemCol ? `ISNULL(${otherVatCalItemCol}, 0)` : "CAST(0 AS bit)"} AS OtherVATCalItem,
+      ${exclSerChgCol ? `ISNULL(${exclSerChgCol}, 0)` : "CAST(0 AS bit)"} AS ExclSerChg,
       a.Category,
       ${fastMovingCol ? `CASE WHEN ${fastMovingCol} = 1 THEN 1 ELSE 0 END` : "CAST(0 AS int)"} AS FastMoving,
       a.Level1, a.Level2, a.Level3, a.Level4, a.Level5, a.Level6, a.Level7,
@@ -441,6 +457,10 @@ export async function getPosMenuItems(): Promise<PosMenuItem[]> {
       price: n(row.SalesPrice),
       cost: n(row.CostPrice),
       kotBot: s(row.KOTBOT).toUpperCase() === "B" ? "B" : "K",
+      discountedItem: isFlagEnabled(row.DiscountedItem),
+      itemDiscountPercentage: Math.min(100, Math.max(0, n(row.ItemDiscountPercentage))),
+      otherVatCalItem: isFlagEnabled(row.OtherVATCalItem),
+      exclSerChg: isFlagEnabled(row.ExclSerChg),
       category: s(row.Category) || "Other",
       levels,
       description: s(row.DisplayItemDes),

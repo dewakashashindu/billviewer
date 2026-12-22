@@ -27,7 +27,7 @@ type PaymentAmounts = Record<PaymentMethod, number>;
 type PaymentBillType = "Standard" | "Cost" | "Complimentary";
 type PaymentGuestType = "Standard Guest" | "VAT Free";
 type PaymentCustomerMode = "credit" | "non-credit";
-type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount" };
+type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount-value" } | { kind: "discount-percent" };
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderPanelTab = "current" | "previous";
@@ -66,6 +66,20 @@ type CartLine = {
   comboRmks?: ComboRemark[];
   people?: string[];
 };
+
+const forwardLinesFromCart = (lines: CartLine[], menuItems: Product[]) => lines.map((line) => {
+  const item = menuItems.find((candidate) => candidate.id.trim().toUpperCase() === line.product.id.trim().toUpperCase());
+  const discountedItem = item?.discountedItem ?? line.product.discountedItem ?? false;
+  const percentage = discountedItem ? Math.min(100, Math.max(0, Number(item?.itemDiscountPercentage ?? line.product.itemDiscountPercentage ?? 0) || 0)) : 0;
+  const gross = Math.max(0, line.qty * line.unitPrice);
+  const discount = percentage > 0 ? Math.round(Number((gross * percentage / 100 * 100).toPrecision(15))) / 100 : 0;
+  return {
+    gross,
+    discount,
+    otherVatCalItem: item?.otherVatCalItem ?? line.product.otherVatCalItem ?? false,
+    exclSerChg: item?.exclSerChg ?? line.product.exclSerChg ?? false,
+  };
+});
 
 type CustomerDetails = {
   phone: string;
@@ -823,6 +837,7 @@ export default function PosWorkspace() {
   const [paymentModesStatus, setPaymentModesStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [paymentDiscounts, setPaymentDiscounts] = useState<Record<string, number>>({});
   const [paymentBreakdownExpanded, setPaymentBreakdownExpanded] = useState(false);
+  const [paymentItemsModalOpen, setPaymentItemsModalOpen] = useState(false);
   const [paymentDeliveryCharges, setPaymentDeliveryCharges] = useState<Record<string, number>>({});
   const [forwardConfig, setForwardConfig] = useState<ForwardCalculationConfig | null>(null);
   const [forwardConfigMode, setForwardConfigMode] = useState<string>("");
@@ -1326,8 +1341,67 @@ export default function PosWorkspace() {
     ? paymentRemarks[selectedPaymentOrder.id] ?? {}
     : {};
   const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
-  const selectedPaymentDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
+  const storedPaymentManualDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
   const selectedPaymentGross = selectedPaymentOrder?.total ?? 0;
+  const paymentLineDiscounts = useMemo(() => {
+    if (!selectedPaymentOrder) return [] as { lineId: string; discountedItem: boolean; discounted: boolean; percentage: number; gross: number; amount: number; otherVatCalItem: boolean; exclSerChg: boolean }[];
+    return selectedPaymentOrder.lines.map((line) => {
+      const menuItem = menuItems.find((item) => item.id.trim().toUpperCase() === line.product.id.trim().toUpperCase());
+      const discounted = menuItem?.discountedItem ?? line.product.discountedItem ?? false;
+      const rawPercentage = menuItem?.itemDiscountPercentage ?? line.product.itemDiscountPercentage ?? 0;
+      const percentage = discounted && Number.isFinite(rawPercentage) ? Math.min(100, Math.max(0, rawPercentage)) : 0;
+      const gross = Math.max(0, line.unitPrice * line.qty);
+      const amount = percentage > 0
+        ? Math.round(Number((gross * percentage / 100 * 100).toPrecision(15))) / 100
+        : 0;
+      return {
+        lineId: line.id,
+        discountedItem: discounted,
+        discounted: discounted && percentage > 0,
+        percentage,
+        gross,
+        amount,
+        otherVatCalItem: menuItem?.otherVatCalItem ?? line.product.otherVatCalItem ?? false,
+        exclSerChg: menuItem?.exclSerChg ?? line.product.exclSerChg ?? false,
+      };
+    });
+  }, [selectedPaymentOrder, menuItems]);
+  const selectedItemDiscount = Math.min(selectedPaymentGross, paymentLineDiscounts.reduce((sum, line) => sum + line.amount, 0));
+  const selectedBillDiscountEligibleGross = paymentLineDiscounts.reduce(
+    (sum, line) => sum + (line.discountedItem && line.amount === 0 ? line.gross : 0),
+    0,
+  );
+  const selectedPaymentManualDiscount = Math.min(selectedBillDiscountEligibleGross, storedPaymentManualDiscount);
+  const selectedPaymentManualDiscountPercentage = selectedBillDiscountEligibleGross > 0
+    ? Math.min(100, Math.round(Number((selectedPaymentManualDiscount / selectedBillDiscountEligibleGross * 100 * 100).toPrecision(15))) / 100)
+    : 0;
+  const paymentCalculationLines = useMemo(() => {
+    let remainingOrderDiscount = selectedPaymentManualDiscount;
+    const eligibleLines = paymentLineDiscounts.filter((line) => line.discountedItem && line.amount === 0);
+    const lastEligibleLineId = eligibleLines.at(-1)?.lineId;
+    return paymentLineDiscounts.map((line) => {
+      let orderDiscount = 0;
+      if (line.discountedItem && line.amount === 0 && selectedBillDiscountEligibleGross > 0) {
+        orderDiscount = line.lineId === lastEligibleLineId
+          ? remainingOrderDiscount
+          : Math.min(remainingOrderDiscount, Math.round(Number((selectedPaymentManualDiscount * line.gross / selectedBillDiscountEligibleGross * 100).toPrecision(15))) / 100);
+        remainingOrderDiscount = Math.max(0, Math.round(Number(((remainingOrderDiscount - orderDiscount) * 100).toPrecision(15))) / 100);
+      }
+      return {
+        gross: line.gross,
+        discount: Math.min(line.gross, line.amount + orderDiscount),
+        otherVatCalItem: line.otherVatCalItem,
+        exclSerChg: line.exclSerChg,
+      };
+    });
+  }, [paymentLineDiscounts, selectedBillDiscountEligibleGross, selectedPaymentManualDiscount]);
+  const selectedPaymentDiscount = Math.min(selectedPaymentGross, selectedItemDiscount + selectedPaymentManualDiscount);
+  const selectedItemDiscountPercentage = selectedPaymentGross > 0
+    ? Math.round(Number((selectedItemDiscount / selectedPaymentGross * 100 * 100).toPrecision(15))) / 100
+    : 0;
+  const selectedPaymentDiscountPercentage = selectedPaymentGross > 0
+    ? Math.round(Number((selectedPaymentDiscount / selectedPaymentGross * 100 * 100).toPrecision(15))) / 100
+    : 0;
   const selectedPaymentDeliveryCharge = selectedPaymentOrder ? Math.max(0, paymentDeliveryCharges[selectedPaymentOrder.id] ?? 0) : 0;
   const selectedCalculationService = activeSection === "orders"
     ? (selectedPaymentOrder?.serviceType ?? null)
@@ -1353,11 +1427,12 @@ export default function PosWorkspace() {
         gross: selectedPaymentGross,
         discount: selectedPaymentDiscount,
         deliveryCharge: selectedPaymentOrder.serviceType === "Delivery" ? selectedPaymentDeliveryCharge : 0,
+        lines: paymentCalculationLines,
       }, forwardConfig);
     } catch {
       return null;
     }
-  }, [calculationConfigReady, forwardConfig, forwardConfigMode, selectedPaymentOrder, selectedPaymentGross, selectedPaymentDiscount, selectedPaymentDeliveryCharge]);
+  }, [calculationConfigReady, forwardConfig, forwardConfigMode, selectedPaymentOrder, selectedPaymentGross, selectedPaymentDiscount, selectedPaymentDeliveryCharge, paymentCalculationLines]);
   const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : paymentCalculation?.netTotal ?? 0;
   const paymentCalculationReady = selectedPaymentBillType === "Complimentary" || Boolean(paymentCalculation);
   const selectedPaymentPaid = selectedPaymentMethodIds.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
@@ -1396,30 +1471,38 @@ export default function PosWorkspace() {
       }
     };
     void loadSettings();
-    const refreshTimer = window.setInterval(() => { void loadSettings(); }, 30_000);
     return () => {
       active = false;
       controller?.abort();
-      window.clearInterval(refreshTimer);
     };
-  }, [forwardConfigReload, selectedCalculationMode]);
+  }, [forwardConfigReload, selectedCalculationMode, selectedPaymentOrder?.id]);
 
   const registrationCalculation = useMemo<ForwardCalculationResult | null>(() => {
     if (activeSection !== "registration" || !calculationConfigReady || !forwardConfig || forwardConfigMode !== serviceModeCode[serviceType] || forwardConfig.itemWiseVatCalculation) return null;
     try {
-      return calculateForwardTotal({ gross: orderTotal }, forwardConfig);
+      const lines = forwardLinesFromCart(cart, menuItems);
+      return calculateForwardTotal({
+        gross: orderTotal,
+        discount: lines.reduce((sum, line) => sum + line.discount, 0),
+        lines,
+      }, forwardConfig);
     } catch {
       return null;
     }
-  }, [activeSection, calculationConfigReady, forwardConfig, forwardConfigMode, orderTotal, serviceType]);
+  }, [activeSection, calculationConfigReady, forwardConfig, forwardConfigMode, orderTotal, serviceType, cart, menuItems]);
   const previousOrderCalculation = useMemo<ForwardCalculationResult | null>(() => {
     if (!editingSavedOrder || !calculationConfigReady || !forwardConfig || forwardConfigMode !== serviceModeCode[editingSavedOrder.serviceType] || forwardConfig.itemWiseVatCalculation) return null;
     try {
-      return calculateForwardTotal({ gross: editingSavedOrder.total }, forwardConfig);
+      const lines = forwardLinesFromCart(editingSavedOrder.lines, menuItems);
+      return calculateForwardTotal({
+        gross: editingSavedOrder.total,
+        discount: lines.reduce((sum, line) => sum + line.discount, 0),
+        lines,
+      }, forwardConfig);
     } catch {
       return null;
     }
-  }, [editingSavedOrder, calculationConfigReady, forwardConfig, forwardConfigMode]);
+  }, [editingSavedOrder, calculationConfigReady, forwardConfig, forwardConfigMode, menuItems]);
   const currentCustomerDigits = customer.phone.replace(/\D/g, "");
   const previousOrders = useMemo(() => orders.filter((order) => {
     if (order.id === editingOrderId) return true;
@@ -2751,6 +2834,7 @@ export default function PosWorkspace() {
 
   const openPaymentForOrder = (order: PosOrder) => {
     if (settledOrderIds.has(order.id)) return;
+    setPaymentItemsModalOpen(false);
     setPaymentBreakdownExpanded(false);
     setPaymentOrderId(order.id);
     const initialRows = paymentMethodRowsByOrder[order.id]
@@ -2776,7 +2860,11 @@ export default function PosWorkspace() {
   };
 
   const openPaymentKeypad = (target: PaymentKeypadTarget) => {
-    const value = target.kind === "discount" ? selectedPaymentDiscount : selectedPaymentAmounts[target.method] || 0;
+    const value = target.kind === "discount-value"
+      ? selectedPaymentManualDiscount
+      : target.kind === "discount-percent"
+        ? selectedPaymentManualDiscountPercentage
+        : selectedPaymentAmounts[target.method] || 0;
     if (target.kind === "payment") setActivePaymentMethod(target.method);
     setPaymentKeypadValue(value ? String(value) : "");
     setPaymentKeypadTarget(target);
@@ -2825,7 +2913,8 @@ export default function PosWorkspace() {
   const closePaymentKeypad = (commit: boolean) => {
     if (commit && paymentKeypadTarget && selectedPaymentOrder) {
       const value = Number(paymentKeypadValue) || 0;
-      if (paymentKeypadTarget.kind === "discount") updatePaymentDiscount(value);
+      if (paymentKeypadTarget.kind === "discount-value") updatePaymentDiscount(value);
+      else if (paymentKeypadTarget.kind === "discount-percent") updatePaymentDiscount(selectedBillDiscountEligibleGross * Math.min(100, Math.max(0, value)) / 100);
       else setPaymentMethodAmount(selectedPaymentOrder.id, paymentKeypadTarget.method, value);
     }
     setPaymentKeypadTarget(null);
@@ -2864,7 +2953,10 @@ export default function PosWorkspace() {
 
   const updatePaymentDiscount = (value: number) => {
     if (!selectedPaymentOrder) return;
-    const discount = Number.isFinite(value) ? Math.min(selectedPaymentGross, Math.max(0, value)) : 0;
+    const maxManualDiscount = Math.max(0, selectedBillDiscountEligibleGross);
+    const discount = Number.isFinite(value)
+      ? Math.round(Number((Math.min(maxManualDiscount, Math.max(0, value)) * 100).toPrecision(15))) / 100
+      : 0;
     setPaymentDiscounts((current) => ({ ...current, [selectedPaymentOrder.id]: discount }));
   };
 
@@ -2895,6 +2987,7 @@ export default function PosWorkspace() {
     const reference = selectedPaymentOrder.reference;
     setSettledOrderIds((current) => new Set(current).add(selectedPaymentOrder.id));
     setPaymentKeypadTarget(null);
+    setPaymentItemsModalOpen(false);
     setPaymentOrderId(null);
     setMobilePaymentView("orders");
     notify(`${reference} settled in this POS session. Connect a payment API to persist settlement.`);
@@ -2907,7 +3000,7 @@ export default function PosWorkspace() {
 
   const cancelSelectedPayment = () => {
     if (selectedPaymentOrder) {
-      const hasDraft = selectedPaymentPaid > 0 || selectedPaymentDiscount > 0 || Object.values(selectedPaymentRemarks).some((remark) => Boolean(remark?.trim()));
+      const hasDraft = selectedPaymentPaid > 0 || selectedPaymentManualDiscount > 0 || Object.values(selectedPaymentRemarks).some((remark) => Boolean(remark?.trim()));
       const message = hasDraft
         ? `Cancel payment for ${selectedPaymentOrder.reference}? Entered payment amounts, remarks and discount will be cleared; the order will remain open.`
         : `Close payment details for ${selectedPaymentOrder.reference}? The order will remain open.`;
@@ -2919,6 +3012,7 @@ export default function PosWorkspace() {
       }
     }
     setPaymentKeypadTarget(null);
+    setPaymentItemsModalOpen(false);
     setPaymentOrderId(null);
     setMobilePaymentView("orders");
   };
@@ -3858,16 +3952,17 @@ export default function PosWorkspace() {
                 </header>
                 <div className="pos-payment-scroll">
                   <section className="pos-payment-item-card" aria-label="Item details for selected order">
-                    <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><b>{selectedPaymentOrder.items} items</b></div>
+                    <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><div className="pos-payment-item-heading-actions"><b>{selectedPaymentOrder.items} items</b><button type="button" className="pos-payment-items-open" onClick={() => setPaymentItemsModalOpen(true)} aria-haspopup="dialog" aria-label="Open all item details in a popup" title="View all item details">▢ <span>View all</span></button></div></div>
                     <div className="pos-payment-item-table-wrap">
                       <table className="pos-payment-item-table">
-                        <thead><tr><th>ItemCode</th><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th></tr></thead>
+                        <thead><tr><th>ItemCode</th><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th><th>Item discount</th></tr></thead>
                         <tbody>
-                          {selectedPaymentOrder.lines.map((line) => (
-                            <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td></tr>
-                          ))}
+                          {selectedPaymentOrder.lines.map((line) => {
+                            const itemDiscount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
+                            return <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td><td className={itemDiscount?.discounted ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discounted ? <><strong>{itemDiscount.percentage}%</strong><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
+                          })}
                         </tbody>
-                        <tfoot><tr><td colSpan={4}>Gross</td><td>{money(selectedPaymentGross)}</td></tr></tfoot>
+                        <tfoot><tr><td colSpan={5}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={5}>Item discount total · {selectedItemDiscountPercentage.toFixed(2)}%</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
                       </table>
                     </div>
                   </section>
@@ -3924,7 +4019,16 @@ export default function PosWorkspace() {
                       </div>
                       <div className="pos-payment-credit-values"><span>Used Credit <b>{money(0)}</b></span><span>Ava Credit <b>{money(0)}</b></span></div>
                       <div className="pos-payment-guest-type"><span>Guest Type</span><div role="group" aria-label="Guest type">{(["Standard Guest", "VAT Free"] as const).map((type) => <button type="button" key={type} className={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type ? "is-active" : ""} aria-pressed={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type} onClick={() => setPaymentGuestTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}>{type === "Standard Guest" ? "Std.Guest" : "VAT Free"}</button>)}</div></div>
-                      <label className="pos-payment-summary-discount"><span>Bill Discount</span><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentDiscount} onClick={() => openPaymentKeypad({ kind: "discount" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount" }); } }} aria-haspopup="dialog" aria-label="Discount amount · open touch keypad" title="Tap to enter a discount with the touch keypad" /></span></label>
+                      <div className="pos-payment-summary-discount" aria-label="Additional bill-level discount">
+                        <strong>Additional bill discount</strong>
+                        <label><small>Percent</small><span><input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscountPercentage.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-percent" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-percent" }); } }} aria-haspopup="dialog" aria-label="Bill discount percentage · open touch keypad" title="Enter percentage; value is calculated from eligible items" />%</span></label>
+                        <label><small>Value</small><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscount.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-value" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-value" }); } }} aria-haspopup="dialog" aria-label="Bill discount value · open touch keypad" title="Enter value; percentage is calculated from eligible items" /></span></label>
+                      </div>
+                      <div className="pos-payment-discount-summary" aria-label="Discount totals">
+                        <div><span>Item discounts <small>{selectedItemDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedItemDiscount)}</strong></div>
+                        <div><span>Bill-level discount <small>{selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items</small></span><strong>−{money(selectedPaymentManualDiscount)}</strong></div>
+                        <div className="is-total"><span>Total bill discount <small>{selectedPaymentDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedPaymentDiscount)}</strong></div>
+                      </div>
                       <button
                         className="pos-payment-breakdown-toggle"
                         type="button"
@@ -3948,6 +4052,9 @@ export default function PosWorkspace() {
                           )}
                           <dl className="pos-payment-totals pos-payment-breakdown-totals">
                             <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
+                            <div><dt>Item-wise discount · {selectedItemDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedItemDiscount)}</dd></div>
+                            <div><dt>Bill-level discount · {selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items</dt><dd>−{money(selectedPaymentManualDiscount)}</dd></div>
+                            <div className="pos-payment-discount-total"><dt>Total discount · {selectedPaymentDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedPaymentDiscount)}</dd></div>
                             <div><dt>Gross After Dis</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
                             <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
                             <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
@@ -3992,6 +4099,47 @@ export default function PosWorkspace() {
       </section>
       )}
 
+      {paymentItemsModalOpen && selectedPaymentOrder && (
+        <div
+          className="pos-payment-items-backdrop"
+          role="presentation"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentItemsModalOpen(false); }}
+        >
+          <section
+            className="pos-payment-items-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pos-payment-items-modal-title"
+            onKeyDown={(event) => { if (event.key === "Escape") setPaymentItemsModalOpen(false); }}
+          >
+            <header>
+              <div><span className="pos-orders-eyebrow">ORDER ITEMS · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-items-modal-title">Item Details</h2><small>{selectedPaymentOrder.items} items · discount, Other VAT and Service Charge by item</small></div>
+              <button type="button" onClick={() => setPaymentItemsModalOpen(false)} aria-label="Close item details">×</button>
+            </header>
+            <div className="pos-payment-items-modal-scroll">
+              <table className="pos-payment-items-modal-table">
+                <thead><tr><th>Item Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th><th>Item Discount</th><th>Other VAT</th><th>Service Charge</th><th>Line Total</th></tr></thead>
+                <tbody>
+                  {selectedPaymentOrder.lines.map((line, index) => {
+                    const discount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
+                    const lineCalculation = paymentCalculation?.lines?.[index];
+                    return <tr key={line.id}>
+                      <td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td>
+                      <td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td>
+                      <td className={discount?.discounted ? "is-discounted" : "is-none"}>{discount?.discounted ? <><strong>{discount.percentage}%</strong><small>−{money(discount.amount)}</small></> : "—"}</td>
+                      <td>{lineCalculation ? money(lineCalculation.otherVat) : "—"}</td>
+                      <td>{lineCalculation ? money(lineCalculation.serviceCharge) : "—"}</td>
+                      <td className="is-line-total">{lineCalculation ? money(lineCalculation.netTotal) : "—"}</td>
+                    </tr>;
+                  })}
+                </tbody>
+                <tfoot><tr><td colSpan={4}>Order totals</td><td>{money(selectedPaymentGross)}</td><td>−{money(selectedItemDiscount)}</td><td>{money(paymentCalculation?.otherVat ?? 0)}</td><td>{money(paymentCalculation?.serviceCharge ?? 0)}</td><td className="is-line-total">{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</td></tr></tfoot>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
       {selectedPaymentOrder && <div className="pos-customer-slip" aria-hidden="true">
         <header><span>MILA MIRISSA</span><strong>Customer Slip</strong><small>{selectedPaymentOrder.reference} · {selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time}</small></header>
         <table><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{selectedPaymentOrder.lines.map((line) => <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(cartLineAmount(line))}</td></tr>)}</tbody></table>
@@ -4004,8 +4152,8 @@ export default function PosWorkspace() {
 
       {paymentKeypadTarget && selectedPaymentOrder && <div className="pos-payment-keypad-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePaymentKeypad(false); }}>
         <section className="pos-payment-keypad" role="dialog" aria-modal="true" aria-labelledby="pos-payment-keypad-title" onKeyDown={(event) => { if (event.key === "Escape") closePaymentKeypad(false); }}>
-          <header><div><span className="pos-orders-eyebrow">TOUCH INPUT · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-keypad-title">{paymentKeypadTarget.kind === "discount" ? "Enter Discount" : `Enter ${getPaymentModeDisplay(paymentKeypadTarget.method, paymentModeCatalog).label} Amount`}</h2></div><button type="button" onClick={() => closePaymentKeypad(false)} aria-label="Close keypad">×</button></header>
-          <output className="pos-payment-keypad-display" aria-live="polite"><small>Rs.</small>{paymentKeypadValue || "0"}</output>
+          <header><div><span className="pos-orders-eyebrow">TOUCH INPUT · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-keypad-title">{paymentKeypadTarget.kind === "discount-percent" ? "Enter Discount Percentage" : paymentKeypadTarget.kind === "discount-value" ? "Enter Discount Value" : `Enter ${getPaymentModeDisplay(paymentKeypadTarget.method, paymentModeCatalog).label} Amount`}</h2></div><button type="button" onClick={() => closePaymentKeypad(false)} aria-label="Close keypad">×</button></header>
+          <output className="pos-payment-keypad-display" aria-live="polite"><small>{paymentKeypadTarget.kind === "discount-percent" ? "%" : "Rs."}</small>{paymentKeypadValue || "0"}</output>
           <div className={`pos-payment-keypad-body ${paymentKeypadTarget.kind === "payment" && getPaymentModeDisplay(paymentKeypadTarget.method, paymentModeCatalog).isCash ? "has-cash-denominations" : ""}`}>
             <div className="pos-payment-keypad-grid" aria-label="Touch number pad">
               {["7", "8", "9", "4", "5", "6", "1", "2", "3"].map((key) => <button key={key} type="button" onClick={() => pressPaymentKeypad(key)}>{key}</button>)}
