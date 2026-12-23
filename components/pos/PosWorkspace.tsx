@@ -27,6 +27,7 @@ type PaymentAmounts = Record<PaymentMethod, number>;
 type PaymentBillType = "Standard" | "Cost" | "Complimentary";
 type PaymentGuestType = "Standard Guest" | "VAT Free";
 type PaymentCustomerMode = "credit" | "non-credit";
+type PaymentCreditCustomer = { cusCode: string; cusName: string; address: string; phone: string; email: string; disPre: number; creditValue: number | null; usedCredit: number | null };
 type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount-value" } | { kind: "discount-percent" };
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
@@ -861,6 +862,13 @@ export default function PosWorkspace() {
   const [paymentBillTypes, setPaymentBillTypes] = useState<Record<string, PaymentBillType>>({});
   const [paymentGuestTypes, setPaymentGuestTypes] = useState<Record<string, PaymentGuestType>>({});
   const [paymentCustomerModes, setPaymentCustomerModes] = useState<Record<string, PaymentCustomerMode>>({});
+  const [paymentCreditCustomers, setPaymentCreditCustomers] = useState<Record<string, PaymentCreditCustomer>>({});
+  const [creditCustomerModalOpen, setCreditCustomerModalOpen] = useState(false);
+  const [creditCustomerModalOrderId, setCreditCustomerModalOrderId] = useState<string | null>(null);
+  const [creditCustomerSearch, setCreditCustomerSearch] = useState("");
+  const [creditCustomerRows, setCreditCustomerRows] = useState<PaymentCreditCustomer[]>([]);
+  const [creditCustomerLoading, setCreditCustomerLoading] = useState(false);
+  const [creditCustomerError, setCreditCustomerError] = useState("");
   const [paymentRemarks, setPaymentRemarks] = useState<Record<string, Partial<Record<PaymentMethod, string>>>>({});
   const [activePaymentMethod, setActivePaymentMethod] = useState<PaymentMethod>("");
   const [settledOrderIds, setSettledOrderIds] = useState<Set<string>>(() => new Set());
@@ -1392,6 +1400,9 @@ export default function PosWorkspace() {
     ? paymentRemarks[selectedPaymentOrder.id] ?? {}
     : {};
   const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
+  const selectedPaymentCustomerMode: PaymentCustomerMode = selectedPaymentOrder ? paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit" : "non-credit";
+  const selectedPaymentCreditCustomer = selectedPaymentOrder ? paymentCreditCustomers[selectedPaymentOrder.id] ?? null : null;
+  const selectedPaymentIsCredit = selectedPaymentCustomerMode === "credit" && Boolean(selectedPaymentCreditCustomer);
   const storedPaymentManualDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
   const selectedPaymentGross = selectedPaymentOrder?.total ?? 0;
   const paymentLineDiscounts = useMemo(() => {
@@ -1426,8 +1437,12 @@ export default function PosWorkspace() {
   const selectedPaymentManualDiscountPercentage = selectedBillDiscountEligibleGross > 0
     ? Math.min(100, Math.round(Number((selectedPaymentManualDiscount / selectedBillDiscountEligibleGross * 100 * 100).toPrecision(15))) / 100)
     : 0;
+  const selectedPaymentOrderDiscount = selectedPaymentIsCredit ? 0 : selectedPaymentManualDiscount;
+  const selectedCustomerDiscountPercentage = selectedPaymentIsCredit ? Math.min(100, Math.max(0, selectedPaymentCreditCustomer?.disPre ?? 0)) : 0;
+  const selectedCustomerDiscount = Math.min(selectedBillDiscountEligibleGross, Math.round(Number((selectedBillDiscountEligibleGross * selectedCustomerDiscountPercentage / 100 * 100).toPrecision(15))) / 100);
+  const selectedPaymentAppliedBillDiscount = selectedPaymentOrderDiscount + selectedCustomerDiscount;
   const paymentCalculationLines = useMemo(() => {
-    let remainingOrderDiscount = selectedPaymentManualDiscount;
+    let remainingOrderDiscount = selectedPaymentAppliedBillDiscount;
     const eligibleLines = paymentLineDiscounts.filter((line) => line.discountedItem && line.amount === 0);
     const lastEligibleLineId = eligibleLines.at(-1)?.lineId;
     return paymentLineDiscounts.map((line) => {
@@ -1435,7 +1450,7 @@ export default function PosWorkspace() {
       if (line.discountedItem && line.amount === 0 && selectedBillDiscountEligibleGross > 0) {
         orderDiscount = line.lineId === lastEligibleLineId
           ? remainingOrderDiscount
-          : Math.min(remainingOrderDiscount, Math.round(Number((selectedPaymentManualDiscount * line.gross / selectedBillDiscountEligibleGross * 100).toPrecision(15))) / 100);
+          : Math.min(remainingOrderDiscount, Math.round(Number((selectedPaymentAppliedBillDiscount * line.gross / selectedBillDiscountEligibleGross * 100).toPrecision(15))) / 100);
         remainingOrderDiscount = Math.max(0, Math.round(Number(((remainingOrderDiscount - orderDiscount) * 100).toPrecision(15))) / 100);
       }
       return {
@@ -1445,8 +1460,8 @@ export default function PosWorkspace() {
         exclSerChg: line.exclSerChg,
       };
     });
-  }, [paymentLineDiscounts, selectedBillDiscountEligibleGross, selectedPaymentManualDiscount]);
-  const selectedPaymentDiscount = Math.min(selectedPaymentGross, selectedItemDiscount + selectedPaymentManualDiscount);
+  }, [paymentLineDiscounts, selectedBillDiscountEligibleGross, selectedPaymentAppliedBillDiscount]);
+  const selectedPaymentDiscount = Math.min(selectedPaymentGross, selectedItemDiscount + selectedPaymentAppliedBillDiscount);
   const selectedItemDiscountPercentage = selectedPaymentGross > 0
     ? Math.round(Number((selectedItemDiscount / selectedPaymentGross * 100 * 100).toPrecision(15))) / 100
     : 0;
@@ -1489,6 +1504,28 @@ export default function PosWorkspace() {
   const selectedPaymentPaid = selectedPaymentMethodIds.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
   const selectedPaymentBalance = Math.max(0, selectedPaymentNet - selectedPaymentPaid);
   const selectedPaymentChange = Math.max(0, selectedPaymentPaid - selectedPaymentNet);
+
+  useEffect(() => {
+    if (!creditCustomerModalOpen || !creditCustomerModalOrderId) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCreditCustomerLoading(true);
+      setCreditCustomerError("");
+      try {
+        const response = await fetch(`/api/pos/credit-customers?q=${encodeURIComponent(creditCustomerSearch)}`, { cache: "no-store", signal: controller.signal });
+        const payload = await response.json().catch(() => null) as { ok?: boolean; customers?: PaymentCreditCustomer[]; error?: string } | null;
+        if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Unable to load credit customers.");
+        setCreditCustomerRows(payload.customers ?? []);
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setCreditCustomerRows([]);
+        setCreditCustomerError(error instanceof Error ? error.message : "Unable to load credit customers.");
+      } finally {
+        if (!controller.signal.aborted) setCreditCustomerLoading(false);
+      }
+    }, creditCustomerSearch ? 200 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [creditCustomerModalOpen, creditCustomerModalOrderId, creditCustomerSearch]);
 
   useEffect(() => {
     if (!selectedCalculationMode) return;
@@ -3103,6 +3140,30 @@ export default function PosWorkspace() {
     setActivePaymentMethod(selectedPaymentMethodIds[0] ?? "");
   };
 
+  const openCreditCustomerPicker = () => {
+    if (!selectedPaymentOrder) return;
+    setCreditCustomerModalOrderId(selectedPaymentOrder.id);
+    setCreditCustomerSearch("");
+    setCreditCustomerError("");
+    setCreditCustomerModalOpen(true);
+  };
+
+  const closeCreditCustomerPicker = () => {
+    if (creditCustomerModalOrderId && !paymentCreditCustomers[creditCustomerModalOrderId]) {
+      setPaymentCustomerModes((current) => ({ ...current, [creditCustomerModalOrderId]: "non-credit" }));
+    }
+    setCreditCustomerModalOpen(false);
+    setCreditCustomerModalOrderId(null);
+  };
+
+  const selectCreditCustomer = (creditCustomer: PaymentCreditCustomer) => {
+    if (!creditCustomerModalOrderId) return;
+    setPaymentCreditCustomers((current) => ({ ...current, [creditCustomerModalOrderId]: creditCustomer }));
+    setPaymentCustomerModes((current) => ({ ...current, [creditCustomerModalOrderId]: "credit" }));
+    setCreditCustomerModalOpen(false);
+    setCreditCustomerModalOrderId(null);
+  };
+
   const updatePaymentDiscount = (value: number) => {
     if (!selectedPaymentOrder) return;
     const maxManualDiscount = Math.max(0, selectedBillDiscountEligibleGross);
@@ -4166,20 +4227,27 @@ export default function PosWorkspace() {
                         {(["Standard", "Cost", "Complimentary"] as const).map((type) => <button type="button" key={type} className={selectedPaymentBillType === type ? "is-active" : ""} aria-pressed={selectedPaymentBillType === type} onClick={() => setPaymentBillTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}><span aria-hidden="true">{type === "Standard" ? "⌂" : type === "Cost" ? "▤" : "◇"}</span>{type}</button>)}
                       </div>
                       <div className="pos-payment-credit-toggle" role="group" aria-label="Customer credit type">
-                        <button type="button" className={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "credit" ? "is-active" : ""} aria-pressed={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "credit"} onClick={() => setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "credit" }))}>Credit Cus</button>
-                        <button type="button" className={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "non-credit" ? "is-active" : ""} aria-pressed={(paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit") === "non-credit"} onClick={() => setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "non-credit" }))}>Non Credit Cus</button>
+                        <button type="button" className={selectedPaymentIsCredit ? "is-active" : ""} aria-pressed={selectedPaymentIsCredit} onClick={openCreditCustomerPicker}>Credit Cus{selectedPaymentCreditCustomer ? ` · ${selectedPaymentCreditCustomer.cusName}` : ""}</button>
+                        <button type="button" className={!selectedPaymentIsCredit ? "is-active" : ""} aria-pressed={!selectedPaymentIsCredit} onClick={() => { setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "non-credit" })); setCreditCustomerModalOpen(false); setCreditCustomerModalOrderId(null); }}>Non Credit Cus</button>
                       </div>
-                      <div className="pos-payment-credit-values"><span>Used Credit <b>{money(0)}</b></span><span>Ava Credit <b>{money(0)}</b></span></div>
+                      {selectedPaymentIsCredit && selectedPaymentCreditCustomer ? (
+                        <div className="pos-payment-credit-values"><span>Credit <b>{selectedPaymentCreditCustomer.creditValue == null ? "—" : money(selectedPaymentCreditCustomer.creditValue)}</b></span><span>Used Credit <b>{selectedPaymentCreditCustomer.usedCredit == null ? "—" : money(selectedPaymentCreditCustomer.usedCredit)}</b></span></div>
+                      ) : null}
                       <div className="pos-payment-guest-type"><span>Guest Type</span><div role="group" aria-label="Guest type">{(["Standard Guest", "VAT Free"] as const).map((type) => <button type="button" key={type} className={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type ? "is-active" : ""} aria-pressed={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type} onClick={() => setPaymentGuestTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}>{type === "Standard Guest" ? "Std.Guest" : "VAT Free"}</button>)}</div></div>
-                      <div className="pos-payment-summary-discount" aria-label="Additional bill-level discount">
-                        <strong>Additional bill discount</strong>
-                        <label><small>Percent</small><span><input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscountPercentage.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-percent" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-percent" }); } }} aria-haspopup="dialog" aria-label="Bill discount percentage · open touch keypad" title="Enter percentage; value is calculated from eligible items" />%</span></label>
-                        <label><small>Value</small><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscount.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-value" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-value" }); } }} aria-haspopup="dialog" aria-label="Bill discount value · open touch keypad" title="Enter value; percentage is calculated from eligible items" /></span></label>
-                      </div>
+                      {selectedPaymentIsCredit ? (
+                        <div className="pos-payment-customer-discount"><span>Customer discount · {selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</span><strong>−{money(selectedCustomerDiscount)}</strong></div>
+                      ) : (
+                        <div className="pos-payment-summary-discount" aria-label="Additional bill-level discount">
+                          <strong>Additional bill discount</strong>
+                          <label><small>Percent</small><span><input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscountPercentage.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-percent" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-percent" }); } }} aria-haspopup="dialog" aria-label="Bill discount percentage · open touch keypad" title="Enter percentage; value is calculated from eligible items" />%</span></label>
+                          <label><small>Value</small><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscount.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-value" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-value" }); } }} aria-haspopup="dialog" aria-label="Bill discount value · open touch keypad" title="Enter value; percentage is calculated from eligible items" /></span></label>
+                        </div>
+                      )}
                       <div className="pos-payment-discount-summary" aria-label="Discount totals">
-                        <div><span>Item discounts <small>{selectedItemDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedItemDiscount)}</strong></div>
-                        <div><span>Bill-level discount <small>{selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items</small></span><strong>−{money(selectedPaymentManualDiscount)}</strong></div>
-                        <div className="is-total"><span>Total bill discount <small>{selectedPaymentDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedPaymentDiscount)}</strong></div>
+                        <div><span>Item-wise discount <small>{selectedItemDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedItemDiscount)}</strong></div>
+                        <div><span>Order-wise discount <small>{selectedPaymentOrderDiscount > 0 ? `${selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items` : "—"}</small></span><strong>−{money(selectedPaymentOrderDiscount)}</strong></div>
+                        <div><span>Customer discount <small>{selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</small></span><strong>−{money(selectedCustomerDiscount)}</strong></div>
+                        <div className="is-total"><span>Total discounts <small>{selectedPaymentDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedPaymentDiscount)}</strong></div>
                       </div>
                       <button
                         className="pos-payment-breakdown-toggle"
@@ -4205,9 +4273,10 @@ export default function PosWorkspace() {
                           <dl className="pos-payment-totals pos-payment-breakdown-totals">
                             <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
                             <div><dt>Item-wise discount · {selectedItemDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedItemDiscount)}</dd></div>
-                            <div><dt>Bill-level discount · {selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items</dt><dd>−{money(selectedPaymentManualDiscount)}</dd></div>
+                            <div><dt>Order-wise discount · {selectedPaymentOrderDiscount > 0 ? `${selectedPaymentManualDiscountPercentage.toFixed(2)}%` : "—"}</dt><dd>−{money(selectedPaymentOrderDiscount)}</dd></div>
+                            <div><dt>Customer discount · {selectedCustomerDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedCustomerDiscount)}</dd></div>
                             <div className="pos-payment-discount-total"><dt>Total discount · {selectedPaymentDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedPaymentDiscount)}</dd></div>
-                            <div><dt>Gross After Dis</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
+                            <div><dt>Gross After Discount</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
                             <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
                             <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
                             <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
@@ -4249,6 +4318,25 @@ export default function PosWorkspace() {
           />
         </div>
       </section>
+      )}
+
+      {creditCustomerModalOpen && creditCustomerModalOrderId && (
+        <div className="pos-credit-customer-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCreditCustomerPicker(); }}>
+          <section className="pos-credit-customer-modal" role="dialog" aria-modal="true" aria-labelledby="pos-credit-customer-title" onKeyDown={(event) => { if (event.key === "Escape") closeCreditCustomerPicker(); }}>
+            <header><div><span className="pos-orders-eyebrow">CREDIT CUSTOMER</span><h2 id="pos-credit-customer-title">Select a customer</h2><small>Only enabled credit customers are shown.</small></div><button type="button" onClick={closeCreditCustomerPicker} aria-label="Close credit customer list">×</button></header>
+            <label className="pos-credit-customer-search"><span aria-hidden="true">⌕</span><input autoFocus type="search" value={creditCustomerSearch} onChange={(event) => setCreditCustomerSearch(event.target.value)} placeholder="Search ID, name, address, or phone" aria-label="Search credit customers" /></label>
+            <div className="pos-credit-customer-list" aria-live="polite">
+              {creditCustomerLoading ? <p className="pos-credit-customer-message">Loading credit customers…</p> : creditCustomerError ? <p className="pos-credit-customer-message is-error" role="alert">{creditCustomerError}</p> : creditCustomerRows.length === 0 ? <p className="pos-credit-customer-message">No enabled credit customers found.</p> : creditCustomerRows.map((entry) => (
+                <button className="pos-credit-customer-row" type="button" key={entry.cusCode} onClick={() => selectCreditCustomer(entry)}>
+                  <span className="pos-credit-customer-code">{entry.cusCode}</span>
+                  <span className="pos-credit-customer-main"><strong>{entry.cusName}</strong><small>{entry.address || "Address not available"}</small><small>{[entry.phone, entry.email].filter(Boolean).join(" · ") || "Contact details not available"}</small></span>
+                  <span className="pos-credit-customer-discount">{entry.disPre.toFixed(2)}%<small>Discount</small></span>
+                </button>
+              ))}
+            </div>
+            <footer><span>Select a customer to apply their customer discount.</span><button type="button" onClick={closeCreditCustomerPicker}>Cancel</button></footer>
+          </section>
+        </div>
       )}
 
       {paymentItemsModalOpen && selectedPaymentOrder && (
