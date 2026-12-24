@@ -351,7 +351,7 @@ const NAV: NavItem[] = [
     key: "billing-control",
     label: "Billing Control",
     icon: <IBillingControl />,
-    children: [{ key: "billing-actions", label: "Billing Control", children: [{ key: "void-approval", label: "Void Approval", path: "/billing-control/void-approval" }, { key: "tax-charge-discount", label: "Tax, Charge & Discount Setup", path: "/billing-control/tax-charge-discount" }] }],
+    children: [{ key: "billing-reference", label: "Reference", children: [{ key: "tax-charge-discount", label: "Tax, Charges and Discount Setup", path: "/billing-control/tax-charge-discount" }] }, { key: "billing-actions", label: "Billing Control", children: [{ key: "void-approval", label: "Void Approval", path: "/billing-control/void-approval" }] }],
   },
   {
     key: "inventory",
@@ -913,7 +913,13 @@ export default function AppShell({
   useEffect(() => {
     setMobOpen(false);
     if (pathname.startsWith("/billing-control/")) {
-      setExpanded((current) => ({ ...current, "billing-control": true, "billing-actions": true }));
+      setExpanded((current) => ({
+        ...current,
+        "billing-control": true,
+        ...(pathname === "/billing-control/tax-charge-discount"
+          ? { "billing-reference": true }
+          : { "billing-actions": true }),
+      }));
     }
   }, [pathname]);
 

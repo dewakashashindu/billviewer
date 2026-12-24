@@ -10,11 +10,11 @@ type NetPart = { id: string; sign: "+" | "−"; ruleId: string };
 type GrossPart = { id: string; label: string; detail: string; enabled: boolean; sign: "+" | "−" };
 
 const modeOptions: { id: Mode; label: string }[] = [{ id: "DI", label: "Dining" }, { id: "TA", label: "Take away" }, { id: "DL", label: "Delivery" }, { id: "PU", label: "Pick up" }];
-const initialGross: GrossPart[] = [{ id: "lines", label: "Item line amounts", detail: "Sale price × quantity", enabled: true, sign: "+" }];
+const initialGross: GrossPart[] = [{ id: "lines", label: "Sales value", detail: "Sales price × quantity", enabled: true, sign: "+" }];
 const initialAfterDiscount: GrossPart[] = [
   { id: "gross", label: "Gross", detail: "Starting amount from Step 01", enabled: true, sign: "+" },
-  { id: "item-discount", label: "Item-wise discount", detail: "Discounted order lines", enabled: true, sign: "−" },
-  { id: "order-discount", label: "Order-wise discount", detail: "Non-credit customer discount", enabled: true, sign: "−" },
+  { id: "item-discount", label: "Line item discount", detail: "Discounted order lines", enabled: true, sign: "−" },
+  { id: "order-discount", label: "Bill-wise discount", detail: "Non-credit customer discount", enabled: true, sign: "−" },
   { id: "customer-discount", label: "Customer discount", detail: "Credit customer discount", enabled: true, sign: "−" },
 ];
 const initialRules: Rule[] = [
@@ -25,12 +25,13 @@ const initialRules: Rule[] = [
   { id: "delivery-charge", name: "Delivery charge", code: "DELIVERY", kind: "Charge", rateType: "Fixed amount", rate: "0", enabled: true, modes: ["DL"], formula: ["Delivery amount"], order: 5 },
   { id: "packing-charge", name: "Packing charge", code: "PACK", kind: "Charge", rateType: "Fixed amount", rate: "0", enabled: false, modes: ["TA", "DL"], formula: ["Fixed amount"], order: 6 },
 ];
-const formulaOptions = ["Gross", "Gross After Discount", "Item-wise discount", "Order-wise discount", "Customer discount", "Service charge", "TDL", "Other VAT", "VAT", "Delivery amount", "Rate", "100", "+", "−", "×", "÷", "(", ")"];
-const formulaBaseTokens = ["Gross", "Gross After Discount", "Item-wise discount", "Order-wise discount", "Customer discount", "Service charge", "TDL", "Other VAT", "VAT", "Delivery amount", "Rate", "100"];
+const formulaOptions = ["Gross", "Gross After Discount", "Line item discount", "Bill-wise discount", "Customer discount", "Service charge", "TDL", "Other VAT", "VAT", "Delivery amount", "Rate", "100", "+", "−", "×", "÷", "(", ")"];
+const formulaBaseTokens = ["Gross", "Gross After Discount", "Line item discount", "Bill-wise discount", "Customer discount", "Service charge", "TDL", "Other VAT", "VAT", "Delivery amount", "Rate", "100"];
 const moneylessFormula = (tokens: string[]) => tokens.length ? tokens.join(" ") : "Choose formula components";
 const newRule = (): Rule => ({ id: `charge-${Date.now()}`, name: "New charge", code: "NEW", kind: "Charge", rateType: "Percentage", rate: "", enabled: true, modes: ["DI"], formula: ["Gross After Discount", "×", "Rate", "÷", "100"], order: 7 });
 
 export default function TaxChargeDiscountSetup() {
+  const [calculationTab, setCalculationTab] = useState<"forward" | "backward">("forward");
   const [grossParts, setGrossParts] = useState(initialGross);
   const [discountParts, setDiscountParts] = useState(initialAfterDiscount);
   const [rules, setRules] = useState(initialRules);
@@ -67,13 +68,17 @@ export default function TaxChargeDiscountSetup() {
 
   return (
     <main className="tcd-page">
-      <div className="tcd-breadcrumb"><span>Billing Control</span><i>/</i><strong>Tax, Charge &amp; Discount Setup</strong></div>
-      <header className="tcd-header"><div><span className="tcd-eyebrow">BILLING CONTROL · BILL FORMULA</span><h1>Tax, Charge &amp; Discount Setup</h1><p>Set the bill calculation order and control applicable taxes and charges.</p></div><button className="tcd-button tcd-button-primary" type="button" onClick={addRule}>＋ Add tax / charge</button></header>
-
+      <div className="tcd-breadcrumb"><span>Billing Control</span><i>/</i><span>Reference</span><i>/</i><strong>Tax, Charges and Discount Setup</strong></div>
+      <header className="tcd-header"><div><span className="tcd-eyebrow">BILLING CONTROL · REFERENCE</span><h1>Tax, Charges and Discount Setup</h1><p>Set the bill calculation order and control applicable taxes and charges.</p></div><button className="tcd-button tcd-button-primary" type="button" onClick={addRule}>＋ Add tax / charge</button></header>
+      <div className="tcd-calculation-tabs" role="tablist" aria-label="Calculation method">
+        <button className={`tcd-calculation-tab ${calculationTab === "forward" ? "is-active" : ""}`} type="button" role="tab" aria-selected={calculationTab === "forward"} onClick={() => setCalculationTab("forward")}><span>01</span>Forward Calculation</button>
+        <button className={`tcd-calculation-tab ${calculationTab === "backward" ? "is-active" : ""}`} type="button" role="tab" aria-selected={calculationTab === "backward"} onClick={() => setCalculationTab("backward")}><span>02</span>Backward Calculation</button>
+      </div>
+      {calculationTab === "forward" ? <div className="tcd-forward-calculation" role="tabpanel" aria-label="Forward Calculation">
       <div className="tcd-stage-stack">
-        {renderFixedParts(grossParts, toggleGrossPart, "01", "Gross", "Σ item line amounts", "Add together the amounts of the bill's item lines.")}
-        <div className="tcd-flow-connector"><span>GROSS</span><b>↓</b><span>DISCOUNT STAGE</span></div>
-        {renderFixedParts(discountParts, toggleDiscountPart, "02", "Gross After Discount", "Gross − enabled discounts", "Subtract the selected discounts before calculating tax or charges.")}
+        {renderFixedParts(grossParts, toggleGrossPart, "01", "Sum of sales value", "Σ sales value", "Sum the sales value of each bill item line (sales price × quantity).")}
+        <div className="tcd-flow-connector"><span>SALES VALUE</span><b>↓</b><span>DISCOUNT SPECIFICATION</span></div>
+        {renderFixedParts(discountParts, toggleDiscountPart, "02", "Discount Specification", "Sales value − enabled discounts", "Choose the discounts to subtract before calculating taxes or charges.")}
       </div>
 
       <section className="tcd-rule-section">
@@ -113,6 +118,7 @@ export default function TaxChargeDiscountSetup() {
           <div className="tcd-formula-help"><span>02</span><p>Join the components with a calculation operator.</p></div><div className="tcd-formula-operators">{["+", "−", "×", "÷", "(", ")"].map((token) => <button type="button" key={token} onClick={() => addFormulaToken(token)}>{token}</button>)}</div>
         </div><footer><button className="tcd-button tcd-button-outline" type="button" onClick={resetFormula}>Clear formula</button><div><button className="tcd-button tcd-button-outline" type="button" onClick={() => setFormulaRuleId(null)}>Cancel</button><button className="tcd-button tcd-button-primary" type="button" onClick={() => setFormulaRuleId(null)}>Done</button></div></footer>
       </section></div>}
+      </div> : <div className="tcd-backward-placeholder" role="tabpanel" aria-label="Backward Calculation" />}
     </main>
   );
 }
