@@ -77,3 +77,5 @@
 .tcd-settings-notice.is-success { border-color:#CBDFCB; background:#EFF7EE; color:#47764D; }
 .tcd-page-actions .tcd-button:disabled { opacity:.55; cursor:not-allowed; }
 .tcd-item-flag-field{grid-column:3/10;grid-row:2;display:flex;align-items:center;gap:12px;min-width:0;margin:0;padding:6px 9px;border:1px solid #e9dfd3;border-radius:7px}.tcd-item-flag-field legend{padding:0 4px;color:#907c66;font-size:8px;font-weight:800}.tcd-item-flag-field>label{display:flex;align-items:center;gap:5px;flex:0 0 auto;color:#755d43;font-size:9px;font-weight:700}.tcd-item-flag-field input{accent-color:#806044}.tcd-item-flag-field select{height:29px;min-width:190px;padding:0 8px;border:1px solid #e1d5c7;border-radius:6px;background:#fff;color:#4e3823;font:9px Inter,"Segoe UI",Arial,sans-serif}.tcd-item-flag-field select:disabled{opacity:.6}@media(max-width:1120px){.tcd-item-flag-field{grid-column:3/7;grid-row:4}}@media(max-width:700px){.tcd-item-flag-field{grid-column:1/5;grid-row:6;flex-wrap:wrap}.tcd-item-flag-field select{flex:1 1 190px;min-width:0}}
+/* Requested screen-wide Calibri typography. */
+.tcd-page, .tcd-page * { font-family: Calibri, Arial, sans-serif !important; }

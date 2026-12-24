@@ -1,7 +1,7 @@
 /*
   Pax details for dbo.Tbl_HoldUps.
-  Existing rows receive empty JSON objects via defaults so all three columns
-  can be NOT NULL without changing legacy order data.
+  Existing rows receive empty JSON objects/arrays via defaults so the Pax
+  metadata and per-item Pax assignment columns can be NOT NULL.
   Run once per database before deploying the matching POS application release.
 */
 SET XACT_ABORT ON;
@@ -35,6 +35,13 @@ BEGIN
   ALTER TABLE dbo.Tbl_HoldUps
     ADD PaxImages nvarchar(max) NOT NULL
       CONSTRAINT DF_Tbl_HoldUps_PaxImages DEFAULT (N'{}') WITH VALUES;
+END;
+
+IF COL_LENGTH('dbo.Tbl_HoldUps', 'ItemPax') IS NULL
+BEGIN
+  ALTER TABLE dbo.Tbl_HoldUps
+    ADD ItemPax nvarchar(max) NOT NULL
+      CONSTRAINT DF_Tbl_HoldUps_ItemPax DEFAULT (N'[]') WITH VALUES;
 END;
 
 COMMIT TRANSACTION;

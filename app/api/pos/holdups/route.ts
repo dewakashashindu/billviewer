@@ -32,6 +32,7 @@ type HoldUpRowInput = {
   openItm?: unknown;
   openItemDes?: unknown;
   setMenu?: unknown;
+  people?: unknown;
 };
 
 type HoldUpBody = {
@@ -56,6 +57,7 @@ type HoldUpRow = {
   openItm: "Y" | "N";
   openItemDes: string;
   setMenu: 0 | 1;
+  people: string[];
   itemNo: number;
   discountPercentage: number;
   discountValue: number;
@@ -73,19 +75,21 @@ const ORDER_MODES: Record<string, string> = {
 
 const MAX_ROWS = 200;
 
-type PaxColumnStatus = { assignments: boolean; colors: boolean; images: boolean };
+type PaxColumnStatus = { assignments: boolean; colors: boolean; images: boolean; itemPax: boolean };
 const getPaxColumnStatus = async (pool: sql.ConnectionPool): Promise<PaxColumnStatus> => {
   const result = await pool.request().query(`
     SELECT
       CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxAssignments') IS NULL THEN 0 ELSE 1 END AS HasAssignments,
       CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxColors') IS NULL THEN 0 ELSE 1 END AS HasColors,
-      CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxImages') IS NULL THEN 0 ELSE 1 END AS HasImages;
+      CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'PaxImages') IS NULL THEN 0 ELSE 1 END AS HasImages,
+      CASE WHEN COL_LENGTH('dbo.Tbl_HoldUps', 'ItemPax') IS NULL THEN 0 ELSE 1 END AS HasItemPax;
   `);
   const row = result.recordset[0] ?? {};
   return {
     assignments: Number(row.HasAssignments) === 1,
     colors: Number(row.HasColors) === 1,
     images: Number(row.HasImages) === 1,
+    itemPax: Number(row.HasItemPax) === 1,
   };
 };
 
@@ -116,6 +120,17 @@ const normalizePaxImages = (value: unknown): Record<string, string> => Object.fr
     .slice(0, 30)
     .map(([key, image]) => [key, String(image)]),
 );
+const normalizeItemPax = (value: unknown): string[] => Array.isArray(value)
+  ? [...new Set(value.map((person) => String(person ?? "").trim().toUpperCase()).filter((person) => PAX_KEY.test(person)))].slice(0, 30)
+  : [];
+const parseItemPax = (value: unknown): string[] => {
+  try {
+    const parsed: unknown = JSON.parse(String(value ?? "[]"));
+    return normalizeItemPax(parsed);
+  } catch {
+    return [];
+  }
+};
 const parsePaxObject = <T extends string | number>(value: unknown, validate: (value: unknown) => value is T): Record<string, T> => {
   try {
     const parsed: unknown = JSON.parse(String(value ?? "{}"));
@@ -144,7 +159,7 @@ const INSERT_SQL = `
     PROMOCODE, DiscSchemeCode, DiscountValidatedCode, PrintKOTBOT, AdvSlipNo,
     PassengerOrStaff, DisCusID, ComboRmks, SlipPrintVal, SlipPrintRef, BIRTHNORef,
     BillNetTotal, CloudInvNo, MemberName, SMSNO, LocCode, VoidApproved,
-    PaxAssignments, PaxColors, PaxImages
+    PaxAssignments, PaxColors, PaxImages, ItemPax
   ) VALUES (
     @TableNo, 0, @StewId, 0, @ItemCode, @ItemDes, @Qty, @SalesPrice, @KOTBOT,
     0, @OrderMode, '', @ItmCost, @DisPre, @DisVal, '0', '0',
@@ -158,9 +173,15 @@ const INSERT_SQL = `
     '', '', '', '', '',
     '', 0, '', 0, @BillNetTotal,
     '', '', '', @LocCode, 0,
-    @PaxAssignments, @PaxColors, @PaxImages
+    @PaxAssignments, @PaxColors, @PaxImages, @ItemPax
   );`;
-const INSERT_SQL_LEGACY = INSERT_SQL
+const INSERT_SQL_WITHOUT_ITEM_PAX = INSERT_SQL
+  .replace(/,\s*ItemPax/, "")
+  .replace(/,\s*@ItemPax/, "");
+const INSERT_SQL_WITHOUT_PAX_COLUMNS = INSERT_SQL
+  .replace(/,\s*PaxAssignments, PaxColors, PaxImages/, "")
+  .replace(/,\s*@PaxAssignments, @PaxColors, @PaxImages/, "");
+const INSERT_SQL_LEGACY = INSERT_SQL_WITHOUT_ITEM_PAX
   .replace(/,\s*PaxAssignments, PaxColors, PaxImages/, "")
   .replace(/,\s*@PaxAssignments, @PaxColors, @PaxImages/, "");
 
@@ -362,6 +383,7 @@ export async function POST(req: NextRequest) {
         openItm: String(raw.openItm ?? "").toUpperCase() === "Y" ? "Y" : "N",
         openItemDes: str(raw.openItemDes, 100).trim(),
         setMenu: num(raw.setMenu, 0) ? 1 : 0,
+        people: normalizeItemPax(raw.people),
         itemNo: index + 1,
         discountPercentage: 0,
         discountValue: 0,
@@ -376,13 +398,22 @@ export async function POST(req: NextRequest) {
     const paxDetailsProvided = Object.keys(paxAssignments).length > 0
       || Object.keys(paxColors).length > 0
       || Object.keys(paxImages).length > 0;
+    const itemPaxProvided = rows.some((row) => row.people.length > 0);
     if (!paxSchemaReady && paxDetailsProvided) {
       return NextResponse.json(
         { ok: false, error: "Pax details cannot be saved yet because the database columns are missing. Run sql/Tbl_HoldUps_PaxDetails.sql, then retry." },
         { status: 503 },
       );
     }
-    const insertSql = paxSchemaReady ? INSERT_SQL : INSERT_SQL_LEGACY;
+    if (itemPaxProvided && !paxSchema.itemPax) {
+      return NextResponse.json(
+        { ok: false, error: "Per-item Pax assignments cannot be saved yet. Run sql/Tbl_HoldUps_PaxDetails.sql, then retry." },
+        { status: 503 },
+      );
+    }
+    const insertSql = paxSchemaReady
+      ? paxSchema.itemPax ? INSERT_SQL : INSERT_SQL_WITHOUT_ITEM_PAX
+      : paxSchema.itemPax ? INSERT_SQL_WITHOUT_PAX_COLUMNS : INSERT_SQL_LEGACY;
     const locCode = await resolveLocCode(pool, String(session.userId ?? ""));
     const menuInfo = await loadMenuInfo(pool, [...new Set(rows.map((row) => row.itemCode.toUpperCase()))]);
     const calculationConfig = await loadCalculationConfig(pool, orderMode);
@@ -451,6 +482,7 @@ export async function POST(req: NextRequest) {
             .input("PaxColors", sql.NVarChar(sql.MAX), row.itemNo === 1 ? paxColorsJson : "{}")
             .input("PaxImages", sql.NVarChar(sql.MAX), row.itemNo === 1 ? paxImagesJson : "{}");
         }
+        if (paxSchema.itemPax) insertRequest.input("ItemPax", sql.NVarChar(sql.MAX), JSON.stringify(row.people));
         await insertRequest.query(insertSql);
       }
       await tx.commit();
@@ -487,6 +519,7 @@ type HoldUpsLineDto = {
   openItm: string;
   openItemDes: string;
   setMenu: number;
+  people: string[];
 };
 
 type HoldUpsOrderDto = {
@@ -540,6 +573,7 @@ export async function GET(req: NextRequest) {
     const paxAssignmentsExpr = paxSchema.assignments ? "h.PaxAssignments" : "CAST(N'{}' AS nvarchar(max))";
     const paxColorsExpr = paxSchema.colors ? "h.PaxColors" : "CAST(N'{}' AS nvarchar(max))";
     const paxImagesExpr = paxSchema.images ? "h.PaxImages" : "CAST(N'{}' AS nvarchar(max))";
+    const itemPaxExpr = paxSchema.itemPax ? "h.ItemPax" : "CAST(N'[]' AS nvarchar(max))";
 
     const result = await pool
       .request()
@@ -563,6 +597,7 @@ export async function GET(req: NextRequest) {
            ${paxAssignmentsExpr} AS PaxAssignments,
            ${paxColorsExpr} AS PaxColors,
            ${paxImagesExpr} AS PaxImages,
+           ${itemPaxExpr} AS ItemPax,
            h.ITEMNO AS ITEMNO,
            h.TxnDate AS TxnDate,
            h.TxnTime AS TxnTime,
@@ -627,6 +662,7 @@ export async function GET(req: NextRequest) {
         openItm: str(row.OpenItm, 1).toUpperCase() === "Y" ? "Y" : "N",
         openItemDes: str(row.OpenItemDes, 100).trim(),
         setMenu: row.SetMenu ? 1 : 0,
+        people: parseItemPax(row.ItemPax),
       });
       group.total = Math.round((group.total + qty * unitPrice) * 100) / 100;
     }
