@@ -629,11 +629,17 @@ export async function GET(req: NextRequest) {
         setMenu: row.SetMenu ? 1 : 0,
       });
       group.total = Math.round((group.total + qty * unitPrice) * 100) / 100;
-      group.items += qty;
     }
 
     // Rows were pushed newest-first; restore oldest-first line order per order.
-    const orders = [...groups.values()].map((group) => ({ ...group, lines: group.lines.reverse() }));
+    // The POS item count is the number of distinct menu items, not total quantity.
+    const orders = [...groups.values()].map((group) => {
+      const lines = group.lines.reverse();
+      const itemKeys = new Set(lines.map((line) => line.openItm === "Y"
+        ? `OPEN:${line.openItemDes.trim().toLocaleUpperCase() || line.itemCode.trim().toLocaleUpperCase()}`
+        : line.itemCode.trim().toLocaleUpperCase()));
+      return { ...group, items: itemKeys.size, lines };
+    });
     return NextResponse.json({ ok: true, orders });
   } catch (error) {
     console.error("HoldUps order list failed:", error);

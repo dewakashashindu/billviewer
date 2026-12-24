@@ -28,6 +28,8 @@ type PaymentBillType = "Standard" | "Cost" | "Complimentary";
 type PaymentGuestType = "Standard Guest" | "VAT Free";
 type PaymentCustomerMode = "credit" | "non-credit";
 type PaymentCreditCustomer = { cusCode: string; cusName: string; address: string; phone: string; email: string; disPre: number; creditValue: number | null; usedCredit: number | null };
+type PaymentItemDiscountOverride = { percentage: number; remark: string };
+type PaymentItemDiscountEdit = { orderId: string; lineId: string; itemName: string; basePercentage: number; percentage: string; remark: string };
 type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount-value" } | { kind: "discount-percent" };
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
@@ -67,6 +69,12 @@ type CartLine = {
   comboRmks?: ComboRemark[];
   people?: string[];
 };
+
+const distinctCartItemCount = (lines: CartLine[]) => new Set(lines.map((line) =>
+  line.openItm === "Y"
+    ? `OPEN:${(line.openItemDes || line.product.name || line.id).trim().toLocaleUpperCase()}`
+    : line.product.id.trim().toLocaleUpperCase(),
+)).size;
 
 const forwardLinesFromCart = (lines: CartLine[], menuItems: Product[]) => lines.map((line) => {
   const item = menuItems.find((candidate) => candidate.id.trim().toUpperCase() === line.product.id.trim().toUpperCase());
@@ -440,7 +448,7 @@ async function fetchHoldUpsOrders(): Promise<PosOrder[]> {
         steward: { id: dto.stewardId, name: dto.stewardName, picture: null },
         lines: mergeTicketLines([], rawLines),
         total: dto.total,
-        items: dto.items,
+        items: distinctCartItemCount(mergeTicketLines([], rawLines)),
         status: "Preparing",
         tableContext: dto.tableContext,
         localPax: dto.localPax,
@@ -863,6 +871,8 @@ export default function PosWorkspace() {
   const [paymentGuestTypes, setPaymentGuestTypes] = useState<Record<string, PaymentGuestType>>({});
   const [paymentCustomerModes, setPaymentCustomerModes] = useState<Record<string, PaymentCustomerMode>>({});
   const [paymentCreditCustomers, setPaymentCreditCustomers] = useState<Record<string, PaymentCreditCustomer>>({});
+  const [paymentItemDiscountOverrides, setPaymentItemDiscountOverrides] = useState<Record<string, Record<string, PaymentItemDiscountOverride>>>({});
+  const [paymentItemDiscountEdit, setPaymentItemDiscountEdit] = useState<PaymentItemDiscountEdit | null>(null);
   const [creditCustomerModalOpen, setCreditCustomerModalOpen] = useState(false);
   const [creditCustomerModalOrderId, setCreditCustomerModalOrderId] = useState<string | null>(null);
   const [creditCustomerSearch, setCreditCustomerSearch] = useState("");
@@ -1316,7 +1326,7 @@ export default function PosWorkspace() {
   const selectedRemarkSuggestionCount = remarkSuggestions.openItem.filter((suggestion) =>
     hasRemarkSuggestion(itemRemark, suggestion),
   ).length;
-  const totalItems = useMemo(() => cart.reduce((sum, line) => sum + line.qty, 0), [cart]);
+  const totalItems = useMemo(() => distinctCartItemCount(cart), [cart]);
   const orderTotal = useMemo(() => cart.reduce((sum, line) => sum + cartLineAmount(line), 0), [cart]);
   const historyDigits = customerDraft.phone.replace(/\D/g, "");
   const historyMatchesSample = historyDigits.length >= 9 && historyDigits.endsWith("1234567");
@@ -1404,15 +1414,21 @@ export default function PosWorkspace() {
   const selectedPaymentCreditCustomer = selectedPaymentOrder ? paymentCreditCustomers[selectedPaymentOrder.id] ?? null : null;
   const selectedPaymentIsCredit = selectedPaymentCustomerMode === "credit" && Boolean(selectedPaymentCreditCustomer);
   const storedPaymentManualDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
-  const selectedPaymentGross = selectedPaymentOrder?.total ?? 0;
   const paymentLineDiscounts = useMemo(() => {
-    if (!selectedPaymentOrder) return [] as { lineId: string; discountedItem: boolean; discounted: boolean; percentage: number; gross: number; amount: number; otherVatCalItem: boolean; exclSerChg: boolean }[];
+    if (!selectedPaymentOrder) return [] as { lineId: string; discountedItem: boolean; discounted: boolean; percentage: number; basePercentage: number; unitPrice: number; gross: number; amount: number; otherVatCalItem: boolean; exclSerChg: boolean }[];
+    const overrides = paymentItemDiscountOverrides[selectedPaymentOrder.id] ?? {};
     return selectedPaymentOrder.lines.map((line) => {
       const menuItem = menuItems.find((item) => item.id.trim().toUpperCase() === line.product.id.trim().toUpperCase());
       const discounted = menuItem?.discountedItem ?? line.product.discountedItem ?? false;
-      const rawPercentage = menuItem?.itemDiscountPercentage ?? line.product.itemDiscountPercentage ?? 0;
-      const percentage = discounted && Number.isFinite(rawPercentage) ? Math.min(100, Math.max(0, rawPercentage)) : 0;
-      const gross = Math.max(0, line.unitPrice * line.qty);
+      const rawBasePercentage = menuItem?.itemDiscountPercentage ?? line.product.itemDiscountPercentage ?? 0;
+      const basePercentage = discounted && Number.isFinite(rawBasePercentage) ? Math.min(100, Math.max(0, rawBasePercentage)) : 0;
+      const override = overrides[line.id];
+      const percentage = discounted ? Math.min(100, Math.max(0, override?.percentage ?? basePercentage)) : 0;
+      const storedCost = menuItem?.cost ?? line.product.cost;
+      const unitPrice = selectedPaymentBillType === "Cost" && Number.isFinite(Number(storedCost))
+        ? Math.max(0, Number(storedCost))
+        : line.unitPrice;
+      const gross = Math.max(0, unitPrice * line.qty);
       const amount = percentage > 0
         ? Math.round(Number((gross * percentage / 100 * 100).toPrecision(15))) / 100
         : 0;
@@ -1421,13 +1437,16 @@ export default function PosWorkspace() {
         discountedItem: discounted,
         discounted: discounted && percentage > 0,
         percentage,
+        basePercentage,
+        unitPrice,
         gross,
         amount,
         otherVatCalItem: menuItem?.otherVatCalItem ?? line.product.otherVatCalItem ?? false,
         exclSerChg: menuItem?.exclSerChg ?? line.product.exclSerChg ?? false,
       };
     });
-  }, [selectedPaymentOrder, menuItems]);
+  }, [selectedPaymentOrder, menuItems, selectedPaymentBillType, paymentItemDiscountOverrides]);
+  const selectedPaymentGross = paymentLineDiscounts.reduce((sum, line) => sum + line.gross, 0);
   const selectedItemDiscount = Math.min(selectedPaymentGross, paymentLineDiscounts.reduce((sum, line) => sum + line.amount, 0));
   const selectedBillDiscountEligibleGross = paymentLineDiscounts.reduce(
     (sum, line) => sum + (line.discountedItem && line.amount === 0 ? line.gross : 0),
@@ -1462,9 +1481,6 @@ export default function PosWorkspace() {
     });
   }, [paymentLineDiscounts, selectedBillDiscountEligibleGross, selectedPaymentAppliedBillDiscount]);
   const selectedPaymentDiscount = Math.min(selectedPaymentGross, selectedItemDiscount + selectedPaymentAppliedBillDiscount);
-  const selectedItemDiscountPercentage = selectedPaymentGross > 0
-    ? Math.round(Number((selectedItemDiscount / selectedPaymentGross * 100 * 100).toPrecision(15))) / 100
-    : 0;
   const selectedPaymentDiscountPercentage = selectedPaymentGross > 0
     ? Math.round(Number((selectedPaymentDiscount / selectedPaymentGross * 100 * 100).toPrecision(15))) / 100
     : 0;
@@ -2919,8 +2935,8 @@ export default function PosWorkspace() {
 
     const updatedOrderLines = mergeTicketLines(existingOrder?.lines ?? [], currentTicketLines);
     const ticketTotal = updatedOrderLines.reduce((sum, line) => sum + cartLineAmount(line), 0);
-    const ticketItemCount = updatedOrderLines.reduce((sum, line) => sum + line.qty, 0);
-    const currentTicketItemCount = currentTicketLines.reduce((sum, line) => sum + line.qty, 0);
+    const ticketItemCount = distinctCartItemCount(updatedOrderLines);
+    const currentTicketItemCount = distinctCartItemCount(currentTicketLines);
     const now = new Date().toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" });
     const savedOrder: PosOrder = {
       id: orderId,
@@ -3162,6 +3178,42 @@ export default function PosWorkspace() {
     setPaymentCustomerModes((current) => ({ ...current, [creditCustomerModalOrderId]: "credit" }));
     setCreditCustomerModalOpen(false);
     setCreditCustomerModalOrderId(null);
+  };
+
+  const openPaymentItemDiscountEdit = (lineId: string) => {
+    if (!selectedPaymentOrder) return;
+    const line = selectedPaymentOrder.lines.find((entry) => entry.id === lineId);
+    const details = paymentLineDiscounts.find((entry) => entry.lineId === lineId);
+    if (!line || !details?.discountedItem) return;
+    setPaymentItemDiscountEdit({
+      orderId: selectedPaymentOrder.id,
+      lineId,
+      itemName: cartLineName(line),
+      basePercentage: details.basePercentage,
+      percentage: String(details.percentage),
+      remark: paymentItemDiscountOverrides[selectedPaymentOrder.id]?.[lineId]?.remark ?? "",
+    });
+  };
+
+  const savePaymentItemDiscountEdit = () => {
+    if (!paymentItemDiscountEdit) return;
+    const percentage = Number(paymentItemDiscountEdit.percentage);
+    if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
+      notify("Enter an item discount percentage between 0 and 100.");
+      return;
+    }
+    if (percentage > paymentItemDiscountEdit.basePercentage && !paymentItemDiscountEdit.remark.trim()) {
+      notify("A remark is required when increasing the database item discount rate.");
+      return;
+    }
+    setPaymentItemDiscountOverrides((current) => ({
+      ...current,
+      [paymentItemDiscountEdit.orderId]: {
+        ...current[paymentItemDiscountEdit.orderId],
+        [paymentItemDiscountEdit.lineId]: { percentage, remark: paymentItemDiscountEdit.remark.trim() },
+      },
+    }));
+    setPaymentItemDiscountEdit(null);
   };
 
   const updatePaymentDiscount = (value: number) => {
@@ -4172,10 +4224,10 @@ export default function PosWorkspace() {
                         <tbody>
                           {selectedPaymentOrder.lines.map((line) => {
                             const itemDiscount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
-                            return <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td><td className={itemDiscount?.discounted ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discounted ? <><strong>{itemDiscount.percentage}%</strong><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
+                            return <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">{itemDiscount.percentage}% <span>Edit</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
                           })}
                         </tbody>
-                        <tfoot><tr><td colSpan={5}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={5}>Item discount total · {selectedItemDiscountPercentage.toFixed(2)}%</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
+                        <tfoot><tr><td colSpan={5}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={5}>Item discount total</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
                       </table>
                     </div>
                   </section>
@@ -4231,23 +4283,23 @@ export default function PosWorkspace() {
                         <button type="button" className={!selectedPaymentIsCredit ? "is-active" : ""} aria-pressed={!selectedPaymentIsCredit} onClick={() => { setPaymentCustomerModes((current) => ({ ...current, [selectedPaymentOrder.id]: "non-credit" })); setCreditCustomerModalOpen(false); setCreditCustomerModalOrderId(null); }}>Non Credit Cus</button>
                       </div>
                       {selectedPaymentIsCredit && selectedPaymentCreditCustomer ? (
-                        <div className="pos-payment-credit-values"><span>Credit <b>{selectedPaymentCreditCustomer.creditValue == null ? "—" : money(selectedPaymentCreditCustomer.creditValue)}</b></span><span>Used Credit <b>{selectedPaymentCreditCustomer.usedCredit == null ? "—" : money(selectedPaymentCreditCustomer.usedCredit)}</b></span></div>
+                        <div className="pos-payment-credit-values"><span>Available Credit <b>{selectedPaymentCreditCustomer.creditValue == null ? "—" : money(Math.max(0, selectedPaymentCreditCustomer.creditValue - (selectedPaymentCreditCustomer.usedCredit ?? 0)))}</b></span><span>Used Credit <b>{selectedPaymentCreditCustomer.usedCredit == null ? "—" : money(selectedPaymentCreditCustomer.usedCredit)}</b></span></div>
                       ) : null}
                       <div className="pos-payment-guest-type"><span>Guest Type</span><div role="group" aria-label="Guest type">{(["Standard Guest", "VAT Free"] as const).map((type) => <button type="button" key={type} className={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type ? "is-active" : ""} aria-pressed={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type} onClick={() => setPaymentGuestTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}>{type === "Standard Guest" ? "Std.Guest" : "VAT Free"}</button>)}</div></div>
                       {selectedPaymentIsCredit ? (
                         <div className="pos-payment-customer-discount"><span>Customer discount · {selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</span><strong>−{money(selectedCustomerDiscount)}</strong></div>
                       ) : (
                         <div className="pos-payment-summary-discount" aria-label="Additional bill-level discount">
-                          <strong>Additional bill discount</strong>
+                          <strong>Bill-wise discount</strong>
                           <label><small>Percent</small><span><input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscountPercentage.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-percent" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-percent" }); } }} aria-haspopup="dialog" aria-label="Bill discount percentage · open touch keypad" title="Enter percentage; value is calculated from eligible items" />%</span></label>
                           <label><small>Value</small><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscount.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-value" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-value" }); } }} aria-haspopup="dialog" aria-label="Bill discount value · open touch keypad" title="Enter value; percentage is calculated from eligible items" /></span></label>
                         </div>
                       )}
                       <div className="pos-payment-discount-summary" aria-label="Discount totals">
-                        <div><span>Item-wise discount <small>{selectedItemDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedItemDiscount)}</strong></div>
-                        <div><span>Order-wise discount <small>{selectedPaymentOrderDiscount > 0 ? `${selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items` : "—"}</small></span><strong>−{money(selectedPaymentOrderDiscount)}</strong></div>
+                        <div><span>Item discount total</span><strong>−{money(selectedItemDiscount)}</strong></div>
+                        <div><span>Bill-wise discount <small>{selectedPaymentOrderDiscount > 0 ? `${selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items` : "—"}</small></span><strong>−{money(selectedPaymentOrderDiscount)}</strong></div>
                         <div><span>Customer discount <small>{selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</small></span><strong>−{money(selectedCustomerDiscount)}</strong></div>
-                        <div className="is-total"><span>Total discounts <small>{selectedPaymentDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedPaymentDiscount)}</strong></div>
+                        <div className="is-total"><span>Total Bill Discount <small>{selectedPaymentDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedPaymentDiscount)}</strong></div>
                       </div>
                       <button
                         className="pos-payment-breakdown-toggle"
@@ -4272,13 +4324,12 @@ export default function PosWorkspace() {
                           )}
                           <dl className="pos-payment-totals pos-payment-breakdown-totals">
                             <div><dt>Gross</dt><dd>{money(selectedPaymentGross)}</dd></div>
-                            <div><dt>Item-wise discount · {selectedItemDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedItemDiscount)}</dd></div>
-                            <div><dt>Order-wise discount · {selectedPaymentOrderDiscount > 0 ? `${selectedPaymentManualDiscountPercentage.toFixed(2)}%` : "—"}</dt><dd>−{money(selectedPaymentOrderDiscount)}</dd></div>
-                            <div><dt>Customer discount · {selectedCustomerDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedCustomerDiscount)}</dd></div>
-                            <div className="pos-payment-discount-total"><dt>Total discount · {selectedPaymentDiscountPercentage.toFixed(2)}%</dt><dd>−{money(selectedPaymentDiscount)}</dd></div>
+                            <div><dt>Item discount total</dt><dd>−{money(selectedItemDiscount)}</dd></div>
+                            <div><dt>Bill-wise discount</dt><dd>−{money(selectedPaymentOrderDiscount)}</dd></div>
+                            <div><dt>Customer discount</dt><dd>−{money(selectedCustomerDiscount)}</dd></div>
+                            <div className="pos-payment-discount-total"><dt>Total Bill Discount</dt><dd>−{money(selectedPaymentDiscount)}</dd></div>
                             <div><dt>Gross After Discount</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
                             <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
-                            <div><dt>Pack Chg</dt><dd>{money(0)}</dd></div>
                             <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
                             <div><dt>{paymentCalculation?.otherVatName ?? forwardConfig?.otherVatName ?? "SSCL"}</dt><dd>{money(paymentCalculation?.otherVat ?? 0)}</dd></div>
                             <div><dt>VAT</dt><dd>{money(paymentCalculation?.vat ?? 0)}</dd></div>
@@ -4365,8 +4416,8 @@ export default function PosWorkspace() {
                     const lineCalculation = paymentCalculation?.lines?.[index];
                     return <tr key={line.id}>
                       <td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td>
-                      <td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td>
-                      <td className={discount?.discounted ? "is-discounted" : "is-none"}>{discount?.discounted ? <><strong>{discount.percentage}%</strong><small>−{money(discount.amount)}</small></> : "—"}</td>
+                      <td>{money(discount?.unitPrice ?? line.unitPrice)}</td><td>{money(discount?.gross ?? cartLineAmount(line))}</td>
+                      <td className={discount?.discountedItem ? "is-discounted" : "is-none"}>{discount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)}>{discount.percentage}% · Edit</button><small>−{money(discount.amount)}</small></> : "—"}</td>
                       <td>{lineCalculation ? money(lineCalculation.otherVat) : "—"}</td>
                       <td>{lineCalculation ? money(lineCalculation.serviceCharge) : "—"}</td>
                       <td className="is-line-total">{lineCalculation ? money(lineCalculation.netTotal) : "—"}</td>
@@ -4380,9 +4431,24 @@ export default function PosWorkspace() {
         </div>
       )}
 
+      {paymentItemDiscountEdit && (
+        <div className="pos-item-discount-edit-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentItemDiscountEdit(null); }}>
+          <section className="pos-item-discount-edit-modal" role="dialog" aria-modal="true" aria-labelledby="pos-item-discount-edit-title" onKeyDown={(event) => { if (event.key === "Escape") setPaymentItemDiscountEdit(null); }}>
+            <header><div><span className="pos-orders-eyebrow">ITEM DISCOUNT</span><h2 id="pos-item-discount-edit-title">Change item discount</h2><small>{paymentItemDiscountEdit.itemName}</small></div><button type="button" onClick={() => setPaymentItemDiscountEdit(null)} aria-label="Close item discount editor">×</button></header>
+            <div className="pos-item-discount-edit-body">
+              <label>Configured discount rate<input type="text" value={`${paymentItemDiscountEdit.basePercentage.toFixed(2)}%`} readOnly /></label>
+              <label>New discount percentage<input type="number" min="0" max="100" step="0.01" value={paymentItemDiscountEdit.percentage} onChange={(event) => setPaymentItemDiscountEdit((current) => current ? { ...current, percentage: event.target.value } : current)} /></label>
+              <label>Remark{Number(paymentItemDiscountEdit.percentage) > paymentItemDiscountEdit.basePercentage ? <strong className="is-required">Required</strong> : <small>Required when increasing the configured rate</small>}<textarea maxLength={300} value={paymentItemDiscountEdit.remark} onChange={(event) => setPaymentItemDiscountEdit((current) => current ? { ...current, remark: event.target.value } : current)} placeholder="Reason for increasing this item's discount" /></label>
+              <p>A lower rate can be applied directly. An increased rate is currently available to any user, but needs a remark.</p>
+            </div>
+            <footer><button type="button" onClick={() => setPaymentItemDiscountEdit(null)}>Cancel</button><button className="is-confirm" type="button" onClick={savePaymentItemDiscountEdit}>Apply discount</button></footer>
+          </section>
+        </div>
+      )}
+
       {selectedPaymentOrder && <div className="pos-customer-slip" aria-hidden="true">
         <header><span>MILA MIRISSA</span><strong>Customer Slip</strong><small>{selectedPaymentOrder.reference} · {selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time}</small></header>
-        <table><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{selectedPaymentOrder.lines.map((line) => <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(cartLineAmount(line))}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{selectedPaymentOrder.lines.map((line) => { const paymentLine = paymentLineDiscounts.find((entry) => entry.lineId === line.id); return <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(paymentLine?.gross ?? cartLineAmount(line))}</td></tr>; })}</tbody></table>
         <div className="pos-slip-total"><span>Gross</span><b>{money(selectedPaymentGross)}</b></div>
         <div className="pos-slip-total"><span>Discount</span><b>{money(selectedPaymentDiscount)}</b></div>
         <div className="pos-slip-total is-net"><span>Net Total</span><b>{money(selectedPaymentNet)}</b></div>
@@ -4541,7 +4607,7 @@ export default function PosWorkspace() {
                 const key = qrOrderKey(order);
                 const isAdded = addedQrOrderKeys.has(key);
                 const isTakeaway = order.orderType === "TA" || /^TA(?:-|$)/i.test(order.tableNo || "");
-                const itemCount = order.lines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
+                const itemCount = new Set(order.lines.map((line) => line.itemCode.trim().toLocaleUpperCase())).size;
                 return (
                   <article className="pos-qr-order-card" key={key}>
                     <header className="pos-qr-order-card-header">

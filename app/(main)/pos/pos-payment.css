@@ -1700,3 +1700,26 @@
   .pos-credit-customer-discount { grid-column: 2; grid-row: 1; }
   .pos-credit-customer-modal > footer { align-items: flex-start; padding: 12px; font-size: 12px; }
 }
+
+/* Payment-detail item discount editor and configured-rate controls */
+.pos-payment-item-discount-edit { display:inline-flex; align-items:center; gap:4px; padding:3px 6px; border:1px solid #ddcbb5; border-radius:6px; background:#fffaf3; color:#76583a; font:700 10px Calibri,Carlito,"Segoe UI",Arial,sans-serif; cursor:pointer; }
+.pos-payment-item-discount-edit:hover { border-color:#a98861; background:#f6ebdc; }
+.pos-payment-item-discount-edit span { color:#967b59; font-size:9px; }
+.pos-item-discount-edit-backdrop { position:fixed; z-index:270; inset:0; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(41,29,19,.58); backdrop-filter:blur(3px); }
+.pos-item-discount-edit-modal { display:flex; width:min(480px,96vw); max-height:90vh; flex-direction:column; overflow:hidden; border:1px solid #ddcbb5; border-radius:15px; background:#fffefc; color:#493521; box-shadow:0 26px 80px rgba(35,24,15,.35); }
+.pos-item-discount-edit-modal>header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 19px; border-bottom:1px solid #eee5da; background:linear-gradient(180deg,#fff,#fcf8f3); }
+.pos-item-discount-edit-modal>header h2 { margin:4px 0; color:#493521; font:700 21px Georgia,"Times New Roman",serif; }
+.pos-item-discount-edit-modal>header small { color:#89745c; font-size:11px; }
+.pos-item-discount-edit-modal>header button { width:38px; height:38px; border:1px solid #e3d6c6; border-radius:8px; background:#fff; color:#69492f; font-size:24px; cursor:pointer; }
+.pos-item-discount-edit-body { display:grid; gap:12px; overflow:auto; padding:17px 19px; }
+.pos-item-discount-edit-body label { display:grid; gap:5px; color:#79634a; font-size:11px; font-weight:750; }
+.pos-item-discount-edit-body label>small { color:#9a866e; font-size:9px; font-weight:500; }
+.pos-item-discount-edit-body label>strong.is-required { color:#a34e3d; font-size:9px; }
+.pos-item-discount-edit-body input,.pos-item-discount-edit-body textarea { width:100%; min-height:40px; padding:9px 10px; border:1px solid #ded1c1; border-radius:8px; outline:0; background:#fff; color:#493521; font:13px Calibri,Carlito,"Segoe UI",Arial,sans-serif; }
+.pos-item-discount-edit-body input:focus,.pos-item-discount-edit-body textarea:focus { border-color:#a17c50; box-shadow:0 0 0 3px rgba(161,124,80,.13); }
+.pos-item-discount-edit-body textarea { min-height:78px; resize:vertical; }
+.pos-item-discount-edit-body p { margin:0; padding:9px 10px; border:1px solid #ebdecd; border-radius:8px; background:#fbf5ec; color:#80684d; font-size:10px; line-height:1.5; }
+.pos-item-discount-edit-modal>footer { display:flex; justify-content:flex-end; gap:8px; padding:12px 18px; border-top:1px solid #eee5da; background:#fcf9f5; }
+.pos-item-discount-edit-modal>footer button { min-height:40px; padding:0 14px; border:1px solid #ddcfbd; border-radius:8px; background:#fff; color:#684830; font-size:12px; font-weight:750; cursor:pointer; }
+.pos-item-discount-edit-modal>footer button.is-confirm { border-color:#684830; background:#684830; color:#fffaf2; }
+@media(max-width:640px) { .pos-item-discount-edit-backdrop { align-items:flex-end; padding:0; } .pos-item-discount-edit-modal { width:100%; max-height:92vh; border-radius:16px 16px 0 0; } }
