@@ -858,7 +858,17 @@ export default function PosWorkspace() {
   const [orderServiceFilter, setOrderServiceFilter] = useState<ServiceType>("Dining");
   const [ordersSearch, setOrdersSearch] = useState("");
   const [orders, setOrders] = useState<PosOrder[]>([]);
+  const [mergeTablesOpen, setMergeTablesOpen] = useState(false);
+  const [mergeServiceFilter, setMergeServiceFilter] = useState<"Dining" | "Take Away">("Dining");
+  const [mergeTargetOrderId, setMergeTargetOrderId] = useState<string | null>(null);
+  const [mergePreviewOrderId, setMergePreviewOrderId] = useState<string | null>(null);
+  const [mergeSourceOrderIds, setMergeSourceOrderIds] = useState<string[]>([]);
+  const [mergeSourceOrderId, setMergeSourceOrderId] = useState("");
+  const [mergeTablesLoading, setMergeTablesLoading] = useState(false);
+  const [mergeTablesError, setMergeTablesError] = useState("");
+  const mergedSourceOrderIdsRef = useRef<Set<string>>(new Set());
   const [splitBillOpen, setSplitBillOpen] = useState(false);
+  const [splitBillServiceFilter, setSplitBillServiceFilter] = useState<"Dining" | "Take Away">("Dining");
   const [splitBillOrderId, setSplitBillOrderId] = useState<string | null>(null);
   const [splitBillCount, setSplitBillCount] = useState(0);
   const [splitBillGuestGroups, setSplitBillGuestGroups] = useState<Record<string, number>>({});
@@ -1406,6 +1416,11 @@ export default function PosWorkspace() {
     Delivery: orders.filter((order) => order.serviceType === "Delivery").length,
   }), [orders]);
   const selectedPaymentOrder = paymentOrderId ? orders.find((order) => order.id === paymentOrderId) ?? null : null;
+  const mergeServiceOrders = orders.filter((order) => order.serviceType === mergeServiceFilter && !settledOrderIds.has(order.id));
+  const mergeTargetOrder = mergeTargetOrderId ? orders.find((order) => order.id === mergeTargetOrderId) ?? null : null;
+  const mergePreviewOrder = mergePreviewOrderId ? orders.find((order) => order.id === mergePreviewOrderId) ?? null : mergeTargetOrder;
+  const mergeSourceOrders = mergeSourceOrderIds.map((id) => orders.find((order) => order.id === id)).filter((order): order is PosOrder => Boolean(order));
+  const splitBillServiceOrders = orders.filter((order) => order.serviceType === splitBillServiceFilter && !settledOrderIds.has(order.id));
   const splitBillOrder = splitBillOrderId ? orders.find((order) => order.id === splitBillOrderId) ?? null : null;
   const splitBillPaxCount = splitBillOrder ? Math.max(0, splitBillOrder.localPax + splitBillOrder.foreignPax, maxAssignedPersonNumber(splitBillOrder.lines)) : 0;
   const splitBillPaxIds = Array.from({ length: Math.min(30, splitBillPaxCount) }, (_, index) => `P${index + 1}`);
@@ -1666,7 +1681,8 @@ export default function PosWorkspace() {
     try {
       const loaded = await fetchHoldUpsOrders();
       if (!loaded.length) return;
-      setOrders((current) => mergeHoldUpsOrders(current, loaded));
+      const notMergedInSession = loaded.filter((order) => !mergedSourceOrderIdsRef.current.has(order.id));
+      setOrders((current) => mergeHoldUpsOrders(current, notMergedInSession));
       const maxPickup = maxReferenceSequence(loaded, "PU");
       const maxDelivery = maxReferenceSequence(loaded, "DL");
       const maxTakeaway = maxReferenceSequence(loaded, "TA");
@@ -3048,13 +3064,129 @@ export default function PosWorkspace() {
     notify("Start a new order registration.");
   };
 
+  const openMergeTablesWorkflow = async () => {
+    setOptionsOpen(false);
+    setMergeServiceFilter("Dining");
+    setMergeTargetOrderId(null);
+    setMergePreviewOrderId(null);
+    setMergeSourceOrderId("");
+    setMergeSourceOrderIds([]);
+    setMergeTablesError("");
+    setMergeTablesOpen(true);
+    setMergeTablesLoading(true);
+    await refreshOrdersFromHoldups();
+    setMergeTablesLoading(false);
+  };
+
+  const addMergeSourceOrder = (candidateId = mergeSourceOrderId) => {
+    if (!candidateId || candidateId === mergeTargetOrderId) return;
+    const source = orders.find((order) => order.id === candidateId);
+    const target = mergeTargetOrderId ? orders.find((order) => order.id === mergeTargetOrderId) : null;
+    if (!source || source.serviceType !== mergeServiceFilter || settledOrderIds.has(source.id)) {
+      setMergeTablesError("Choose an open source bill in the selected service mode.");
+      return;
+    }
+    if (target && source.serviceType !== target.serviceType) {
+      setMergeTablesError("Merge Dine-in with Dine-in or Take Away with Take Away.");
+      return;
+    }
+    setMergeSourceOrderIds((current) => current.includes(source.id) ? current : [...current, source.id]);
+    setMergeSourceOrderId(source.id);
+    setMergePreviewOrderId(source.id);
+    setMergeTablesError("");
+  };
+
+  const removeMergeSourceOrder = (orderId: string) => {
+    setMergeSourceOrderIds((current) => current.filter((id) => id !== orderId));
+    if (mergePreviewOrderId === orderId) setMergePreviewOrderId(mergeTargetOrderId);
+    if (mergeSourceOrderId === orderId) setMergeSourceOrderId("");
+    setMergeTablesError("");
+  };
+
+  const clearMergeTablesDraft = () => {
+    setMergeTargetOrderId(null);
+    setMergePreviewOrderId(null);
+    setMergeSourceOrderId("");
+    setMergeSourceOrderIds([]);
+    setMergeTablesError("");
+  };
+
+  const cancelMergeTables = () => {
+    setMergeTablesOpen(false);
+    clearMergeTablesDraft();
+    setMergeTablesLoading(false);
+  };
+
+  const confirmMergeTables = () => {
+    const target = orders.find((order) => order.id === mergeTargetOrderId);
+    const sources = mergeSourceOrderIds.map((id) => orders.find((order) => order.id === id)).filter((order): order is PosOrder => Boolean(order));
+    if (!target || !sources.length) {
+      setMergeTablesError("Select a main table and at least one source table.");
+      return;
+    }
+    if (sources.some((order) => order.serviceType !== target.serviceType || order.id === target.id || settledOrderIds.has(order.id))) {
+      setMergeTablesError("Only open bills in the same service mode can be merged.");
+      return;
+    }
+
+    let nextPersonNumber = Math.max(target.localPax + target.foreignPax, maxAssignedPersonNumber(target.lines));
+    const paxNames: Record<string, string> = { ...target.paxNames };
+    const paxColors: Record<string, number> = { ...target.paxColors };
+    const paxPhotos: Record<string, string> = { ...target.paxPhotos };
+    const mergedLines = target.lines.map(cloneCartLine);
+    for (const [sourceIndex, source] of sources.entries()) {
+      const sourceKeys = new Set<string>([
+        ...Object.keys(source.paxNames), ...Object.keys(source.paxColors), ...Object.keys(source.paxPhotos),
+        ...source.lines.flatMap((line) => line.people ?? []),
+        ...Array.from({ length: Math.max(0, source.localPax + source.foreignPax) }, (_, index) => `P${index + 1}`),
+      ]);
+      const personMap: Record<string, string> = {};
+      for (const person of [...sourceKeys].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))) {
+        nextPersonNumber += 1;
+        if (nextPersonNumber > 99) {
+          setMergeTablesError("This merge exceeds the supported 99 Pax labels. Remove a source table and try again.");
+          return;
+        }
+        const nextPerson = `P${nextPersonNumber}`;
+        personMap[person] = nextPerson;
+        if (source.paxNames[person]) paxNames[nextPerson] = source.paxNames[person];
+        if (source.paxColors[person] !== undefined) paxColors[nextPerson] = source.paxColors[person];
+        if (source.paxPhotos[person]) paxPhotos[nextPerson] = source.paxPhotos[person];
+      }
+      source.lines.forEach((line, lineIndex) => {
+        const copy = cloneCartLine(line);
+        copy.id = `${line.id}-merged-${sourceIndex + 1}-${lineIndex + 1}`;
+        copy.people = (line.people ?? []).map((person) => personMap[person] ?? person);
+        mergedLines.push(copy);
+      });
+    }
+    const mergedIds = new Set(sources.map((order) => order.id));
+    mergedIds.forEach((id) => mergedSourceOrderIdsRef.current.add(id));
+    const combined: PosOrder = {
+      ...target,
+      lines: mergedLines,
+      total: target.total + sources.reduce((sum, order) => sum + order.total, 0),
+      items: distinctCartItemCount(mergedLines),
+      localPax: target.localPax + sources.reduce((sum, order) => sum + order.localPax, 0),
+      foreignPax: target.foreignPax + sources.reduce((sum, order) => sum + order.foreignPax, 0),
+      paxNames,
+      paxColors,
+      paxPhotos,
+    };
+    setOrders((current) => [combined, ...current.filter((order) => order.id !== target.id && !mergedIds.has(order.id))]);
+    setMergeTablesOpen(false);
+    clearMergeTablesDraft();
+    notify(`Merged ${sources.length} table${sources.length === 1 ? "" : "s"} into ${target.reference} for this POS session. HoldUps was not changed.`);
+  };
+
   const openSplitBillWorkflow = () => {
-    const diningOrders = orders.filter((order) => order.serviceType === "Dining" && !settledOrderIds.has(order.id));
-    if (!diningOrders.length) {
-      notify("There are no open dining table bills to split.");
+    const openDineOrTakeaway = orders.filter((order) => (order.serviceType === "Dining" || order.serviceType === "Take Away") && !settledOrderIds.has(order.id));
+    if (!openDineOrTakeaway.length) {
+      notify("There are no open Dine-in or Take Away bills to split.");
       setOptionsOpen(false);
       return;
     }
+    setSplitBillServiceFilter(openDineOrTakeaway.some((order) => order.serviceType === "Dining") ? "Dining" : "Take Away");
     setOptionsOpen(false);
     setSplitBillOrderId(null);
     setSplitBillCount(0);
@@ -3065,69 +3197,77 @@ export default function PosWorkspace() {
     setSplitBillOpen(true);
   };
 
+  const splitItemUnitCount = (order: PosOrder) => order.lines.reduce((sum, line) => sum + Math.max(0, Math.floor(Number(line.qty) || 0)), 0);
+
+  const makeSplitAllocation = (order: PosOrder, count: number) => {
+    const allocations: Record<string, Record<string, number>> = {};
+    let unitCursor = 0;
+    order.lines.forEach((line) => {
+      const quantity = Math.max(0, Math.floor(Number(line.qty) || 0));
+      const rowAllocation: Record<string, number> = Object.fromEntries(Array.from({ length: count }, (_, index) => [`B${index + 1}`, 0]));
+      for (let unit = 0; unit < quantity; unit += 1) {
+        const billKey = `B${(unitCursor % count) + 1}`;
+        rowAllocation[billKey] += 1;
+        unitCursor += 1;
+      }
+      allocations[line.id] = rowAllocation;
+    });
+    return allocations;
+  };
+
   const selectOrderForSplit = (order: PosOrder) => {
-    const paxCount = Math.max(0, order.localPax + order.foreignPax, maxAssignedPersonNumber(order.lines));
-    if (paxCount < 2) {
-      setSplitBillError("This order needs at least two guests (Pax) before it can be split.");
+    const unitCount = splitItemUnitCount(order);
+    if (unitCount < 2) {
+      setSplitBillError("This order needs at least two item units to create two non-empty bills.");
       return;
     }
+    const initialCount = 2;
+    const paxCount = Math.max(0, order.localPax + order.foreignPax, maxAssignedPersonNumber(order.lines));
+    const paxIds = Array.from({ length: Math.min(30, paxCount) }, (_, index) => `P${index + 1}`);
     setSplitBillOrderId(order.id);
-    setSplitBillCount(0);
-    setSplitBillGuestGroups({});
-    setSplitBillLineQuantities({});
-    setSplitBillNames([]);
+    setSplitBillCount(initialCount);
+    setSplitBillGuestGroups(Object.fromEntries(paxIds.map((person, index) => [person, index % initialCount])));
+    setSplitBillLineQuantities(makeSplitAllocation(order, initialCount));
+    setSplitBillNames([order.tableContext.split(" · ")[0] || order.reference, "Bill 2"]);
     setSplitBillError("");
   };
 
   const chooseSplitBillCount = (count: number) => {
-    if (!splitBillOrder || count < 2 || count > splitBillPaxIds.length) return;
+    if (!splitBillOrder || count < 2 || count > splitItemUnitCount(splitBillOrder)) return;
     setSplitBillCount(count);
-    setSplitBillGuestGroups(Object.fromEntries(splitBillPaxIds.map((person, index) => [person, Math.min(index, count - 1)])));
+    setSplitBillGuestGroups(Object.fromEntries(splitBillPaxIds.map((person, index) => [person, index % count])));
     setSplitBillNames(Array.from({ length: count }, (_, index) => index === 0
       ? splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference
       : `Bill ${index + 1}`));
-    const nextLineQuantities: Record<string, Record<string, number>> = {};
-    splitBillOrder.lines.forEach((line) => {
-      const quantity = Math.max(0, Math.floor(Number(line.qty) || 0));
-      const assigned = [...new Set((line.people ?? []).filter((person) => splitBillPaxIds.includes(person)))];
-      const recipients = assigned.length ? assigned : splitBillPaxIds;
-      const allocation: Record<string, number> = Object.fromEntries(splitBillPaxIds.map((person) => [person, 0]));
-      for (let index = 0; index < quantity; index += 1) allocation[recipients[index % recipients.length]] += 1;
-      nextLineQuantities[line.id] = allocation;
-    });
-    setSplitBillLineQuantities(nextLineQuantities);
+    setSplitBillLineQuantities(makeSplitAllocation(splitBillOrder, count));
     setSplitBillError("");
   };
 
-  const setSplitPaxBill = (person: string, billIndex: number) => {
-    setSplitBillGuestGroups((current) => ({ ...current, [person]: billIndex }));
-  };
-
-  const setSplitLinePaxQuantity = (line: CartLine, person: string, rawValue: string) => {
-    if (!splitBillPaxIds.includes(person)) return;
-    const orderQuantity = Math.max(0, Math.floor(Number(line.qty) || 0));
-    const currentAllocation = splitBillLineQuantities[line.id] ?? Object.fromEntries(splitBillPaxIds.map((paxId) => [paxId, 0]));
-    const currentValue = Number(currentAllocation[person] ?? 0);
-    const nextValue = Math.max(0, Math.min(orderQuantity, Math.floor(Number(rawValue) || 0)));
-    const delta = nextValue - currentValue;
-    const otherPeople = splitBillPaxIds.filter((paxId) => paxId !== person).sort((a, b) =>
-      Number(splitBillGuestGroups[a] === splitBillGuestGroups[person]) - Number(splitBillGuestGroups[b] === splitBillGuestGroups[person]),
-    );
+  const setSplitLineBillQuantity = (line: CartLine, billIndex: number, rawValue: string) => {
+    if (billIndex < 0 || billIndex >= splitBillCount) return;
+    const totalQuantity = Math.max(0, Math.floor(Number(line.qty) || 0));
+    const keys = Array.from({ length: splitBillCount }, (_, index) => `B${index + 1}`);
+    const currentAllocation = splitBillLineQuantities[line.id] ?? Object.fromEntries(keys.map((key) => [key, 0]));
+    const targetKey = `B${billIndex + 1}`;
+    const currentValue = Number(currentAllocation[targetKey] ?? 0);
+    const requestedValue = Math.max(0, Math.min(totalQuantity, Math.floor(Number(rawValue) || 0)));
+    const otherKeys = keys.filter((key) => key !== targetKey);
     const nextAllocation = { ...currentAllocation };
+    const targetValue = Math.min(requestedValue, currentValue + otherKeys.reduce((sum, key) => sum + Number(currentAllocation[key] ?? 0), 0));
+    const delta = targetValue - currentValue;
     if (delta > 0) {
       let remaining = delta;
-      for (const paxId of otherPeople) {
-        if (remaining <= 0) break;
-        const moved = Math.min(remaining, Number(nextAllocation[paxId] ?? 0));
-        nextAllocation[paxId] = Number(nextAllocation[paxId] ?? 0) - moved;
-        nextAllocation[person] = Number(nextAllocation[person] ?? 0) + moved;
+      for (const key of otherKeys) {
+        const moved = Math.min(remaining, Number(nextAllocation[key] ?? 0));
+        nextAllocation[key] = Number(nextAllocation[key] ?? 0) - moved;
         remaining -= moved;
+        if (!remaining) break;
       }
+      nextAllocation[targetKey] = currentValue + delta;
     } else if (delta < 0) {
-      const moved = -delta;
-      nextAllocation[person] = nextValue;
-      const recipient = otherPeople[0];
-      if (recipient) nextAllocation[recipient] = Number(nextAllocation[recipient] ?? 0) + moved;
+      nextAllocation[targetKey] = targetValue;
+      const recipientKey = otherKeys[0];
+      if (recipientKey) nextAllocation[recipientKey] = Number(nextAllocation[recipientKey] ?? 0) - delta;
     }
     setSplitBillLineQuantities((current) => ({ ...current, [line.id]: nextAllocation }));
   };
@@ -3161,19 +3301,16 @@ export default function PosWorkspace() {
     const createdOrders: PosOrder[] = [];
     for (let billIndex = 0; billIndex < splitBillCount; billIndex += 1) {
       const billPeople = splitBillPaxIds.filter((person) => splitBillGuestGroups[person] === billIndex);
-      if (!billPeople.length) {
-        setSplitBillError(`Assign at least one guest to ${billIndex === 0 ? "the primary bill" : `Bill ${billIndex + 1}`} before confirming.`);
-        return;
-      }
+      const billKey = `B${billIndex + 1}`;
       const billLines = splitBillOrder.lines.flatMap((line) => {
         const allocation = splitBillLineQuantities[line.id] ?? {};
-        const quantity = billPeople.reduce((sum, person) => sum + Number(allocation[person] ?? 0), 0);
+        const quantity = Math.max(0, Math.floor(Number(allocation[billKey] ?? 0)));
         if (quantity <= 0) return [];
-        const linePeople = billPeople.filter((person) => Number(allocation[person] ?? 0) > 0);
+        const linePeople = (line.people ?? []).filter((person) => billPeople.includes(person));
         return [{ ...cloneCartLine(line), id: `${line.id}-split-${billIndex + 1}`, qty: quantity, people: linePeople }];
       });
       if (!billLines.length) {
-        setSplitBillError(`${billIndex === 0 ? "The primary bill" : `Bill ${billIndex + 1}`} has no items. Adjust the Pax assignments before confirming.`);
+        setSplitBillError(`${billIndex === 0 ? "The primary bill" : `Bill ${billIndex + 1}`} has no items. Move at least one existing item unit into this bill.`);
         return;
       }
       const name = billIndex === 0
@@ -4557,63 +4694,85 @@ export default function PosWorkspace() {
       </section>
       )}
 
+      {mergeTablesOpen && (
+        <div className="pos-merge-tables-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelMergeTables(); }}>
+          <section className="pos-merge-tables-modal" role="dialog" aria-modal="true" aria-labelledby="pos-merge-tables-title" onKeyDown={(event) => { if (event.key === "Escape") cancelMergeTables(); }}>
+            <header className="pos-merge-tables-header">
+              <div><span className="pos-orders-eyebrow">ORDER TOOLS · MERGE TABLES</span><h2 id="pos-merge-tables-title">Merge open bills</h2><p>Choose a main table and add one or more source tables. Orders are loaded from HoldUps; merging is session-only.</p></div>
+              <button type="button" onClick={cancelMergeTables} aria-label="Close merge tables">×</button>
+            </header>
+            <div className="pos-merge-service-row"><span>Service type</span><div role="tablist" aria-label="Merge service type"><button type="button" className={mergeServiceFilter === "Dining" ? "is-active" : ""} onClick={() => { setMergeServiceFilter("Dining"); setMergeTargetOrderId(null); setMergePreviewOrderId(null); setMergeSourceOrderId(""); setMergeSourceOrderIds([]); setMergeTablesError(""); }}>Dine-in</button><button type="button" className={mergeServiceFilter === "Take Away" ? "is-active" : ""} onClick={() => { setMergeServiceFilter("Take Away"); setMergeTargetOrderId(null); setMergePreviewOrderId(null); setMergeSourceOrderId(""); setMergeSourceOrderIds([]); setMergeTablesError(""); }}>Take Away</button></div><small>Only open {mergeServiceFilter === "Dining" ? "Dine-in table" : "Take Away"} bills appear below.</small></div>
+            <div className="pos-merge-tables-scroll">
+              <div className="pos-merge-layout">
+                <section className="pos-merge-panel pos-merge-available"><header><div><strong>Available {mergeServiceFilter === "Dining" ? "tables" : "Take Away bills"}</strong><small>{mergeTablesLoading ? "Refreshing from HoldUps…" : `${mergeServiceOrders.length} open`}</small></div><span className="pos-merge-db-pill">HoldUps</span></header><div className="pos-merge-order-list">{mergeTablesLoading && mergeServiceOrders.length === 0 ? <p className="pos-merge-empty">Loading open bills…</p> : mergeServiceOrders.map((order) => <article className={`pos-merge-order-card ${mergeTargetOrderId === order.id ? "is-target" : ""} ${mergeSourceOrderIds.includes(order.id) ? "is-source" : ""}`} key={order.id}><div className="pos-merge-order-card-main"><span className="pos-merge-order-badge">{order.tableContext.split(" · ")[0] || order.reference}</span><div><strong>{order.items} items · {order.localPax + order.foreignPax} Pax</strong><small>{order.lines.slice(0, 2).map(cartLineName).join(" · ")}{order.lines.length > 2 ? " · …" : ""}</small></div><b>{money(order.total)}</b></div><div className="pos-merge-order-card-actions"><button type="button" className={mergeTargetOrderId === order.id ? "is-selected" : ""} onClick={() => { setMergeTargetOrderId(order.id); setMergePreviewOrderId(order.id); setMergeSourceOrderIds((current) => current.filter((id) => id !== order.id)); if (mergeSourceOrderId === order.id) setMergeSourceOrderId(""); setMergeTablesError(""); }}>Set as Main</button><button type="button" disabled={mergeTargetOrderId === order.id || mergeSourceOrderIds.includes(order.id)} onClick={() => { setMergeSourceOrderId(order.id); addMergeSourceOrder(order.id); }}>Add as Source</button></div></article>)}{!mergeTablesLoading && mergeServiceOrders.length === 0 && <p className="pos-merge-empty">No open {mergeServiceFilter === "Dining" ? "Dine-in" : "Take Away"} bills found in HoldUps.</p>}</div></section>
+                <div className="pos-merge-center-column">
+                  <section className="pos-merge-panel pos-merge-select-panel"><div className="pos-merge-select-field"><label htmlFor="pos-merge-target-select">Main table · Merge to</label><select id="pos-merge-target-select" value={mergeTargetOrderId ?? ""} onChange={(event) => { const nextId = event.target.value; setMergeTargetOrderId(nextId || null); setMergePreviewOrderId(nextId || null); setMergeSourceOrderIds((current) => current.filter((id) => id !== nextId)); if (mergeSourceOrderId === nextId) setMergeSourceOrderId(""); setMergeTablesError(""); }}><option value="">Choose main table</option>{mergeServiceOrders.map((order) => <option value={order.id} key={order.id}>{order.tableContext.split(" · ")[0] || order.reference}</option>)}</select></div><div className="pos-merge-select-field"><label htmlFor="pos-merge-source-select">Source table · Merge from</label><div><select id="pos-merge-source-select" value={mergeSourceOrderId} onChange={(event) => { const id = event.target.value; setMergeSourceOrderId(id); if (id) addMergeSourceOrder(id); }}><option value="">Choose source table</option>{mergeServiceOrders.filter((order) => order.id !== mergeTargetOrderId && (!mergeSourceOrderIds.includes(order.id) || order.id === mergeSourceOrderId)).map((order) => <option value={order.id} key={order.id}>{order.tableContext.split(" · ")[0] || order.reference}</option>)}</select><button type="button" onClick={() => addMergeSourceOrder(mergeSourceOrderId)} disabled={!mergeSourceOrderId || mergeSourceOrderId === mergeTargetOrderId || mergeSourceOrderIds.includes(mergeSourceOrderId)}>{mergeSourceOrderIds.includes(mergeSourceOrderId) ? "Added" : "Add"}</button></div></div></section>
+                  <section className="pos-merge-panel pos-merge-items-panel">
+                    <div className="pos-merge-preview-tabs" role="tablist" aria-label="Preview main and source table items">
+                      <button type="button" role="tab" aria-selected={mergePreviewOrderId === mergeTargetOrder?.id || (!mergePreviewOrderId && Boolean(mergeTargetOrder))} className={mergePreviewOrder?.id === mergeTargetOrder?.id ? "is-active is-main" : "is-main"} disabled={!mergeTargetOrder} onClick={() => setMergePreviewOrderId(mergeTargetOrder?.id ?? null)}><span>PRIMARY · MAIN</span><strong>{mergeTargetOrder ? (mergeTargetOrder.tableContext.split(" · ")[0] || mergeTargetOrder.reference) : "Select a main table"}</strong></button>
+                      {mergeSourceOrders.map((order, index) => <button type="button" role="tab" aria-selected={mergePreviewOrder?.id === order.id} className={mergePreviewOrder?.id === order.id ? "is-active is-source" : "is-source"} key={order.id} onClick={() => setMergePreviewOrderId(order.id)}><span>SOURCE {index + 1} · MERGE FROM</span><strong>{order.tableContext.split(" · ")[0] || order.reference}</strong></button>)}
+                    </div>
+                    <header><div><strong>{mergePreviewOrder ? `${mergePreviewOrder.tableContext.split(" · ")[0] || mergePreviewOrder.reference} · Table Details` : "Table Details"}</strong><small>{mergePreviewOrder ? `${mergePreviewOrder.lines.length} order lines · ${money(mergePreviewOrder.total)}` : "Select a main table or source bill to preview its items"}</small></div><span className={`pos-merge-preview-label ${mergePreviewOrder?.id === mergeTargetOrder?.id ? "is-main" : "is-source"}`}>{mergePreviewOrder?.id === mergeTargetOrder?.id ? "Main Table" : mergePreviewOrder ? `Source · ${mergePreviewOrder.tableContext.split(" · ")[0] || mergePreviewOrder.reference}` : "Preview"}</span></header>
+                    <div className="pos-merge-items-scroll"><table><thead><tr><th>Item code · Description</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{mergePreviewOrder ? mergePreviewOrder.lines.map((line) => <tr key={line.id}><td><strong>{line.product.id}</strong><small>{cartLineName(line)}</small></td><td>{line.qty}</td><td>{money(cartLineAmount(line))}</td></tr>) : <tr><td colSpan={3} className="pos-merge-empty-cell">Choose a table to preview its order lines.</td></tr>}</tbody></table></div>
+                    <footer>{mergePreviewOrder ? `Showing ${mergePreviewOrder.id === mergeTargetOrder?.id ? "primary main table" : "selected source table"} items. Select another caption above to compare.` : "Order items from each selected table appear here."}</footer>
+                  </section>
+                </div>
+                <aside className="pos-merge-panel pos-merge-summary"><header><div><strong>Merge summary</strong><small>Review the target and source bills</small></div></header><section className="pos-merge-main-target"><span>MAIN TABLE · MERGE TO</span><strong>{mergeTargetOrder ? mergeTargetOrder.tableContext.split(" · ")[0] || mergeTargetOrder.reference : "Choose a main table"}</strong><small>{mergeTargetOrder ? `${mergeTargetOrder.localPax + mergeTargetOrder.foreignPax} Pax · ${money(mergeTargetOrder.total)}` : "The selected bill stays as primary."}</small></section><section className="pos-merge-source-list"><div className="pos-merge-source-heading"><strong>SUB TABLES · MERGE FROM</strong><b>{mergeSourceOrders.length}</b></div>{mergeSourceOrders.length ? mergeSourceOrders.map((order) => <article className="pos-merge-source-card" key={order.id}><div><strong>{order.tableContext.split(" · ")[0] || order.reference}</strong><small>{order.items} items · {money(order.total)}</small></div><button type="button" onClick={() => removeMergeSourceOrder(order.id)} aria-label={`Remove ${order.reference} from merge`}>×</button></article>) : <div className="pos-merge-source-empty">Add one or more source tables to merge.</div>}</section><footer className="pos-merge-total"><span>Combined preview total</span><strong>{money((mergeTargetOrder?.total ?? 0) + mergeSourceOrders.reduce((sum, order) => sum + order.total, 0))}</strong></footer></aside>
+              </div>
+              {mergeTablesError && <p className="pos-merge-error" role="alert">{mergeTablesError}</p>}
+            </div>
+            <footer className="pos-merge-footer"><span>Loaded from dbo.Tbl_HoldUps · Changes stay in this POS session; nothing is saved back to the database.</span><div><button type="button" onClick={clearMergeTablesDraft}>Clear</button><button type="button" onClick={cancelMergeTables}>Cancel</button><button type="button" className="is-confirm" disabled={!mergeTargetOrder || !mergeSourceOrders.length} onClick={confirmMergeTables}>Merge tables</button></div></footer>
+          </section>
+        </div>
+      )}
+
       {splitBillOpen && (
         <div className="pos-split-bill-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelSplitBill(); }}>
           <section className="pos-split-bill-modal" role="dialog" aria-modal="true" aria-labelledby="pos-split-bill-title" onKeyDown={(event) => { if (event.key === "Escape") cancelSplitBill(); }}>
             <header className="pos-split-bill-header">
-              <div><span className="pos-orders-eyebrow">ORDER TOOLS · SPLIT BILL</span><h2 id="pos-split-bill-title">Split a dining bill</h2><p>Choose the open table order first. The original bill stays unchanged until you confirm.</p></div>
+              <div><span className="pos-orders-eyebrow">ORDER TOOLS · SPLIT BILL</span><h2 id="pos-split-bill-title">Split an open bill</h2><p>Choose an open Dine-in or Take Away order. The original stays unchanged until you confirm.</p></div>
               <button type="button" onClick={cancelSplitBill} aria-label="Close split bill">×</button>
             </header>
+            <div className="pos-split-service-row"><span>Service type</span><div role="tablist" aria-label="Split service type"><button type="button" className={splitBillServiceFilter === "Dining" ? "is-active" : ""} onClick={() => { setSplitBillServiceFilter("Dining"); setSplitBillOrderId(null); setSplitBillCount(0); setSplitBillError(""); }}>Dine-in</button><button type="button" className={splitBillServiceFilter === "Take Away" ? "is-active" : ""} onClick={() => { setSplitBillServiceFilter("Take Away"); setSplitBillOrderId(null); setSplitBillCount(0); setSplitBillError(""); }}>Take Away</button></div><small>Open {splitBillServiceFilter === "Dining" ? "table" : "Take Away"} bills from HoldUps.</small></div>
             <div className="pos-split-bill-scroll">
               {!splitBillOrder ? (
                 <section className="pos-split-order-picker">
-                  <div className="pos-split-step-title"><span>01</span><div><strong>Select the open table order</strong><small>Only open Dining orders can be split here.</small></div></div>
+                  <div className="pos-split-step-title"><span>01</span><div><strong>Select the open table order</strong><small>Only open orders in the selected service type can be split here.</small></div></div>
                   <div className="pos-split-order-list">
-                    {orders.filter((order) => order.serviceType === "Dining" && !settledOrderIds.has(order.id)).map((order) => (
+                    {splitBillServiceOrders.map((order) => (
                       <button key={order.id} type="button" className="pos-split-order-choice" onClick={() => selectOrderForSplit(order)}>
                         <span className="pos-split-order-table">{order.tableContext.split(" · ")[0] || order.reference}</span>
                         <span className="pos-split-order-copy"><strong>{order.items} items · {order.localPax + order.foreignPax} Pax</strong><small>{order.lines.slice(0, 3).map(cartLineName).join(" · ")}{order.lines.length > 3 ? " · …" : ""}</small></span>
                         <span className="pos-split-order-total">{money(order.total)}</span><b aria-hidden="true">›</b>
                       </button>
                     ))}
-                    {orders.filter((order) => order.serviceType === "Dining" && !settledOrderIds.has(order.id)).length === 0 && <p className="pos-split-empty">No open dining table orders are available.</p>}
+                    {splitBillServiceOrders.length === 0 && <p className="pos-split-empty">No open {splitBillServiceFilter === "Dining" ? "Dine-in" : "Take Away"} orders are available.</p>}
                   </div>
                 </section>
               ) : (
                 <>
-                  <div className="pos-split-selected-order"><div><span className="pos-split-table-badge">{splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference}</span><div><strong>{splitBillOrder.serviceType} · {splitBillOrder.items} items</strong><small>{splitBillPaxCount} Pax · {splitBillOrder.time} · {splitBillOrder.steward.name || splitBillOrder.steward.id}</small></div></div><button type="button" onClick={() => { setSplitBillOrderId(null); setSplitBillCount(0); }}>Change order</button></div>
+                  <div className="pos-split-selected-order">
+                    <div><span className="pos-split-table-badge">{splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference}</span><div><strong>{splitBillOrder.serviceType} · {splitBillOrder.items} items</strong><small>{splitBillOrder.localPax + splitBillOrder.foreignPax} Pax · {splitBillOrder.time} · {splitBillOrder.steward.name || splitBillOrder.steward.id}</small></div></div>
+                    <button type="button" onClick={() => { setSplitBillOrderId(null); setSplitBillCount(0); setSplitBillLineQuantities({}); }}>Change order</button>
+                  </div>
                   <section className="pos-split-stage">
-                    <div className="pos-split-step-title"><span>01</span><div><strong>How many bills?</strong><small>Choose 2 up to the current order's Pax count.</small></div></div>
-                    <div className="pos-split-counts">{Array.from({ length: Math.max(0, Math.min(29, splitBillPaxCount - 1)) }, (_, index) => index + 2).map((count) => <button key={count} type="button" className={splitBillCount === count ? "is-active" : ""} onClick={() => chooseSplitBillCount(count)}>{count}<small> bills</small></button>)}</div>
-                    <div className="pos-split-info"><span aria-hidden="true">i</span>{splitBillCount ? `${splitBillCount} bills selected · ${splitBillPaxCount} Pax loaded from this order. You can still move Pax and change item quantities.` : "Not split yet. The order below is only a preview; choosing a bill count starts the split draft."}</div>
+                    <div className="pos-split-stage-heading">
+                      <div className="pos-split-step-title"><span>01</span><div><strong>Split existing item quantities</strong><small>Started with 2 bills. Move any existing units between bills; each line's total quantity stays exactly the same. You cannot add or remove units here.</small></div></div>
+                      <label className="pos-split-count-control">Bills <select value={splitBillCount} onChange={(event) => chooseSplitBillCount(Number(event.target.value))} aria-label="Change bill count">{Array.from({ length: Math.max(0, splitItemUnitCount(splitBillOrder) - 1) }, (_, index) => index + 2).map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
+                    </div>
+                    <div className="pos-split-pivot-wrap"><table className="pos-split-pivot pos-split-bill-pivot"><thead><tr><th>Order item</th><th>Original qty</th>{Array.from({ length: splitBillCount }, (_, billIndex) => <th key={billIndex}>{billIndex === 0 ? "Primary · Table" : splitBillNames[billIndex] ?? `Bill ${billIndex + 1}`}</th>)}<th>Assigned</th></tr></thead><tbody>{splitBillOrder.lines.map((line) => { const allocation = splitBillLineQuantities[line.id] ?? {}; const assignedCount = Array.from({ length: splitBillCount }, (_, index) => Number(allocation[`B${index + 1}`] ?? 0)).reduce((sum, qty) => sum + qty, 0); return <tr key={line.id}><td><strong>{cartLineName(line)}</strong><small>{money(line.unitPrice)} each{line.remark ? ` · ${line.remark}` : ""}</small></td><td>{line.qty}</td>{Array.from({ length: splitBillCount }, (_, billIndex) => { const hue = billIndex === 0 ? 25 : (118 + billIndex * 47) % 360; const billName = billIndex === 0 ? splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference : splitBillNames[billIndex] ?? `Bill ${billIndex + 1}`; return <td key={billIndex} style={{ backgroundColor: `hsl(${hue} 52% 96%)` }}><input type="number" min="0" max={Math.floor(Number(line.qty) || 0)} step="1" value={Number(allocation[`B${billIndex + 1}`] ?? 0)} onChange={(event) => setSplitLineBillQuantity(line, billIndex, event.target.value)} aria-label={`${cartLineName(line)} quantity assigned to ${billName}`} /></td>; })}<td>{assignedCount === Math.floor(Number(line.qty) || 0) ? <span className="pos-split-qty-ok">{assignedCount} / {line.qty}</span> : <span className="pos-split-invalid">{assignedCount} / {line.qty}</span>}</td></tr>; })}</tbody></table></div>
+                    <div className="pos-split-info"><span aria-hidden="true">✓</span>Changing a bill's number automatically transfers units from another bill. The original quantity cannot increase or decrease.</div>
                   </section>
-                  {!splitBillCount ? (
-                    <section className="pos-split-stage">
-                      <div className="pos-split-step-title"><span>02</span><div><strong>Original order preview</strong><small>All items remain together on the primary table bill.</small></div></div>
-                      <div className="pos-split-original-table-wrap"><table className="pos-split-original-table"><thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th><th>Assigned Pax</th></tr></thead><tbody>{splitBillOrder.lines.map((line) => <tr key={line.id}><td><strong>{cartLineName(line)}</strong>{line.remark && <small>{line.remark}</small>}</td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td><td>{line.people?.length ? line.people.map((person) => <span className={`pos-split-pax-chip ${paxToneClass(person)}`} key={person}>{person}{splitBillOrder.paxNames[person] ? ` · ${splitBillOrder.paxNames[person]}` : ""}</span>) : <span className="pos-split-unassigned">Assign after choosing bill count</span>}</td></tr>)}</tbody></table></div>
-                    </section>
-                  ) : (
-                    <>
-                      <section className="pos-split-stage">
-                        <div className="pos-split-step-title"><span>02</span><div><strong>Assign Pax to bills</strong><small>Primary bill stays on {splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference}; group other guests as requested.</small></div></div>
-                        <div className="pos-split-pax-groups">{splitBillPaxIds.map((person, index) => { const hue = splitBillOrder.paxColors[person] ?? ((205 + index * 67) % 360); return <label className="pos-split-pax-assignment" key={person}><span className="pos-split-pax-color" style={{ backgroundColor: `hsl(${hue} 58% 45%)` }}>{person}</span><span className="pos-split-pax-name">{splitBillOrder.paxNames[person] || `Person ${index + 1}`}</span><select value={splitBillGuestGroups[person] ?? 0} onChange={(event) => setSplitPaxBill(person, Number(event.target.value))} aria-label={`Assign ${person} to bill`}>{Array.from({ length: splitBillCount }, (_, billIndex) => <option key={billIndex} value={billIndex}>Bill {billIndex + 1}{billIndex === 0 ? " · Primary" : ""}</option>)}</select></label>; })}</div>
-                      </section>
-                      <section className="pos-split-stage">
-                        <div className="pos-split-step-title"><span>03</span><div><strong>Order pivot preview</strong><small>Colored Pax columns show each item's quantity. Changing one Pax automatically moves the quantity from another Pax so the original item total is preserved.</small></div></div>
-                        <div className="pos-split-pivot-wrap"><table className="pos-split-pivot"><thead><tr><th>Order item</th><th>Original qty</th>{splitBillPaxIds.map((person, index) => { const hue = splitBillOrder.paxColors[person] ?? ((205 + index * 67) % 360); return <th key={person}><span className="pos-split-pivot-pax" style={{ backgroundColor: `hsl(${hue} 58% 45%)` }}>{person}</span>{splitBillOrder.paxNames[person] && <small>{splitBillOrder.paxNames[person]}</small>}</th>; })}<th>Bill group</th></tr></thead><tbody>{splitBillOrder.lines.map((line) => { const allocation = splitBillLineQuantities[line.id] ?? {}; const assignedCount = splitBillPaxIds.reduce((sum, person) => sum + Number(allocation[person] ?? 0), 0); const groups = [...new Set(splitBillPaxIds.filter((person) => Number(allocation[person] ?? 0) > 0).map((person) => splitBillGuestGroups[person]))]; return <tr key={line.id}><td><strong>{cartLineName(line)}</strong><small>{money(line.unitPrice)} each{line.people?.length ? ` · originally tagged ${line.people.join(", ")}` : " · suggested even Pax distribution; editable"}</small></td><td>{line.qty}</td>{splitBillPaxIds.map((person, index) => { const hue = splitBillOrder.paxColors[person] ?? ((205 + index * 67) % 360); return <td key={person} style={{ backgroundColor: `hsl(${hue} 58% 96%)` }}><input type="number" min="0" max={Math.floor(line.qty)} step="1" value={Number(allocation[person] ?? 0)} onChange={(event) => setSplitLinePaxQuantity(line, person, event.target.value)} aria-label={`${cartLineName(line)} quantity assigned to ${person}`} /></td>; })}<td>{assignedCount !== Math.floor(line.qty) ? <span className="pos-split-invalid">Qty mismatch</span> : groups.map((billIndex) => <span className="pos-split-bill-chip" key={billIndex}>Bill {billIndex + 1}</span>)}</td></tr>; })}</tbody></table></div>
-                      </section>
-                      <section className="pos-split-stage">
-                        <div className="pos-split-step-title"><span>04</span><div><strong>Primary and secondary bill preview</strong><small>Secondary bill names are editable. Use “Define Table” to name each one.</small></div></div>
-                        <div className="pos-split-bill-cards">{Array.from({ length: splitBillCount }, (_, billIndex) => { const people = splitBillPaxIds.filter((person) => splitBillGuestGroups[person] === billIndex); const billLines = splitBillOrder.lines.map((line) => ({ line, qty: people.reduce((sum, person) => sum + Number(splitBillLineQuantities[line.id]?.[person] ?? 0), 0) })).filter((entry) => entry.qty > 0); const total = billLines.reduce((sum, entry) => sum + entry.qty * entry.line.unitPrice, 0); const title = billIndex === 0 ? splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference : splitBillNames[billIndex] ?? `Bill ${billIndex + 1}`; return <article className={`pos-split-bill-card ${billIndex === 0 ? "is-primary" : "is-secondary"}`} key={billIndex}><header><div><small>{billIndex === 0 ? "PRIMARY BILL · ORIGINAL TABLE" : "SECONDARY BILL"}</small><strong>{title}</strong></div>{billIndex > 0 && <button type="button" onClick={() => openSplitBillName(billIndex)}>Define Table</button>}</header><div className="pos-split-bill-pax">{people.map((person, index) => { const hue = splitBillOrder.paxColors[person] ?? ((205 + splitBillPaxIds.indexOf(person) * 67) % 360); return <span key={person} style={{ backgroundColor: `hsl(${hue} 58% 45%)` }}>{person}{splitBillOrder.paxNames[person] ? ` · ${splitBillOrder.paxNames[person]}` : ""}</span>; })}</div><div className="pos-split-bill-lines">{billLines.length ? billLines.map(({ line, qty }) => <div key={line.id}><span>{cartLineName(line)} × {qty}</span><b>{money(qty * line.unitPrice)}</b></div>) : <small>No items assigned yet.</small>}</div><footer><span>Items subtotal</span><strong>{money(total)}</strong></footer></article>; })}</div>
-                        <p className="pos-split-session-note">Items and Pax counts are divided only in this POS session. Tax and charge calculations remain unchanged.</p>
-                      </section>
-                    </>
-                  )}
+                  <section className="pos-split-stage">
+                    <div className="pos-split-step-title"><span>02</span><div><strong>Bill preview</strong><small>The original table is the primary bill. Rename any secondary bill; no physical table is required.</small></div></div>
+                    <div className="pos-split-bill-cards">{Array.from({ length: splitBillCount }, (_, billIndex) => { const billKey = `B${billIndex + 1}`; const billLines = splitBillOrder.lines.map((line) => ({ line, qty: Number(splitBillLineQuantities[line.id]?.[billKey] ?? 0) })).filter((entry) => entry.qty > 0); const total = billLines.reduce((sum, entry) => sum + entry.qty * entry.line.unitPrice, 0); const title = billIndex === 0 ? splitBillOrder.tableContext.split(" · ")[0] || splitBillOrder.reference : splitBillNames[billIndex] ?? `Bill ${billIndex + 1}`; return <article className={`pos-split-bill-card ${billIndex === 0 ? "is-primary" : "is-secondary"}`} key={billIndex}><header><div><small>{billIndex === 0 ? "PRIMARY BILL · ORIGINAL TABLE" : "SECONDARY BILL"}</small><strong>{title}</strong></div>{billIndex > 0 && <button type="button" onClick={() => openSplitBillName(billIndex)}>Define Table</button>}</header><div className="pos-split-bill-lines">{billLines.length ? billLines.map(({ line, qty }) => <div key={line.id}><span>{cartLineName(line)} × {qty}</span><b>{money(qty * line.unitPrice)}</b></div>) : <small>No item units assigned yet.</small>}</div><footer><span>Items subtotal</span><strong>{money(total)}</strong></footer></article>; })}</div>
+                    <p className="pos-split-session-note">The bills show only items already on the selected order. Tax and charge formulas are not changed by this split setup.</p>
+                  </section>
                   {splitBillError && <p className="pos-split-bill-error" role="alert">{splitBillError}</p>}
                 </>
               )}
             </div>
-            <footer className="pos-split-bill-footer"><span>{splitBillCount ? "Review the pivot and bill totals before confirming." : "No bill changes are made until you choose a count and confirm."}</span><div><button type="button" onClick={cancelSplitBill}>Cancel</button>{splitBillCount > 0 && <button type="button" className="is-confirm" onClick={confirmSplitBill}>Confirm split</button>}</div></footer>
+            <footer className="pos-split-bill-footer"><span>{splitBillCount ? "Existing item units only · quantity totals stay unchanged." : "Select an open order to start with 2 bills."}</span><div><button type="button" onClick={cancelSplitBill}>Cancel</button>{splitBillCount > 0 && <button type="button" className="is-confirm" onClick={confirmSplitBill}>Confirm split</button>}</div></footer>
           </section>
           {splitBillNameIndex !== null && <div className="pos-split-name-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSplitBillNameIndex(null); }}><section className="pos-split-name-modal" role="dialog" aria-modal="true" aria-labelledby="pos-split-name-title"><h3 id="pos-split-name-title">Define secondary bill</h3><p>Enter the name customers or staff will use for this separate bill.</p><input autoFocus maxLength={40} value={splitBillNameDraft} onChange={(event) => setSplitBillNameDraft(event.target.value)} placeholder="For example: P1 Solo or Family Bill"/><div><button type="button" onClick={() => setSplitBillNameIndex(null)}>Cancel</button><button type="button" className="is-confirm" onClick={saveSplitBillName}>Save name</button></div></section></div>}
         </div>
@@ -5421,6 +5580,10 @@ export default function PosWorkspace() {
                         if (action.label === "Table Configuration") {
                           setOptionsOpen(false);
                           router.push("/pos/table-configuration");
+                          return;
+                        }
+                        if (action.label === "Merge") {
+                          void openMergeTablesWorkflow();
                           return;
                         }
                         if (action.label === "Split") {
