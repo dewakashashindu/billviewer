@@ -480,7 +480,7 @@ const holdUpsOrderDay = (order: PosOrder): string => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 };
 
-function mergeHoldUpsOrders(current: PosOrder[], loaded: PosOrder[]): PosOrder[] {
+function mergeHoldUpsOrders(current: PosOrder[], loaded: PosOrder[], sessionKeptOrderIds: ReadonlySet<string> = new Set()): PosOrder[] {
   if (!loaded.length) return current;
   // Match per reference + day: the same TableNo (or TA/PU/DL number) can be
   // open on different days, and mapping two loaded orders onto one session
@@ -494,8 +494,8 @@ function mergeHoldUpsOrders(current: PosOrder[], loaded: PosOrder[]): PosOrder[]
   }
   const merged = loaded.map((order) => byKey.get(`${order.reference}::${holdUpsOrderDay(order)}`) ?? order);
   const mergedIds = new Set(merged.map((order) => order.id));
-  const sessionSplitBills = current.filter((order) => order.splitGroupId && !mergedIds.has(order.id));
-  return [...merged, ...sessionSplitBills];
+  const sessionOnlyOrders = current.filter((order) => (order.splitGroupId || sessionKeptOrderIds.has(order.id)) && !mergedIds.has(order.id));
+  return [...merged, ...sessionOnlyOrders];
 }
 
 /** Highest numeric suffix of `PREFIX00001`-style references (e.g. PU, DL, TA). */
@@ -867,6 +867,20 @@ export default function PosWorkspace() {
   const [mergeTablesLoading, setMergeTablesLoading] = useState(false);
   const [mergeTablesError, setMergeTablesError] = useState("");
   const mergedSourceOrderIdsRef = useRef<Set<string>>(new Set());
+  const sessionKeptOrderIdsRef = useRef<Set<string>>(new Set());
+  const [tableTransferOpen, setTableTransferOpen] = useState(false);
+  const [tableTransferOrderId, setTableTransferOrderId] = useState<string | null>(null);
+  const [tableTransferTargetKind, setTableTransferTargetKind] = useState<"actual" | "defined">("actual");
+  const [tableTransferTarget, setTableTransferTarget] = useState("");
+  const [tableTransferDefinedName, setTableTransferDefinedName] = useState("");
+  const [tableTransferDefinedNames, setTableTransferDefinedNames] = useState<string[]>([]);
+  const [tableTransferError, setTableTransferError] = useState("");
+  const [tableTransferLoading, setTableTransferLoading] = useState(false);
+  const [stewardTransferOpen, setStewardTransferOpen] = useState(false);
+  const [stewardTransferOrderId, setStewardTransferOrderId] = useState<string | null>(null);
+  const [stewardTransferNewId, setStewardTransferNewId] = useState("");
+  const [stewardTransferError, setStewardTransferError] = useState("");
+  const [stewardTransferLoading, setStewardTransferLoading] = useState(false);
   const [splitBillOpen, setSplitBillOpen] = useState(false);
   const [splitBillServiceFilter, setSplitBillServiceFilter] = useState<"Dining" | "Take Away">("Dining");
   const [splitBillOrderId, setSplitBillOrderId] = useState<string | null>(null);
@@ -1420,6 +1434,15 @@ export default function PosWorkspace() {
   const mergeTargetOrder = mergeTargetOrderId ? orders.find((order) => order.id === mergeTargetOrderId) ?? null : null;
   const mergePreviewOrder = mergePreviewOrderId ? orders.find((order) => order.id === mergePreviewOrderId) ?? null : mergeTargetOrder;
   const mergeSourceOrders = mergeSourceOrderIds.map((id) => orders.find((order) => order.id === id)).filter((order): order is PosOrder => Boolean(order));
+  const tableTransferOrders = orders.filter((order) => (order.serviceType === "Dining" || order.serviceType === "Take Away") && !settledOrderIds.has(order.id));
+  const tableTransferOrder = tableTransferOrderId ? orders.find((order) => order.id === tableTransferOrderId) ?? null : null;
+  const tableTransferDestinations = TABLE_AREAS.flatMap((area) => area.layout.map((table) => {
+    const tableNo = `T-${String(table.number).padStart(2, "0")}`;
+    return { id: `${tableNo} · ${area.name}`, tableNo, context: `${tableNo} · ${area.name}`, area: area.name, chairs: table.chairs };
+  })).filter((destination) => destination.context !== tableTransferOrder?.tableContext && destination.tableNo !== tableTransferOrder?.reference && !tableTransferOrders.some((order) => order.id !== tableTransferOrderId && (order.reference === destination.tableNo || order.tableContext === destination.context)));
+  const stewardTransferOrders = orders.filter((order) => !settledOrderIds.has(order.id));
+  const stewardTransferOrder = stewardTransferOrderId ? orders.find((order) => order.id === stewardTransferOrderId) ?? null : null;
+  const stewardTransferTarget = stewards.find((person) => person.id === stewardTransferNewId) ?? null;
   const splitBillServiceOrders = orders.filter((order) => order.serviceType === splitBillServiceFilter && !settledOrderIds.has(order.id));
   const splitBillOrder = splitBillOrderId ? orders.find((order) => order.id === splitBillOrderId) ?? null : null;
   const splitBillPaxCount = splitBillOrder ? Math.max(0, splitBillOrder.localPax + splitBillOrder.foreignPax, maxAssignedPersonNumber(splitBillOrder.lines)) : 0;
@@ -1681,8 +1704,8 @@ export default function PosWorkspace() {
     try {
       const loaded = await fetchHoldUpsOrders();
       if (!loaded.length) return;
-      const notMergedInSession = loaded.filter((order) => !mergedSourceOrderIdsRef.current.has(order.id));
-      setOrders((current) => mergeHoldUpsOrders(current, notMergedInSession));
+      const visibleFromHoldUps = loaded.filter((order) => !mergedSourceOrderIdsRef.current.has(order.id) && !sessionKeptOrderIdsRef.current.has(order.id));
+      setOrders((current) => mergeHoldUpsOrders(current, visibleFromHoldUps, sessionKeptOrderIdsRef.current));
       const maxPickup = maxReferenceSequence(loaded, "PU");
       const maxDelivery = maxReferenceSequence(loaded, "DL");
       const maxTakeaway = maxReferenceSequence(loaded, "TA");
@@ -3062,6 +3085,109 @@ export default function PosWorkspace() {
     setActiveSection("registration");
     setModal(null);
     notify("Start a new order registration.");
+  };
+
+  const openTableTransferWorkflow = async () => {
+    setOptionsOpen(false);
+    setTableTransferOrderId(null);
+    setTableTransferTargetKind("actual");
+    setTableTransferTarget("");
+    setTableTransferDefinedName("");
+    setTableTransferError("");
+    setTableTransferOpen(true);
+    setTableTransferLoading(true);
+    await refreshOrdersFromHoldups();
+    setTableTransferLoading(false);
+  };
+
+  const addDefinedTransferTable = () => {
+    const name = tableTransferDefinedName.trim().slice(0, 40);
+    if (!name) {
+      setTableTransferError("Enter a name for the defined destination.");
+      return;
+    }
+    const duplicate = tableTransferDefinedNames.some((existing) => existing.toLocaleLowerCase() === name.toLocaleLowerCase());
+    if (duplicate) {
+      setTableTransferError("That defined table name is already in the list.");
+      return;
+    }
+    const key = `Defined · ${name}`;
+    setTableTransferDefinedNames((current) => [...current, name]);
+    setTableTransferTarget(key);
+    setTableTransferDefinedName("");
+    setTableTransferError("");
+  };
+
+  const cancelTableTransfer = () => {
+    setTableTransferOpen(false);
+    setTableTransferOrderId(null);
+    setTableTransferTarget("");
+    setTableTransferError("");
+  };
+
+  const confirmTableTransfer = () => {
+    if (!tableTransferOrder) {
+      setTableTransferError("Select an open Dine-in or Take Away order to transfer.");
+      return;
+    }
+    const actual = tableTransferDestinations.find((destination) => destination.id === tableTransferTarget);
+    const definedName = tableTransferTargetKind === "defined" ? tableTransferTarget.replace(/^Defined · /, "").trim() : "";
+    if (tableTransferTargetKind === "actual" && !actual) {
+      setTableTransferError("Select an available actual table as the destination.");
+      return;
+    }
+    if (tableTransferTargetKind === "defined" && !definedName) {
+      setTableTransferError("Add or select a defined table name first.");
+      return;
+    }
+    const nextContext = actual?.context ?? `Defined · ${definedName}`;
+    if (tableTransferOrder.tableContext === nextContext) {
+      setTableTransferError("Choose a different destination from the current table.");
+      return;
+    }
+    const nextReference = actual?.tableNo ?? `DEFINED-${definedName}`;
+    sessionKeptOrderIdsRef.current.add(tableTransferOrder.id);
+    setOrders((current) => current.map((order) => order.id === tableTransferOrder.id
+      ? { ...order, reference: nextReference, tableContext: nextContext }
+      : order));
+    setTableTransferOpen(false);
+    setTableTransferError("");
+    notify(`Transferred to ${actual?.context ?? definedName} for this POS session. HoldUps was not changed.`);
+  };
+
+  const openStewardTransferWorkflow = async () => {
+    setOptionsOpen(false);
+    setStewardTransferOrderId(null);
+    setStewardTransferNewId("");
+    setStewardTransferError("");
+    setStewardTransferOpen(true);
+    setStewardTransferLoading(true);
+    await refreshOrdersFromHoldups();
+    setStewardTransferLoading(false);
+  };
+
+  const cancelStewardTransfer = () => {
+    setStewardTransferOpen(false);
+    setStewardTransferOrderId(null);
+    setStewardTransferNewId("");
+    setStewardTransferError("");
+  };
+
+  const confirmStewardTransfer = () => {
+    if (!stewardTransferOrder || !stewardTransferTarget) {
+      setStewardTransferError("Select an open order and a new steward.");
+      return;
+    }
+    if (stewardTransferOrder.steward.id === stewardTransferTarget.id) {
+      setStewardTransferError("Choose a different steward from the current steward.");
+      return;
+    }
+    setOrders((current) => current.map((order) => order.id === stewardTransferOrder.id
+      ? { ...order, steward: stewardTransferTarget }
+      : order));
+    setStewardTransferOpen(false);
+    setStewardTransferError("");
+    notify(`Assigned ${stewardTransferOrder.reference} to ${stewardTransferTarget.name} for this POS session. HoldUps was not changed.`);
   };
 
   const openMergeTablesWorkflow = async () => {
@@ -4694,6 +4820,34 @@ export default function PosWorkspace() {
       </section>
       )}
 
+      {tableTransferOpen && (
+        <div className="pos-transfer-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelTableTransfer(); }}>
+          <section className="pos-transfer-modal" role="dialog" aria-modal="true" aria-labelledby="pos-table-transfer-title" onKeyDown={(event) => { if (event.key === "Escape") cancelTableTransfer(); }}>
+            <header className="pos-transfer-header"><div><span className="pos-orders-eyebrow">ORDER TOOLS · TABLE TRANSFER</span><h2 id="pos-table-transfer-title">Transfer an open table order</h2><p>Choose an open Dine-in or Take Away order and move it to an available actual or defined destination.</p></div><button type="button" onClick={cancelTableTransfer} aria-label="Close table transfer">×</button></header>
+            <div className="pos-transfer-scroll"><div className="pos-transfer-layout">
+              <section className="pos-transfer-panel"><header><div><strong>Open orders · Dine-in / Take Away</strong><small>{tableTransferLoading ? "Refreshing from HoldUps…" : `${tableTransferOrders.length} open`}</small></div><span>HoldUps</span></header><div className="pos-transfer-order-list">{tableTransferOrders.map((order) => <button type="button" key={order.id} className={`pos-transfer-order-card ${tableTransferOrderId === order.id ? "is-selected" : ""}`} onClick={() => { setTableTransferOrderId(order.id); setTableTransferTarget(""); setTableTransferError(""); }}><span className="pos-transfer-badge">{order.tableContext.split(" · ")[0] || order.reference}</span><span><strong>{order.items} items · {order.localPax + order.foreignPax} Pax</strong><small>{order.lines.slice(0, 2).map(cartLineName).join(" · ")}</small></span><b>{money(order.total)}</b></button>)}{tableTransferOrders.length === 0 && <p className="pos-transfer-empty">No open Dine-in orders found.</p>}</div></section>
+              <div className="pos-transfer-center"><div className="pos-transfer-route"><article><small>MAIN TABLE · FROM</small><strong>{tableTransferOrder ? tableTransferOrder.tableContext.split(" · ")[0] || tableTransferOrder.reference : "Choose order"}</strong></article><span aria-hidden="true">→</span><article className="is-target"><small>TABLE · TO</small><strong>{tableTransferTarget || "Select destination"}</strong></article></div><section className="pos-transfer-panel pos-transfer-detail"><header><div><strong>{tableTransferOrder ? `${tableTransferOrder.reference} · Table Details` : "Table Details"}</strong><small>{tableTransferOrder ? `${tableTransferOrder.lines.length} order lines · ${money(tableTransferOrder.total)}` : "Select an open source order"}</small></div></header><div className="pos-transfer-items"><table><thead><tr><th>Item code · Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>{tableTransferOrder ? tableTransferOrder.lines.map((line) => <tr key={line.id}><td><strong>{line.product.id}</strong><small>{cartLineName(line)}</small></td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td></tr>) : <tr><td colSpan={4} className="pos-transfer-empty">Choose an order to see its item lines.</td></tr>}</tbody></table></div><footer>Items and quantities move together; this is a session-only transfer.</footer></section></div>
+              <aside className="pos-transfer-panel pos-transfer-destinations"><div className="pos-transfer-dest-tabs"><button type="button" className={tableTransferTargetKind === "actual" ? "is-active" : ""} onClick={() => { setTableTransferTargetKind("actual"); setTableTransferTarget(""); setTableTransferError(""); }}>Actual Tables</button><button type="button" className={tableTransferTargetKind === "defined" ? "is-active" : ""} onClick={() => { setTableTransferTargetKind("defined"); setTableTransferTarget(""); setTableTransferError(""); }}>Defined Tables</button></div>{tableTransferTargetKind === "actual" ? <><header><div><strong>Available actual tables</strong><small>Select a destination table</small></div></header><div className="pos-transfer-dest-list">{tableTransferDestinations.map((destination) => <button type="button" key={destination.id} className={tableTransferTarget === destination.id ? "is-selected" : ""} onClick={() => { setTableTransferTarget(destination.id); setTableTransferError(""); }}><strong>{destination.tableNo}</strong><small>{destination.area} · {destination.chairs} seats</small></button>)}{tableTransferDestinations.length === 0 && <p className="pos-transfer-empty">No available actual tables.</p>}</div></> : <><header><div><strong>Defined destinations</strong><small>Temporary names for this POS session</small></div></header><div className="pos-transfer-defined-add"><input maxLength={40} value={tableTransferDefinedName} onChange={(event) => setTableTransferDefinedName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") addDefinedTransferTable(); }} placeholder="Enter a destination name"/><button type="button" onClick={addDefinedTransferTable}>Add</button></div><div className="pos-transfer-dest-list">{tableTransferDefinedNames.map((name) => <button type="button" key={name} className={tableTransferTarget === `Defined · ${name}` ? "is-selected" : ""} onClick={() => { setTableTransferTarget(`Defined · ${name}`); setTableTransferError(""); }}><strong>{name}</strong><small>Defined destination · session only</small></button>)}{tableTransferDefinedNames.length === 0 && <p className="pos-transfer-empty">Add a named destination above.</p>}</div></>}</aside>
+            </div>{tableTransferError && <p className="pos-transfer-error" role="alert">{tableTransferError}</p>}</div>
+            <footer className="pos-transfer-footer"><span>Order data is read from HoldUps. Transfers stay in this POS session; no database write is made.</span><div><button type="button" onClick={() => { setTableTransferTarget(""); setTableTransferError(""); }}>Clear</button><button type="button" onClick={cancelTableTransfer}>Cancel</button><button type="button" className="is-confirm" disabled={!tableTransferOrder || !tableTransferTarget} onClick={confirmTableTransfer}>Transfer</button></div></footer>
+          </section>
+        </div>
+      )}
+
+      {stewardTransferOpen && (
+        <div className="pos-transfer-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelStewardTransfer(); }}>
+          <section className="pos-transfer-modal" role="dialog" aria-modal="true" aria-labelledby="pos-steward-transfer-title" onKeyDown={(event) => { if (event.key === "Escape") cancelStewardTransfer(); }}>
+            <header className="pos-transfer-header"><div><span className="pos-orders-eyebrow">ORDER TOOLS · STEWARD TRANSFER</span><h2 id="pos-steward-transfer-title">Transfer to another steward</h2><p>Select an open order, review its items and choose an enabled steward.</p></div><button type="button" onClick={cancelStewardTransfer} aria-label="Close steward transfer">×</button></header>
+            <div className="pos-transfer-scroll"><div className="pos-transfer-layout pos-steward-transfer-layout">
+              <section className="pos-transfer-panel"><header><div><strong>Open orders</strong><small>{stewardTransferLoading ? "Refreshing from HoldUps…" : `${stewardTransferOrders.length} open`}</small></div><span>HoldUps</span></header><div className="pos-transfer-order-list">{stewardTransferOrders.map((order) => <button type="button" key={order.id} className={`pos-transfer-order-card ${stewardTransferOrderId === order.id ? "is-selected" : ""}`} onClick={() => { setStewardTransferOrderId(order.id); setStewardTransferNewId(""); setStewardTransferError(""); }}><span className="pos-transfer-badge">{order.tableContext.split(" · ")[0] || order.reference}</span><span><strong>{order.serviceType} · {order.items} items</strong><small>{order.steward.name || order.steward.id} · {order.lines.slice(0, 2).map(cartLineName).join(" · ")}</small></span><b>{money(order.total)}</b></button>)}{stewardTransferOrders.length === 0 && <p className="pos-transfer-empty">No open orders found.</p>}</div></section>
+              <div className="pos-transfer-center"><div className="pos-transfer-route"><article><small>ORDER · TABLE</small><strong>{stewardTransferOrder ? stewardTransferOrder.tableContext.split(" · ")[0] || stewardTransferOrder.reference : "Choose order"}</strong></article><span aria-hidden="true">→</span><article className="is-target"><small>NEW STEWARD</small><strong>{stewardTransferTarget?.name || "Select steward"}</strong></article></div><section className="pos-transfer-panel pos-transfer-detail"><header><div><strong>{stewardTransferOrder ? `${stewardTransferOrder.reference} · Table Details` : "Table Details"}</strong><small>{stewardTransferOrder ? `${stewardTransferOrder.lines.length} order lines · ${money(stewardTransferOrder.total)}` : "Select an open order"}</small></div></header><div className="pos-transfer-items"><table><thead><tr><th>Item code · Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>{stewardTransferOrder ? stewardTransferOrder.lines.map((line) => <tr key={line.id}><td><strong>{line.product.id}</strong><small>{cartLineName(line)}</small></td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td></tr>) : <tr><td colSpan={4} className="pos-transfer-empty">Select an order to view its item lines.</td></tr>}</tbody></table></div><footer>Steward assignment changes only for this POS session.</footer></section></div>
+              <aside className="pos-transfer-panel pos-transfer-stewards"><section className="pos-transfer-current-steward"><span>CURRENT STEWARD</span><strong>{stewardTransferOrder?.steward.name || "Select an order"}</strong><small>{stewardTransferOrder?.steward.id || "—"}</small></section><header><div><strong>Available stewards</strong><small>{stewardsLoading ? "Loading enabled stewards…" : `${stewards.length} enabled`}</small></div></header><div className="pos-transfer-steward-list">{stewards.filter((person) => person.id !== stewardTransferOrder?.steward.id).map((person) => <button type="button" key={person.id} className={stewardTransferNewId === person.id ? "is-selected" : ""} onClick={() => { setStewardTransferNewId(person.id); setStewardTransferError(""); }}><span className="pos-transfer-avatar">{person.name.slice(0, 1).toUpperCase()}</span><span><strong>{person.name}</strong><small>Steward ID · {person.id}</small></span></button>)}{!stewardsLoading && !stewards.length && <p className="pos-transfer-empty">No enabled stewards loaded.</p>}{stewardTransferOrder && stewards.filter((person) => person.id !== stewardTransferOrder.steward.id).length === 0 && <p className="pos-transfer-empty">No other enabled stewards available.</p>}</div></aside>
+            </div>{stewardTransferError && <p className="pos-transfer-error" role="alert">{stewardTransferError}</p>}</div>
+            <footer className="pos-transfer-footer"><span>Steward information is loaded from the existing POS steward list. No database update is made.</span><div><button type="button" onClick={() => { setStewardTransferNewId(""); setStewardTransferError(""); }}>Clear</button><button type="button" onClick={cancelStewardTransfer}>Cancel</button><button type="button" className="is-confirm" disabled={!stewardTransferOrder || !stewardTransferTarget || stewardTransferTarget.id === stewardTransferOrder.steward.id} onClick={confirmStewardTransfer}>Transfer</button></div></footer>
+          </section>
+        </div>
+      )}
+
       {mergeTablesOpen && (
         <div className="pos-merge-tables-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelMergeTables(); }}>
           <section className="pos-merge-tables-modal" role="dialog" aria-modal="true" aria-labelledby="pos-merge-tables-title" onKeyDown={(event) => { if (event.key === "Escape") cancelMergeTables(); }}>
@@ -5588,6 +5742,14 @@ export default function PosWorkspace() {
                         }
                         if (action.label === "Split") {
                           openSplitBillWorkflow();
+                          return;
+                        }
+                        if (action.label === "Table Transfer") {
+                          void openTableTransferWorkflow();
+                          return;
+                        }
+                        if (action.label === "Steward Transfer") {
+                          void openStewardTransferWorkflow();
                           return;
                         }
                         notify(`${action.label} is not connected yet.`);
