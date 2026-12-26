@@ -15,8 +15,7 @@ export type BillCalculationRule = {
   applyTA: boolean;
   applyDL: boolean;
   applyPU: boolean;
-  itemFlag: boolean;
-  calculateFlaggedItems: boolean;
+  itemWiseCalculation: boolean;
   calcOrder: number;
   displayOrder: number;
   isEnabled: boolean;

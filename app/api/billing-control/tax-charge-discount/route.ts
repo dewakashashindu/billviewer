@@ -16,7 +16,7 @@ export const runtime = "nodejs";
 
 const MODE_CODES = ["DI", "TA", "DL", "PU"] as const;
 type UiMode = typeof MODE_CODES[number];
-type RuleInput = { id?: unknown; name?: unknown; code?: unknown; kind?: unknown; rateType?: unknown; rate?: unknown; enabled?: unknown; modes?: unknown; formula?: unknown[]; order?: unknown; itemFlag?: unknown; calculateFlaggedItems?: unknown };
+type RuleInput = { id?: unknown; name?: unknown; code?: unknown; kind?: unknown; rateType?: unknown; rate?: unknown; enabled?: unknown; modes?: unknown; formula?: unknown[]; order?: unknown; itemWiseCalculation?: unknown };
 type PartInput = { id?: unknown; label?: unknown; detail?: unknown; enabled?: unknown; sign?: unknown; ruleId?: unknown };
 
 type DbRuleRow = {
@@ -32,8 +32,7 @@ type DbRuleRow = {
   ApplyTA: unknown;
   ApplyDL: unknown;
   ApplyPU: unknown;
-  ItemFlag: unknown;
-  CalculateFlaggedItems: unknown;
+  ItemWiseCalculation: unknown;
   CalcOrder: number;
   DisplayOrder: number;
   IsEnabled: unknown;
@@ -52,8 +51,7 @@ type SaveRow = {
   applyTA: boolean;
   applyDL: boolean;
   applyPU: boolean;
-  itemFlag: boolean;
-  calculateFlaggedItems: boolean;
+  itemWiseCalculation: boolean;
   calcOrder: number;
   displayOrder: number;
   isEnabled: boolean;
@@ -130,8 +128,7 @@ function mapRows(rows: DbRuleRow[]) {
     kind: row.RuleType === "TAX" ? "Tax" : "Charge",
     rateType: row.RateType === "PERCENT" ? "Percentage" : row.RateType === "INPUT" ? "Input" : "Fixed amount",
     rate: String(row.Amount),
-    itemFlag: flag(row.ItemFlag),
-    calculateFlaggedItems: flag(row.CalculateFlaggedItems),
+    itemWiseCalculation: flag(row.ItemWiseCalculation),
     enabled: flag(row.IsEnabled),
     modes: MODE_CODES.filter((mode) => flag(row[({ DI: "ApplyDI", TA: "ApplyTA", DL: "ApplyDL", PU: "ApplyPU" } as const)[mode]])) as UiMode[],
     formula: expressionToFormulaTokens(row.Formula),
@@ -150,7 +147,7 @@ async function readAll(pool: sql.ConnectionPool): Promise<DbRuleRow[]> {
   await ensureTable(pool);
   const result = await pool.request().query(`
     SELECT RuleCode, DisplayName, GroupCode, RuleType, RateType, Amount, Formula,
-           CalculationScope, ApplyDI, ApplyTA, ApplyDL, ApplyPU, ItemFlag, CalculateFlaggedItems,
+           CalculationScope, ApplyDI, ApplyTA, ApplyDL, ApplyPU, ItemWiseCalculation,
            CalcOrder, DisplayOrder, IsEnabled
     FROM dbo.Tbl_BillCalcRule
     ORDER BY DisplayOrder, CalcOrder, RuleID;
@@ -196,7 +193,7 @@ function buildSaveRows(body: Record<string, unknown>): SaveRow[] {
     return n;
   };
   const gross = grossParts[0];
-  add({ ruleCode: "GROSS", displayName: str(gross.label, 100) || "Sum of sales value", groupCode: "BASE", ruleType: "BASE", rateType: "SOURCE", amount: 0, formula: "[SUM_LINE_SALES_VALUE]", calculationScope: "BILL", ...modeFlags(MODE_CODES), itemFlag: false, calculateFlaggedItems: true, calcOrder: 10, displayOrder: 10, isEnabled: flag(gross.enabled) });
+  add({ ruleCode: "GROSS", displayName: str(gross.label, 100) || "Sum of sales value", groupCode: "BASE", ruleType: "BASE", rateType: "SOURCE", amount: 0, formula: "[SUM_LINE_SALES_VALUE]", calculationScope: "BILL", ...modeFlags(MODE_CODES), itemWiseCalculation: false, calcOrder: 10, displayOrder: 10, isEnabled: flag(gross.enabled) });
   const discountDefaults: Record<string, { code: string; name: string; type: string; formula: string }> = {
     "item-discount": { code: "LINE_ITEM_DISCOUNT", name: "Line item discount", type: "SOURCE", formula: "[SUM_ITEM_DISCOUNT]" },
     "order-discount": { code: "BILL_DISCOUNT", name: "Bill-wise discount", type: "INPUT", formula: "[BILL_DISCOUNT_INPUT]" },
@@ -206,9 +203,9 @@ function buildSaveRows(body: Record<string, unknown>): SaveRow[] {
     const part = discountParts[i];
     const def = discountDefaults[String(part.id ?? "")];
     if (!def) continue;
-    add({ ruleCode: def.code, displayName: str(part.label, 100) || def.name, groupCode: "DISCOUNT", ruleType: "DISCOUNT", rateType: def.type, amount: 0, formula: def.formula, calculationScope: "LINE", ...modeFlags(MODE_CODES), itemFlag: false, calculateFlaggedItems: true, calcOrder: 20 + i, displayOrder: 20 + i, isEnabled: flag(part.enabled) });
+    add({ ruleCode: def.code, displayName: str(part.label, 100) || def.name, groupCode: "DISCOUNT", ruleType: "DISCOUNT", rateType: def.type, amount: 0, formula: def.formula, calculationScope: "LINE", ...modeFlags(MODE_CODES), itemWiseCalculation: false, calcOrder: 20 + i, displayOrder: 20 + i, isEnabled: flag(part.enabled) });
   }
-  add({ ruleCode: "AFTER_DISCOUNT", displayName: "Gross after discount", groupCode: "BASE", ruleType: "BASE", rateType: "SOURCE", amount: 0, formula: "[GROSS]-[LINE_ITEM_DISCOUNT]-[BILL_DISCOUNT]-[CUSTOMER_DISCOUNT]", calculationScope: "BILL", ...modeFlags(MODE_CODES), itemFlag: false, calculateFlaggedItems: true, calcOrder: 50, displayOrder: 50, isEnabled: true });
+  add({ ruleCode: "AFTER_DISCOUNT", displayName: "Gross after discount", groupCode: "BASE", ruleType: "BASE", rateType: "SOURCE", amount: 0, formula: "[GROSS]-[LINE_ITEM_DISCOUNT]-[BILL_DISCOUNT]-[CUSTOMER_DISCOUNT]", calculationScope: "BILL", ...modeFlags(MODE_CODES), itemWiseCalculation: false, calcOrder: 50, displayOrder: 50, isEnabled: true });
 
   const codeMap = new Map<string, string>();
   for (let i = 0; i < rules.length; i += 1) {
@@ -222,10 +219,10 @@ function buildSaveRows(body: Record<string, unknown>): SaveRow[] {
     const amount = rule.rate == null || rule.rate === "" ? 0 : num(rule.rate);
     if (amount < 0 || amount > 1000000000) throw new Error(`Invalid amount for ${code}.`);
     const formula = formulaTokensToExpression(Array.isArray(rule.formula) ? rule.formula.map(String) : []);
-    const scope = code === "VAT" ? "BILL" : code === "DELIVERY" || rateType === "INPUT" ? "BILL" : "LINE";
-    const itemFlag = flag(rule.itemFlag);
-    const calculateFlaggedItems = flag(rule.calculateFlaggedItems);
-    add({ ruleCode: code, displayName: str(rule.name, 100) || code, groupCode: "RULE", ruleType: kind as "TAX" | "CHARGE", rateType, amount, formula, calculationScope: scope, ...modeFlags(rule.modes), itemFlag, calculateFlaggedItems, calcOrder: orderNum(rule.order, i + 1), displayOrder: i + 1, isEnabled: flag(rule.enabled) });
+    if (typeof rule.itemWiseCalculation !== "boolean") throw new Error(`Calculation specification is required for ${code}.`);
+    const itemWiseCalculation = rule.itemWiseCalculation;
+    const scope = itemWiseCalculation ? "LINE" : "BILL";
+    add({ ruleCode: code, displayName: str(rule.name, 100) || code, groupCode: "RULE", ruleType: kind as "TAX" | "CHARGE", rateType, amount, formula, calculationScope: scope, ...modeFlags(rule.modes), itemWiseCalculation, calcOrder: orderNum(rule.order, i + 1), displayOrder: i + 1, isEnabled: flag(rule.enabled) });
   }
 
   const afterCode = "AFTER_DISCOUNT";
@@ -237,9 +234,9 @@ function buildSaveRows(body: Record<string, unknown>): SaveRow[] {
     const sign = String(part.sign ?? "+") === "−" || String(part.sign ?? "+") === "-" ? "-" : "+";
     const expression = `${sign}[${code}]`;
     netFormulaParts.push(expression);
-    add({ ruleCode: `NET_COMPONENT_${String(i + 1).padStart(2, "0")}`, displayName: code === afterCode ? "Gross After Discount" : rules.find((rule) => String(rule.id) === ruleId)?.name ? str(rules.find((rule) => String(rule.id) === ruleId)?.name, 100) : code, groupCode: "TOTAL", ruleType: "TOTAL", rateType: "NONE", amount: 0, formula: expression, calculationScope: "BILL", ...modeFlags(MODE_CODES), itemFlag: false, calculateFlaggedItems: true, calcOrder: i + 1, displayOrder: i + 1, isEnabled: true });
+    add({ ruleCode: `NET_COMPONENT_${String(i + 1).padStart(2, "0")}`, displayName: code === afterCode ? "Gross After Discount" : rules.find((rule) => String(rule.id) === ruleId)?.name ? str(rules.find((rule) => String(rule.id) === ruleId)?.name, 100) : code, groupCode: "TOTAL", ruleType: "TOTAL", rateType: "NONE", amount: 0, formula: expression, calculationScope: "BILL", ...modeFlags(MODE_CODES), itemWiseCalculation: false, calcOrder: i + 1, displayOrder: i + 1, isEnabled: true });
   }
-  add({ ruleCode: "NET_TOTAL", displayName: "Net Total", groupCode: "TOTAL", ruleType: "TOTAL", rateType: "NONE", amount: 0, formula: netFormulaParts.join(" "), calculationScope: "BILL", ...modeFlags(MODE_CODES), itemFlag: false, calculateFlaggedItems: true, calcOrder: 0, displayOrder: 0, isEnabled: true });
+  add({ ruleCode: "NET_TOTAL", displayName: "Net Total", groupCode: "TOTAL", ruleType: "TOTAL", rateType: "NONE", amount: 0, formula: netFormulaParts.join(" "), calculationScope: "BILL", ...modeFlags(MODE_CODES), itemWiseCalculation: false, calcOrder: 0, displayOrder: 0, isEnabled: true });
 
   const required = ["GROSS", "LINE_ITEM_DISCOUNT", "BILL_DISCOUNT", "CUSTOMER_DISCOUNT", "AFTER_DISCOUNT", "NET_TOTAL"];
   for (const code of required) if (!output.some((row) => row.ruleCode === code)) throw new Error(`Required setup row ${code} is missing.`);
@@ -285,8 +282,7 @@ export async function POST(req: NextRequest) {
           .input("ApplyTA", sql.Bit, row.applyTA)
           .input("ApplyDL", sql.Bit, row.applyDL)
           .input("ApplyPU", sql.Bit, row.applyPU)
-          .input("ItemFlag", sql.Bit, row.itemFlag)
-          .input("CalculateFlaggedItems", sql.Bit, row.calculateFlaggedItems)
+          .input("ItemWiseCalculation", sql.Bit, row.itemWiseCalculation)
           .input("CalcOrder", sql.Int, row.calcOrder)
           .input("DisplayOrder", sql.Int, row.displayOrder)
           .input("IsEnabled", sql.Bit, row.isEnabled)
@@ -294,10 +290,10 @@ export async function POST(req: NextRequest) {
         await request.query(`
           INSERT INTO dbo.Tbl_BillCalcRule
             (RuleCode,DisplayName,GroupCode,RuleType,RateType,Amount,Formula,CalculationScope,
-             ApplyDI,ApplyTA,ApplyDL,ApplyPU,ItemFlag,CalculateFlaggedItems,CalcOrder,DisplayOrder,IsEnabled,UpdatedBy,UpdatedAt)
+             ApplyDI,ApplyTA,ApplyDL,ApplyPU,ItemWiseCalculation,CalcOrder,DisplayOrder,IsEnabled,UpdatedBy,UpdatedAt)
           VALUES
             (@RuleCode,@DisplayName,@GroupCode,@RuleType,@RateType,@Amount,@Formula,@CalculationScope,
-             @ApplyDI,@ApplyTA,@ApplyDL,@ApplyPU,@ItemFlag,@CalculateFlaggedItems,@CalcOrder,@DisplayOrder,@IsEnabled,@UpdatedBy,GETDATE());
+             @ApplyDI,@ApplyTA,@ApplyDL,@ApplyPU,@ItemWiseCalculation,@CalcOrder,@DisplayOrder,@IsEnabled,@UpdatedBy,GETDATE());
         `);
       }
       await tx.commit();
@@ -309,7 +305,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to save billing calculation settings.";
     console.error("Billing calculation settings POST failed:", error);
-    const status = message.startsWith("Run sql/") ? 503 : /Formula|rule code|Duplicate|Required setup|amount|order|too many|incomplete|Unsupported/i.test(message) ? 400 : 500;
+    const status = message.startsWith("Run sql/") ? 503 : /Formula|Calculation specification|rule code|Duplicate|Required setup|amount|order|too many|incomplete|Unsupported/i.test(message) ? 400 : 500;
     return NextResponse.json({ error: message }, { status });
   }
 }

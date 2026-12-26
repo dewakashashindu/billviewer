@@ -23,8 +23,7 @@ BEGIN
     ApplyTA BIT NOT NULL CONSTRAINT DF_BillCalc_TA DEFAULT (0),
     ApplyDL BIT NOT NULL CONSTRAINT DF_BillCalc_DL DEFAULT (0),
     ApplyPU BIT NOT NULL CONSTRAINT DF_BillCalc_PU DEFAULT (0),
-    ItemFlag BIT NOT NULL CONSTRAINT DF_BillCalc_ItemFlag DEFAULT (0),
-    CalculateFlaggedItems BIT NOT NULL CONSTRAINT DF_BillCalc_CalculateFlaggedItems DEFAULT (1),
+    ItemWiseCalculation BIT NOT NULL CONSTRAINT DF_BillCalc_ItemWiseCalculation DEFAULT (0),
     CalcOrder INT NOT NULL,
     DisplayOrder INT NOT NULL,
     IsEnabled BIT NOT NULL CONSTRAINT DF_BillCalc_Enabled DEFAULT (1),
@@ -38,38 +37,57 @@ BEGIN
   );
 END;
 
-/* Upgrade a prior draft schema without allowing NULL settings. */
-IF EXISTS (
-  SELECT 1 FROM sys.columns
-  WHERE object_id = OBJECT_ID(N'dbo.Tbl_BillCalcRule') AND name = N'ItemFlag' AND system_type_id <> 104
+/* Upgrade older installations to the single item-wise calculation bit. */
+IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'ItemWiseCalculation') IS NULL
+  ALTER TABLE dbo.Tbl_BillCalcRule ADD ItemWiseCalculation BIT NOT NULL CONSTRAINT DF_BillCalc_ItemWiseCalculation DEFAULT (0) WITH VALUES;
+
+EXEC sp_executesql N'UPDATE dbo.Tbl_BillCalcRule SET ItemWiseCalculation = 0 WHERE ItemWiseCalculation IS NULL; ALTER TABLE dbo.Tbl_BillCalcRule ALTER COLUMN ItemWiseCalculation BIT NOT NULL;';
+IF NOT EXISTS (
+  SELECT 1 FROM sys.default_constraints dc
+  INNER JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+  WHERE dc.parent_object_id = OBJECT_ID(N'dbo.Tbl_BillCalcRule') AND c.name = N'ItemWiseCalculation'
 )
+  EXEC sp_executesql N'ALTER TABLE dbo.Tbl_BillCalcRule ADD CONSTRAINT DF_BillCalc_ItemWiseCalculation DEFAULT (0) FOR ItemWiseCalculation;';
+
+/* CalculationScope is authoritative when migrating existing records, preserving the current LINE/BILL behavior. */
+IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'ItemFlag') IS NOT NULL
+   OR COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'CalculateFlaggedItems') IS NOT NULL
+   OR COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'LegacyItemFlag') IS NOT NULL
+   OR COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'LegacyItemFlagMode') IS NOT NULL
+   OR COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'ItemFlagMode') IS NOT NULL
 BEGIN
-  IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Tbl_BillCalcRule_FlagMode')
-    ALTER TABLE dbo.Tbl_BillCalcRule DROP CONSTRAINT CK_Tbl_BillCalcRule_FlagMode;
-  EXEC sp_rename N'dbo.Tbl_BillCalcRule.ItemFlag', N'LegacyItemFlag', N'COLUMN';
-  IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'ItemFlagMode') IS NOT NULL
-    EXEC sp_rename N'dbo.Tbl_BillCalcRule.ItemFlagMode', N'LegacyItemFlagMode', N'COLUMN';
+  EXEC sp_executesql N'UPDATE dbo.Tbl_BillCalcRule SET ItemWiseCalculation = CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(CalculationScope, ''BILL'')))) = ''LINE'' THEN 1 ELSE 0 END;';
 END;
 
-IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'ItemFlag') IS NULL
-  ALTER TABLE dbo.Tbl_BillCalcRule ADD ItemFlag BIT NOT NULL CONSTRAINT DF_BillCalc_ItemFlag DEFAULT (0) WITH VALUES;
-IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'CalculateFlaggedItems') IS NULL
-  ALTER TABLE dbo.Tbl_BillCalcRule ADD CalculateFlaggedItems BIT NOT NULL CONSTRAINT DF_BillCalc_CalculateFlaggedItems DEFAULT (1) WITH VALUES;
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Tbl_BillCalcRule_FlagMode')
+  ALTER TABLE dbo.Tbl_BillCalcRule DROP CONSTRAINT CK_Tbl_BillCalcRule_FlagMode;
 
-IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'LegacyItemFlag') IS NOT NULL
+/* Remove defaults attached to retired fields, then remove every old/draft flag column. */
+DECLARE @LegacyColumn SYSNAME, @LegacyDefault SYSNAME, @LegacySql NVARCHAR(4000);
+DECLARE LegacyFlagCursor CURSOR LOCAL FAST_FORWARD FOR
+  SELECT name FROM sys.columns
+  WHERE object_id = OBJECT_ID(N'dbo.Tbl_BillCalcRule')
+    AND name IN (N'ItemFlag', N'CalculateFlaggedItems', N'LegacyItemFlag', N'LegacyItemFlagMode', N'ItemFlagMode');
+OPEN LegacyFlagCursor;
+FETCH NEXT FROM LegacyFlagCursor INTO @LegacyColumn;
+WHILE @@FETCH_STATUS = 0
 BEGIN
-  IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'LegacyItemFlagMode') IS NOT NULL
-    EXEC sp_executesql N'UPDATE dbo.Tbl_BillCalcRule SET ItemFlag = CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(LegacyItemFlag, ''''))), '''') IS NULL THEN 0 ELSE 1 END, CalculateFlaggedItems = CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(LegacyItemFlagMode, '''')))) = ''EXCLUDE'' THEN 0 ELSE 1 END;';
-  ELSE
-    EXEC sp_executesql N'UPDATE dbo.Tbl_BillCalcRule SET ItemFlag = CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(LegacyItemFlag, ''''))), '''') IS NULL THEN 0 ELSE 1 END;';
-  IF COL_LENGTH(N'dbo.Tbl_BillCalcRule', N'LegacyItemFlagMode') IS NOT NULL
+  SELECT @LegacyDefault = dc.name
+  FROM sys.default_constraints dc
+  INNER JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+  WHERE dc.parent_object_id = OBJECT_ID(N'dbo.Tbl_BillCalcRule') AND c.name = @LegacyColumn;
+  IF @LegacyDefault IS NOT NULL
   BEGIN
-    IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Tbl_BillCalcRule_FlagMode')
-      ALTER TABLE dbo.Tbl_BillCalcRule DROP CONSTRAINT CK_Tbl_BillCalcRule_FlagMode;
-    ALTER TABLE dbo.Tbl_BillCalcRule DROP COLUMN LegacyItemFlagMode;
+    SET @LegacySql = N'ALTER TABLE dbo.Tbl_BillCalcRule DROP CONSTRAINT ' + QUOTENAME(@LegacyDefault) + N';';
+    EXEC sp_executesql @LegacySql;
+    SET @LegacyDefault = NULL;
   END;
-  ALTER TABLE dbo.Tbl_BillCalcRule DROP COLUMN LegacyItemFlag;
+  SET @LegacySql = N'ALTER TABLE dbo.Tbl_BillCalcRule DROP COLUMN ' + QUOTENAME(@LegacyColumn) + N';';
+  EXEC sp_executesql @LegacySql;
+  FETCH NEXT FROM LegacyFlagCursor INTO @LegacyColumn;
 END;
+CLOSE LegacyFlagCursor;
+DEALLOCATE LegacyFlagCursor;
 
 UPDATE dbo.Tbl_BillCalcRule SET Amount = 0 WHERE Amount IS NULL;
 ALTER TABLE dbo.Tbl_BillCalcRule ALTER COLUMN Amount DECIMAL(18,4) NOT NULL;
@@ -135,26 +153,26 @@ BEGIN
   SELECT @PU_VAT = CASE WHEN UPPER(LTRIM(RTRIM(CONVERT(VARCHAR(10), VAT)))) IN ('1','Y','YES','TRUE','T') THEN 1 ELSE 0 END FROM dbo.Tbl_TaxApplication WHERE UPPER(LTRIM(RTRIM(ModeID)))='PU';
 
   INSERT INTO dbo.Tbl_BillCalcRule
-    (RuleCode,DisplayName,GroupCode,RuleType,RateType,Amount,Formula,CalculationScope,ApplyDI,ApplyTA,ApplyDL,ApplyPU,ItemFlag,CalculateFlaggedItems,CalcOrder,DisplayOrder,IsEnabled)
+    (RuleCode,DisplayName,GroupCode,RuleType,RateType,Amount,Formula,CalculationScope,ApplyDI,ApplyTA,ApplyDL,ApplyPU,ItemWiseCalculation,CalcOrder,DisplayOrder,IsEnabled)
   VALUES
-    ('GROSS','Sum of sales value','BASE','BASE','SOURCE',0,'SUM_LINE_SALES_VALUE','BILL',1,1,1,1,0,1,1,1,1),
-    ('LINE_ITEM_DISCOUNT','Line item discount','DISCOUNT','DISCOUNT','SOURCE',0,'SUM_ITEM_DISCOUNT','LINE',1,1,1,1,0,1,2,2,1),
-    ('BILL_DISCOUNT','Bill-wise discount','DISCOUNT','DISCOUNT','INPUT',0,'BILL_DISCOUNT_INPUT','BILL',1,1,1,1,0,1,3,3,1),
-    ('CUSTOMER_DISCOUNT','Customer discount','DISCOUNT','DISCOUNT','SOURCE',0,'CUSTOMER_DISCOUNT_FROM_MASTER','BILL',1,1,1,1,0,1,4,4,1),
-    ('AFTER_DISCOUNT','Gross after discount','BASE','BASE','SOURCE',0,'[GROSS]-[LINE_ITEM_DISCOUNT]-[BILL_DISCOUNT]-[CUSTOMER_DISCOUNT]','BILL',1,1,1,1,0,1,5,5,1),
-    ('SC','Service Charge','RULE','CHARGE','PERCENT',ISNULL(@SerChgRate,0),'[AFTER_DISCOUNT]*[RATE]/100','LINE',ISNULL(@DI_SC,0),ISNULL(@TA_SC,0),ISNULL(@DL_SC,0),ISNULL(@PU_SC,0),1,0,6,6,1),
-    ('TDL','TDL','RULE','TAX','PERCENT',ISNULL(@TDLRate,0),'[AFTER_DISCOUNT]*[RATE]/100','LINE',ISNULL(@DI_TDL,0),ISNULL(@TA_TDL,0),ISNULL(@DL_TDL,0),ISNULL(@PU_TDL,0),0,1,7,7,1),
-    ('OVAT',ISNULL(@OthVatName,'Other VAT'),'RULE','TAX','PERCENT',ISNULL(@OVATRate,0),'([AFTER_DISCOUNT]+[TDL])*[RATE]/100','LINE',ISNULL(@DI_OVAT,0),ISNULL(@TA_OVAT,0),ISNULL(@DL_OVAT,0),ISNULL(@PU_OVAT,0),1,1,8,8,1),
-    ('VAT','VAT','RULE','TAX','PERCENT',ISNULL(@VATRate,0),'([AFTER_DISCOUNT]+[TDL]+[OVAT])*[RATE]/100',CASE WHEN ISNULL(@ItemWiseVAT,0)=1 THEN 'LINE' ELSE 'BILL' END,ISNULL(@DI_VAT,0),ISNULL(@TA_VAT,0),ISNULL(@DL_VAT,0),ISNULL(@PU_VAT,0),0,1,9,9,1),
-    ('DELIVERY','Delivery charge','RULE','CHARGE','INPUT',0,'[DELIVERY_AMOUNT]','BILL',0,0,1,0,0,1,10,10,1),
-    ('PACK','Packing charge','RULE','CHARGE','FIXED',0,'[RATE]','BILL',0,1,1,0,0,1,11,11,0),
-    ('NET_COMPONENT_01','Gross After Discount','TOTAL','TOTAL','NONE',0,'+[AFTER_DISCOUNT]','BILL',1,1,1,1,0,1,12,12,1),
-    ('NET_COMPONENT_02','Service Charge','TOTAL','TOTAL','NONE',0,'+[SC]','BILL',1,1,1,1,0,1,13,13,1),
-    ('NET_COMPONENT_03','TDL','TOTAL','TOTAL','NONE',0,'+[TDL]','BILL',1,1,1,1,0,1,14,14,1),
-    ('NET_COMPONENT_04','Other VAT','TOTAL','TOTAL','NONE',0,'+[OVAT]','BILL',1,1,1,1,0,1,15,15,1),
-    ('NET_COMPONENT_05','VAT','TOTAL','TOTAL','NONE',0,'+[VAT]','BILL',1,1,1,1,0,1,16,16,1),
-    ('NET_COMPONENT_06','Delivery charge','TOTAL','TOTAL','NONE',0,'+[DELIVERY]','BILL',1,1,1,1,0,1,17,17,1),
-    ('NET_TOTAL','Net Total','TOTAL','TOTAL','NONE',0,'[AFTER_DISCOUNT]+[SC]+[TDL]+[OVAT]+[VAT]+[DELIVERY]','BILL',1,1,1,1,0,1,18,18,1);
+    ('GROSS','Sum of sales value','BASE','BASE','SOURCE',0,'SUM_LINE_SALES_VALUE','BILL',1,1,1,1,0,1,1,1),
+    ('LINE_ITEM_DISCOUNT','Line item discount','DISCOUNT','DISCOUNT','SOURCE',0,'SUM_ITEM_DISCOUNT','LINE',1,1,1,1,0,2,2,1),
+    ('BILL_DISCOUNT','Bill-wise discount','DISCOUNT','DISCOUNT','INPUT',0,'BILL_DISCOUNT_INPUT','BILL',1,1,1,1,0,3,3,1),
+    ('CUSTOMER_DISCOUNT','Customer discount','DISCOUNT','DISCOUNT','SOURCE',0,'CUSTOMER_DISCOUNT_FROM_MASTER','BILL',1,1,1,1,0,4,4,1),
+    ('AFTER_DISCOUNT','Gross after discount','BASE','BASE','SOURCE',0,'[GROSS]-[LINE_ITEM_DISCOUNT]-[BILL_DISCOUNT]-[CUSTOMER_DISCOUNT]','BILL',1,1,1,1,0,5,5,1),
+    ('SC','Service Charge','RULE','CHARGE','PERCENT',ISNULL(@SerChgRate,0),'[AFTER_DISCOUNT]*[RATE]/100','LINE',ISNULL(@DI_SC,0),ISNULL(@TA_SC,0),ISNULL(@DL_SC,0),ISNULL(@PU_SC,0),1,6,6,1),
+    ('TDL','TDL','RULE','TAX','PERCENT',ISNULL(@TDLRate,0),'[AFTER_DISCOUNT]*[RATE]/100','LINE',ISNULL(@DI_TDL,0),ISNULL(@TA_TDL,0),ISNULL(@DL_TDL,0),ISNULL(@PU_TDL,0),1,7,7,1),
+    ('OVAT',ISNULL(@OthVatName,'Other VAT'),'RULE','TAX','PERCENT',ISNULL(@OVATRate,0),'([AFTER_DISCOUNT]+[TDL])*[RATE]/100','LINE',ISNULL(@DI_OVAT,0),ISNULL(@TA_OVAT,0),ISNULL(@DL_OVAT,0),ISNULL(@PU_OVAT,0),1,8,8,1),
+    ('VAT','VAT','RULE','TAX','PERCENT',ISNULL(@VATRate,0),'([AFTER_DISCOUNT]+[TDL]+[OVAT])*[RATE]/100',CASE WHEN ISNULL(@ItemWiseVAT,0)=1 THEN 'LINE' ELSE 'BILL' END,ISNULL(@DI_VAT,0),ISNULL(@TA_VAT,0),ISNULL(@DL_VAT,0),ISNULL(@PU_VAT,0),ISNULL(@ItemWiseVAT,0),9,9,1),
+    ('DELIVERY','Delivery charge','RULE','CHARGE','INPUT',0,'[DELIVERY_AMOUNT]','BILL',0,0,1,0,0,10,10,1),
+    ('PACK','Packing charge','RULE','CHARGE','FIXED',0,'[RATE]','BILL',0,1,1,0,0,11,11,0),
+    ('NET_COMPONENT_01','Gross After Discount','TOTAL','TOTAL','NONE',0,'+[AFTER_DISCOUNT]','BILL',1,1,1,1,0,12,12,1),
+    ('NET_COMPONENT_02','Service Charge','TOTAL','TOTAL','NONE',0,'+[SC]','BILL',1,1,1,1,0,13,13,1),
+    ('NET_COMPONENT_03','TDL','TOTAL','TOTAL','NONE',0,'+[TDL]','BILL',1,1,1,1,0,14,14,1),
+    ('NET_COMPONENT_04','Other VAT','TOTAL','TOTAL','NONE',0,'+[OVAT]','BILL',1,1,1,1,0,15,15,1),
+    ('NET_COMPONENT_05','VAT','TOTAL','TOTAL','NONE',0,'+[VAT]','BILL',1,1,1,1,0,16,16,1),
+    ('NET_COMPONENT_06','Delivery charge','TOTAL','TOTAL','NONE',0,'+[DELIVERY]','BILL',1,1,1,1,0,17,17,1),
+    ('NET_TOTAL','Net Total','TOTAL','TOTAL','NONE',0,'[AFTER_DISCOUNT]+[SC]+[TDL]+[OVAT]+[VAT]+[DELIVERY]','BILL',1,1,1,1,0,18,18,1);
 END;
 
 ;WITH RankedRules AS (
