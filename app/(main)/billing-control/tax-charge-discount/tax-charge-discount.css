@@ -94,3 +94,5 @@
 @media(max-width:700px){.tcd-calc-spec-field{grid-column:1/5;grid-row:6}.tcd-calc-spec-options{grid-template-columns:1fr}}
 /* Requested screen-wide Calibri typography. */
 .tcd-page, .tcd-page * { font-family: Calibri, Arial, sans-serif !important; }
+
+.tcd-net-formula-editor{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px 0}.tcd-net-formula-editor>div{flex:1;min-width:0}.tcd-net-formula-editor .tcd-formula-display{min-height:38px;margin-top:6px}.tcd-net-formula-editor>.tcd-button{flex:0 0 auto}.tcd-net-formula-editor .tcd-formula-preview-label{display:block;margin:0;color:#95816c;font-size:9px;font-weight:800;letter-spacing:.4px}@media(max-width:700px){.tcd-net-formula-editor{align-items:stretch;flex-direction:column}.tcd-net-formula-editor>.tcd-button{align-self:flex-start}}

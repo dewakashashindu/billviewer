@@ -22,15 +22,15 @@ export type BillCalculationRule = {
 };
 
 const LABEL_TO_CODE: Record<string, string> = {
-  "gross": "GROSS",
+  "gross": "SV",
   "gross after discount": "AFTER_DISCOUNT",
-  "sum of sales value": "GROSS",
-  "sales value": "GROSS",
-  "line item discount": "LINE_ITEM_DISCOUNT",
-  "item-wise discount": "LINE_ITEM_DISCOUNT",
-  "bill-wise discount": "BILL_DISCOUNT",
-  "order-wise discount": "BILL_DISCOUNT",
-  "customer discount": "CUSTOMER_DISCOUNT",
+  "sum of sales value": "SV",
+  "sales value": "SV",
+  "line item discount": "LID",
+  "item-wise discount": "LID",
+  "bill-wise discount": "BWD",
+  "order-wise discount": "BWD",
+  "customer discount": "CUD",
   "service charge": "SC",
   "tdl": "TDL",
   "other vat": "OVAT",
@@ -42,16 +42,21 @@ const LABEL_TO_CODE: Record<string, string> = {
 };
 
 const CODE_TO_LABEL: Record<string, string> = {
+  SV: "Gross",
   GROSS: "Gross",
   AFTER_DISCOUNT: "Gross After Discount",
+  LID: "Line item discount",
   LINE_ITEM_DISCOUNT: "Line item discount",
+  BWD: "Bill-wise discount",
   BILL_DISCOUNT: "Bill-wise discount",
+  CUD: "Customer discount",
   CUSTOMER_DISCOUNT: "Customer discount",
   SC: "Service charge",
   TDL: "TDL",
   OVAT: "Other VAT",
   VAT: "VAT",
   DELIVERY: "Delivery amount",
+  DELIVERY_AMOUNT: "Delivery amount",
   RATE: "Rate",
   AMOUNT: "Fixed amount",
 };
@@ -74,7 +79,7 @@ export function formulaTokensToExpression(tokens: string[]): string {
 }
 
 /** Convert a stored canonical formula back into the visible formula-builder tokens. */
-export function expressionToFormulaTokens(formula: string): string[] {
+export function expressionToFormulaTokens(formula: string, codeLabels: Record<string, string> = {}): string[] {
   const tokens: string[] = [];
   const pattern = /\s*(\[[A-Za-z][A-Za-z0-9_]*\]|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/])\s*/gy;
   let index = 0;
@@ -85,7 +90,7 @@ export function expressionToFormulaTokens(formula: string): string[] {
     const token = match[1];
     if (token.startsWith("[")) {
       const code = token.slice(1, -1).toUpperCase();
-      tokens.push(CODE_TO_LABEL[code] ?? code);
+      tokens.push(codeLabels[code] ?? CODE_TO_LABEL[code] ?? code);
     } else {
       tokens.push(CODE_TO_OPERATOR[token] ?? token);
     }
