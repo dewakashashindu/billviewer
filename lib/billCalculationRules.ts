@@ -22,6 +22,7 @@ export type BillCalculationRule = {
 };
 
 const LABEL_TO_CODE: Record<string, string> = {
+  "sales amount": "SALES_VALUE",
   "gross": "SV",
   "gross after discount": "AFTER_DISCOUNT",
   "sum of sales value": "SV",
@@ -42,9 +43,10 @@ const LABEL_TO_CODE: Record<string, string> = {
 };
 
 const CODE_TO_LABEL: Record<string, string> = {
-  SV: "Gross",
-  GROSS: "Gross",
-  AFTER_DISCOUNT: "Gross After Discount",
+  SALES_VALUE: "Sales amount",
+  SV: "Sales amount",
+  GROSS: "Sales amount",
+  AFTER_DISCOUNT: "Sales amount",
   LID: "Line item discount",
   LINE_ITEM_DISCOUNT: "Line item discount",
   BWD: "Bill-wise discount",

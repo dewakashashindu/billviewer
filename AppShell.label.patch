@@ -1,0 +1,11 @@
+--- a/components/AppShell.tsx
++++ b/components/AppShell.tsx
+@@ -351,7 +351,7 @@
+     key: "billing-control",
+     label: "Billing Control",
+     icon: <IBillingControl />,
+-    children: [{ key: "billing-reference", label: "Reference", children: [{ key: "menu-item-setup", label: "Menu Item Setup", path: "/billing-control/menu-item-setup" }, { key: "tax-charge-discount", label: "Tax, Charges and Discount Setup", path: "/billing-control/tax-charge-discount" }] }, { key: "billing-actions", label: "Billing Control", children: [{ key: "void-approval", label: "Void Approval", path: "/billing-control/void-approval" }] }],
++    children: [{ key: "billing-reference", label: "Reference", children: [{ key: "menu-item-setup", label: "Menu Item Setup", path: "/billing-control/menu-item-setup" }, { key: "tax-charge-discount", label: "Tax and Charges Setup", path: "/billing-control/tax-charge-discount" }] }, { key: "billing-actions", label: "Billing Control", children: [{ key: "void-approval", label: "Void Approval", path: "/billing-control/void-approval" }] }],
+   },
+   {
+     key: "inventory",
