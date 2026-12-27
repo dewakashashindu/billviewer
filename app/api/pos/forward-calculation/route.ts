@@ -3,6 +3,7 @@ import sql from "mssql";
 import { getPool, isDbConfigured } from "@/lib/db";
 import { AccessDeniedError, requireWebPermission } from "@/lib/webAuthorization";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
+import { loadPosDynamicCalculationSettings } from "@/lib/posDynamicCalculationSettings";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -75,6 +76,7 @@ export async function GET(request: NextRequest) {
 
     const modeRow = modeResult.recordset[0] as Record<string, unknown>;
     const rateRow = rateResult.recordset[0] as Record<string, unknown>;
+    const dynamicSettings = await loadPosDynamicCalculationSettings(pool);
     const config = {
       mode,
       serviceChargeEnabled: asFlag(modeRow.ServiceChg),
@@ -87,6 +89,7 @@ export async function GET(request: NextRequest) {
       otherVatRate: asRate(rateRow.OVATRate, "OVATRate"),
       otherVatName: String(rateRow.OthVatName ?? "Other VAT").trim() || "Other VAT",
       itemWiseVatCalculation: asFlag(rateRow.ItemWiseVATCalculation),
+      ...(dynamicSettings ?? {}),
     };
 
     return NextResponse.json({ config }, { headers: { "Cache-Control": "no-store, max-age=0" } });

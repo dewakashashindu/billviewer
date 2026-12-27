@@ -1,5 +1,20 @@
 /** Client-safe forward calculation helpers shared by POS preview, KOT and settlement. */
 
+import { evaluateBillFormula } from "./billCalculationRules";
+
+export type DynamicForwardRule = {
+  code: string;
+  name: string;
+  kind: "TAX" | "CHARGE";
+  rateType: "PERCENT" | "FIXED" | "INPUT";
+  amount: number;
+  formula: string;
+  enabled: boolean;
+  modes: string[];
+  order: number;
+  itemWiseCalculation: boolean;
+};
+
 export type ForwardCalculationConfig = {
   mode: string;
   serviceChargeEnabled: boolean;
@@ -12,6 +27,9 @@ export type ForwardCalculationConfig = {
   vatRate: number;
   otherVatName: string;
   itemWiseVatCalculation: boolean;
+  /** Present when Tax & Charges Setup has saved definitions. */
+  dynamicRules?: DynamicForwardRule[];
+  dynamicNetTotalFormula?: string;
 };
 
 export type ForwardCalculationLineInput = {
@@ -38,6 +56,7 @@ export type ForwardCalculationLineResult = {
   otherVat: number;
   vat: number;
   netTotal: number;
+  dynamicValues?: Record<string, number>;
 };
 
 export type ForwardCalculationResult = {
@@ -52,9 +71,103 @@ export type ForwardCalculationResult = {
   deliveryCharge: number;
   netTotal: number;
   lines?: ForwardCalculationLineResult[];
+  dynamicBreakdown?: Array<{ code: string; name: string; amount: number }>;
 };
 
 const roundMoney = (value: number) => Math.round(Number((value * 100).toPrecision(15))) / 100;
+const normalized = (value: string) => value.trim().toLocaleLowerCase();
+
+function calculateDynamicTotal(
+  input: ForwardCalculationInput,
+  config: ForwardCalculationConfig,
+  totals: { gross: number; discount: number; grossAfterDiscount: number; deliveryCharge: number },
+): ForwardCalculationResult {
+  const sourceLines = input.lines?.length ? input.lines : [{ gross: totals.gross, discount: totals.discount }];
+  const lines = sourceLines.map((line) => {
+    const gross = roundMoney(Number(line.gross));
+    const discount = roundMoney(Number(line.discount ?? 0));
+    if (!Number.isFinite(gross) || gross < 0 || !Number.isFinite(discount) || discount < 0 || discount > gross) throw new Error("Invalid line gross or discount.");
+    return { gross, discount, after: roundMoney(gross - discount), otherVatCalItem: line.otherVatCalItem ?? false, exclSerChg: line.exclSerChg ?? false };
+  });
+  const baseValues = (gross: number, after: number, delivery: number) => ({ SALES_VALUE: gross, GROSS_AFTER_DISCOUNT: after, DELIVERY_AMOUNT: delivery, RATE: 0, AMOUNT: 0 });
+  const aggregateValues: Record<string, number> = baseValues(totals.gross, totals.grossAfterDiscount, totals.deliveryCharge);
+  const lineValues = lines.map((line) => ({ ...baseValues(line.gross, line.after, 0) } as Record<string, number>));
+  const lineAmounts = new Map<string, number[]>();
+  const sortedRules = [...(config.dynamicRules ?? [])].sort((a, b) => a.order - b.order || a.code.localeCompare(b.code));
+
+  for (const rule of sortedRules) {
+    const code = rule.code.toUpperCase();
+    const isServiceCharge = code === "SC" || normalized(rule.name) === "service charge";
+    const isOtherVat = code === "OVAT" || normalized(rule.name) === "other vat";
+    const applies = rule.enabled && rule.modes.includes(config.mode);
+    const amounts = Array(lines.length).fill(0) as number[];
+    if (applies && rule.formula.trim()) {
+      const rate = Number(rule.amount);
+      if (!Number.isFinite(rate) || rate < 0) throw new Error(`Invalid rate for ${rule.name || rule.code}.`);
+      if (rule.itemWiseCalculation) {
+        for (let index = 0; index < lines.length; index += 1) {
+          const line = lines[index];
+          if ((isServiceCharge && line.exclSerChg) || (isOtherVat && !line.otherVatCalItem)) continue;
+          const values = { ...lineValues[index], RATE: rate, AMOUNT: rate };
+          amounts[index] = roundMoney(evaluateBillFormula(rule.formula, values));
+        }
+      } else {
+        const values = { ...aggregateValues, RATE: rate, AMOUNT: rate };
+        const amount = roundMoney(evaluateBillFormula(rule.formula, values));
+        const weightTotal = lines.reduce((sum, line) => sum + line.after, 0);
+        let allocated = 0;
+        amounts.forEach((_, index) => {
+          amounts[index] = index === amounts.length - 1
+            ? roundMoney(amount - allocated)
+            : weightTotal > 0 ? roundMoney(amount * lines[index].after / weightTotal) : roundMoney(amount / amounts.length);
+          allocated = roundMoney(allocated + amounts[index]);
+        });
+      }
+    }
+    const amount = roundMoney(amounts.reduce((sum, value) => sum + value, 0));
+    aggregateValues[code] = amount;
+    lineValues.forEach((values, index) => { values[code] = amounts[index]; });
+    lineAmounts.set(code, amounts);
+  }
+
+  let netTotal: number;
+  const formula = config.dynamicNetTotalFormula?.trim() ?? "";
+  if (formula) netTotal = roundMoney(evaluateBillFormula(formula, aggregateValues));
+  else netTotal = roundMoney(totals.grossAfterDiscount + sortedRules.reduce((sum, rule) => sum + (aggregateValues[rule.code.toUpperCase()] ?? 0), 0) + totals.deliveryCharge);
+  if (!Number.isFinite(netTotal) || netTotal < 0) throw new Error("Net Total formula returned an invalid amount.");
+
+  const ruleAmount = (rule: DynamicForwardRule | undefined) => rule ? aggregateValues[rule.code.toUpperCase()] ?? 0 : 0;
+  const findRule = (codes: string[], names: string[]) => sortedRules.find((rule) => codes.includes(rule.code.toUpperCase()) || names.includes(normalized(rule.name)));
+  const serviceChargeRule = findRule(["SC"], ["service charge"]);
+  const tdlRule = findRule(["TDL"], ["tdl"]);
+  const otherVatRule = findRule(["OVAT"], ["other vat"]);
+  const vatRule = findRule(["VAT"], ["vat"]);
+  const dynamicBreakdown = sortedRules
+    .filter((rule) => rule.enabled && rule.modes.includes(config.mode))
+    .map((rule) => ({ code: rule.code, name: rule.name, amount: ruleAmount(rule) }));
+  const lineAfterTotal = roundMoney(lines.reduce((sum, line) => sum + line.after, 0));
+  let allocatedNet = 0;
+  const lineResults = lines.map((line, index) => {
+    const net = index === lines.length - 1
+      ? roundMoney(netTotal - allocatedNet)
+      : lineAfterTotal > 0 ? roundMoney(netTotal * line.after / lineAfterTotal) : roundMoney(netTotal / lines.length);
+    allocatedNet = roundMoney(allocatedNet + net);
+    const dynamicValues = Object.fromEntries(sortedRules.map((rule) => [rule.code, lineAmounts.get(rule.code.toUpperCase())?.[index] ?? 0]));
+    const valueFor = (rule: DynamicForwardRule | undefined) => rule ? dynamicValues[rule.code] ?? 0 : 0;
+    return {
+      gross: line.gross, discount: line.discount, grossAfterDiscount: line.after,
+      serviceCharge: valueFor(serviceChargeRule), tdl: valueFor(tdlRule), otherVat: valueFor(otherVatRule), vat: valueFor(vatRule),
+      netTotal: net, dynamicValues,
+    };
+  });
+  return {
+    gross: totals.gross, discount: totals.discount, grossAfterDiscount: totals.grossAfterDiscount,
+    serviceCharge: ruleAmount(serviceChargeRule), tdl: ruleAmount(tdlRule), otherVat: ruleAmount(otherVatRule),
+    otherVatName: otherVatRule?.name || config.otherVatName, vat: ruleAmount(vatRule), deliveryCharge: totals.deliveryCharge,
+    netTotal, dynamicBreakdown,
+    ...(input.lines?.length ? { lines: lineResults } : {}),
+  };
+}
 
 /**
  * Rates are percentages (10 means 10%). With item lines, Other VAT is only
@@ -83,6 +196,10 @@ export function calculateForwardTotal(
   const grossAfterDiscount = roundMoney(gross - discount);
   const deliveryCharge = roundMoney(deliveryInput);
   const otherVatName = config.otherVatName.trim() || "Other VAT";
+
+  if (config.dynamicRules !== undefined) {
+    return calculateDynamicTotal(input, config, { gross, discount, grossAfterDiscount, deliveryCharge });
+  }
 
   if (input.lines?.length) {
     const lines = input.lines.map((line) => {

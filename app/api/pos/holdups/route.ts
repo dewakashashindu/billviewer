@@ -18,6 +18,7 @@ import { getPool, isDbConfigured } from "@/lib/db";
 import { AccessDeniedError, requireWebPermission } from "@/lib/webAuthorization";
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
 import { calculateForwardTotal, type ForwardCalculationConfig } from "@/lib/forwardCalculation";
+import { loadPosDynamicCalculationSettings } from "@/lib/posDynamicCalculationSettings";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -286,6 +287,7 @@ async function loadCalculationConfig(pool: sql.ConnectionPool, mode: string): Pr
     if (!Number.isFinite(rate) || rate < 0) throw new Error(`Invalid rate in ${name}.`);
     return rate;
   };
+  const dynamicSettings = await loadPosDynamicCalculationSettings(pool);
   return {
     mode,
     serviceChargeEnabled: asFlag(a.ServiceChg),
@@ -298,6 +300,7 @@ async function loadCalculationConfig(pool: sql.ConnectionPool, mode: string): Pr
     otherVatRate: asRate(r.OVATRate, "OVATRate"),
     otherVatName: String(r.OthVatName ?? "Other VAT").trim() || "Other VAT",
     itemWiseVatCalculation: asFlag(r.ItemWiseVATCalculation),
+    ...(dynamicSettings ?? {}),
   };
 }
 

@@ -10,7 +10,7 @@ type NetTotal = { code: string; name: string; enabled: boolean; formula: string[
 type SettingsPayload = { rules: Rule[]; netTotal: NetTotal };
 
 const modeOptions: { id: Mode; label: string }[] = [{ id: "DI", label: "Dining" }, { id: "TA", label: "Take away" }, { id: "DL", label: "Delivery" }, { id: "PU", label: "Pick up" }];
-const formulaBaseTokens = ["Sales amount", "Delivery amount", "Rate", "Fixed amount", "100"];
+const formulaBaseTokens = ["Sales amount", "Gross After Discount", "Delivery amount", "Rate", "Fixed amount", "100"];
 const formulaTokenLabel = (token: string, rule?: Rule) => token === "Rate" && rule ? `${rule.name.trim() || "Rule"} rate` : token;
 const newRule = (order = 1): Rule => ({ id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: "", code: "", kind: "", rateType: "", rate: "", enabled: true, modes: [], formula: [], order, itemWiseCalculation: true });
 const emptyNetTotal: NetTotal = { code: "", name: "", enabled: true, formula: [] };
@@ -103,7 +103,7 @@ export default function TaxChargeDiscountSetup() {
 
   return <main className="tcd-page">
     <div className="tcd-breadcrumb"><span>Billing Control</span><i>/</i><span>Reference</span><i>/</i><strong>Tax and Charges Setup</strong></div>
-    <header className="tcd-header"><div><span className="tcd-eyebrow">BILLING CONTROL · REFERENCE</span><h1>Tax and Charges Setup</h1><p>Set up applicable taxes, charges, and the final bill total.</p></div><button className="tcd-button tcd-button-primary" type="button" onClick={addRule}>＋ Add tax / charge</button></header>
+    <header className="tcd-header"><div><span className="tcd-eyebrow">BILLING CONTROL · REFERENCE</span><h1>Tax and Charges Setup</h1><p>Gross and discounts follow the standard bill flow. Configure post-discount taxes, charges, and the final bill total here.</p></div><button className="tcd-button tcd-button-primary" type="button" onClick={addRule}>＋ Add tax / charge</button></header>
     {settingsStatus === "loading" && <div className="tcd-settings-notice" role="status">Loading saved settings…</div>}
     {settingsError && <div className="tcd-settings-notice is-error" role="alert">{settingsError}</div>}
     {settingsMessage && <div className="tcd-settings-notice is-success" role="status">{settingsMessage}</div>}

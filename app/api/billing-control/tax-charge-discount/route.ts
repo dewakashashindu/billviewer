@@ -17,6 +17,7 @@ type SaveRule = { sourceCode: string | null; code: string; name: string; ruleTyp
 type SaveData = { rules: SaveRule[]; hasNetTotal: boolean; netTotalCode: string; netTotalName: string; netFormula: string };
 
 const RETIRED_CODES = new Set(["SV", "LID", "BWD", "CUD"]);
+const BUILTIN_CODES = new Set(["SALES_VALUE", "GROSS_AFTER_DISCOUNT", "DELIVERY_AMOUNT", "RATE", "AMOUNT"]);
 const str = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
 const flag = (value: unknown) => value === true || value === 1 || ["1", "Y", "YES", "TRUE", "T"].includes(String(value ?? "").trim().toUpperCase());
 const num = (value: unknown, fallback = 0) => { if (value == null || value === "") return fallback; const parsed = Number(value); if (!Number.isFinite(parsed)) throw new Error("A rate or calculation order is not a valid number."); return parsed; };
@@ -51,11 +52,14 @@ async function ensureTable(pool: sql.ConnectionPool) {
 }
 
 function normalizeLegacyFormula(formula: string) {
-  return String(formula ?? "").replace(/\[(?:SV|AFTER_DISCOUNT)\]/gi, "[SALES_VALUE]");
+  return String(formula ?? "")
+    .replace(/\[SV\]/gi, "[SALES_VALUE]")
+    .replace(/\[AFTER_DISCOUNT\]/gi, "[GROSS_AFTER_DISCOUNT]");
 }
 function formulaTokensForDisplay(formula: string, rows: DbDefinitionRow[]) {
   const labels = Object.fromEntries(rows.map((row) => [String(row.TaxVatCode).toUpperCase(), row.TaxVatName]));
   labels.SALES_VALUE = "Sales amount";
+  labels.GROSS_AFTER_DISCOUNT = "Gross After Discount";
   return expressionToFormulaTokens(normalizeLegacyFormula(formula || ""), labels);
 }
 function mapRows(rows: DbDefinitionRow[]) {
@@ -110,7 +114,11 @@ function formulaToDatabase(tokens: string[], rules: SaveRule[], baseNames: Array
   for (const rule of rules) codeByName.set(normalizeLabel(rule.name), rule.code);
   const expression = formulaTokensToExpression(tokens.map((token) => codeByName.get(normalizeLabel(token)) ?? token));
   if (expression.length > 1000) throw new Error("A formula is too long (maximum 1,000 characters).");
-  if (/\[(?:SV|LID|BWD|CUD|AFTER_DISCOUNT)\]/i.test(expression)) throw new Error("Rebuild formulas that use a removed calculation component.");
+  if (/\[(?:SV|LID|BWD|CUD)\]/i.test(expression)) throw new Error("Rebuild formulas that use a removed calculation component.");
+  const allowed = new Set([...baseNames.map((item) => item.code.toUpperCase()), ...rules.map((rule) => rule.code.toUpperCase())]);
+  const references = [...expression.matchAll(/\[([A-Za-z][A-Za-z0-9_]*)\]/g)].map((match) => match[1].toUpperCase());
+  const unknown = references.find((code) => !allowed.has(code));
+  if (unknown) throw new Error(`Formula component ${unknown} is not configured.`);
   validateBillFormula(expression);
   return expression;
 }
@@ -126,11 +134,17 @@ function buildSaveData(body: Record<string, unknown>): SaveData {
   if (ruleInputs.length > 100) throw new Error("Check the tax/charge definitions.");
   if (hasAnyNetTotalValue && !hasNetTotal) throw new Error("Complete the Net Total name, code, and formula, or leave all three blank.");
   const netTotalCode = hasNetTotal ? safeCode(netTotalCodeInput) : "";
-  if (hasNetTotal && (netTotalCode === "SALES_VALUE" || RETIRED_CODES.has(netTotalCode))) throw new Error("That code is reserved.");
-  const baseNames = [{ name: "Sales amount", code: "SALES_VALUE" }];
+  if (hasNetTotal && (BUILTIN_CODES.has(netTotalCode) || RETIRED_CODES.has(netTotalCode))) throw new Error("That code is reserved.");
+  const baseNames = [
+    { name: "Sales amount", code: "SALES_VALUE" },
+    { name: "Gross After Discount", code: "GROSS_AFTER_DISCOUNT" },
+    { name: "Delivery amount", code: "DELIVERY_AMOUNT" },
+    { name: "Rate", code: "RATE" },
+    { name: "Fixed amount", code: "AMOUNT" },
+  ];
   const rules: SaveRule[] = [];
-  const codes = new Set<string>([...RETIRED_CODES, "SALES_VALUE", ...(hasNetTotal ? [netTotalCode] : [])]);
-  const names = new Set<string>([...(hasNetTotal ? [normalizeLabel(netTotalName)] : []), normalizeLabel("Sales amount")]);
+  const codes = new Set<string>([...RETIRED_CODES, ...BUILTIN_CODES, ...(hasNetTotal ? [netTotalCode] : [])]);
+  const names = new Set<string>([...(hasNetTotal ? [normalizeLabel(netTotalName)] : []), ...baseNames.map((item) => normalizeLabel(item.name))]);
 
   for (let index = 0; index < ruleInputs.length; index += 1) {
     const input = ruleInputs[index];
@@ -162,6 +176,11 @@ function buildSaveData(body: Record<string, unknown>): SaveData {
     const rule = rules.find((item) => item.code === code)!;
     if (!Array.isArray(input.formula) || !input.formula.length) throw new Error(`Formula for ${code} is required.`);
     rule.formula = formulaToDatabase(input.formula.map(String), rules, baseNames);
+    const formulaReferences = [...rule.formula.matchAll(/\[([A-Za-z][A-Za-z0-9_]*)\]/g)].map((match) => match[1].toUpperCase());
+    const unavailableReference = formulaReferences.find((reference) =>
+      !baseNames.some((base) => base.code === reference) && !rules.some((candidate) => candidate.code === reference && candidate.order < rule.order),
+    );
+    if (unavailableReference) throw new Error(`Formula for ${code} can only use base values and earlier tax/charge definitions; ${unavailableReference} is not earlier in the calculation order.`);
     const selected = Array.isArray(input.modes) ? input.modes.map((mode) => String(mode).toUpperCase()) : [];
     rule.applyDI = selected.includes("DI"); rule.applyTA = selected.includes("TA"); rule.applyDL = selected.includes("DL"); rule.applyPU = selected.includes("PU");
   }
@@ -191,6 +210,10 @@ export async function POST(req: NextRequest) {
 
     const totalRows = await new sql.Request(tx).query("SELECT TaxVatCode FROM dbo.Tbl_TaxVatDefinitions WITH (UPDLOCK,HOLDLOCK) WHERE RuleType='TOTAL'");
     if (totalRows.recordset.length > 1) throw new Error("Only one Net Total definition is allowed.");
+    if (!data.hasNetTotal && totalRows.recordset.length === 1) {
+      const existingTotalCode = String(totalRows.recordset[0]?.TaxVatCode ?? "").trim().toUpperCase();
+      if (data.rules.some((rule) => rule.code === existingTotalCode)) throw new Error("A tax/charge code cannot reuse the existing Net Total code.");
+    }
     if (data.hasNetTotal) {
       const collision = await new sql.Request(tx)
         .input("code", sql.VarChar(30), data.netTotalCode)

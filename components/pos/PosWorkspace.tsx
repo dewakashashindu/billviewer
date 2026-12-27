@@ -4778,11 +4778,13 @@ export default function PosWorkspace() {
                             <div><dt>Customer discount</dt><dd>−{money(selectedCustomerDiscount)}</dd></div>
                             <div className="pos-payment-discount-total"><dt>Total Bill Discount</dt><dd>−{money(selectedPaymentDiscount)}</dd></div>
                             <div><dt>Gross After Discount</dt><dd>{money(paymentCalculation?.grossAfterDiscount ?? Math.max(0, selectedPaymentGross - selectedPaymentDiscount))}</dd></div>
-                            <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
-                            <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
-                            <div><dt>{paymentCalculation?.otherVatName ?? forwardConfig?.otherVatName ?? "SSCL"}</dt><dd>{money(paymentCalculation?.otherVat ?? 0)}</dd></div>
-                            <div><dt>VAT</dt><dd>{money(paymentCalculation?.vat ?? 0)}</dd></div>
-                            <div><dt>Delivery Chg</dt><dd>{money(paymentCalculation?.deliveryCharge ?? 0)}</dd></div>
+                            {paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <div key={rule.code}><dt>{rule.name}</dt><dd>{money(rule.amount)}</dd></div>) : <>
+                              <div><dt>Ser. Chg</dt><dd>{money(paymentCalculation?.serviceCharge ?? 0)}</dd></div>
+                              <div><dt>TDL</dt><dd>{money(paymentCalculation?.tdl ?? 0)}</dd></div>
+                              <div><dt>{paymentCalculation?.otherVatName ?? forwardConfig?.otherVatName ?? "SSCL"}</dt><dd>{money(paymentCalculation?.otherVat ?? 0)}</dd></div>
+                              <div><dt>VAT</dt><dd>{money(paymentCalculation?.vat ?? 0)}</dd></div>
+                            </>}
+                            {selectedPaymentOrder.serviceType === "Delivery" && <div><dt>Delivery Chg</dt><dd>{money(paymentCalculation?.deliveryCharge ?? 0)}</dd></div>}
                           </dl>
                         </div>
                       )}
@@ -4829,7 +4831,7 @@ export default function PosWorkspace() {
               <div className="pos-transfer-center"><div className="pos-transfer-route"><article><small>MAIN TABLE · FROM</small><strong>{tableTransferOrder ? tableTransferOrder.tableContext.split(" · ")[0] || tableTransferOrder.reference : "Choose order"}</strong></article><span aria-hidden="true">→</span><article className="is-target"><small>TABLE · TO</small><strong>{tableTransferTarget || "Select destination"}</strong></article></div><section className="pos-transfer-panel pos-transfer-detail"><header><div><strong>{tableTransferOrder ? `${tableTransferOrder.reference} · Table Details` : "Table Details"}</strong><small>{tableTransferOrder ? `${tableTransferOrder.lines.length} order lines · ${money(tableTransferOrder.total)}` : "Select an open source order"}</small></div></header><div className="pos-transfer-items"><table><thead><tr><th>Item code · Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>{tableTransferOrder ? tableTransferOrder.lines.map((line) => <tr key={line.id}><td><strong>{line.product.id}</strong><small>{cartLineName(line)}</small></td><td>{line.qty}</td><td>{money(line.unitPrice)}</td><td>{money(cartLineAmount(line))}</td></tr>) : <tr><td colSpan={4} className="pos-transfer-empty">Choose an order to see its item lines.</td></tr>}</tbody></table></div><footer>Items and quantities move together; this is a session-only transfer.</footer></section></div>
               <aside className="pos-transfer-panel pos-transfer-destinations"><div className="pos-transfer-dest-tabs"><button type="button" className={tableTransferTargetKind === "actual" ? "is-active" : ""} onClick={() => { setTableTransferTargetKind("actual"); setTableTransferTarget(""); setTableTransferError(""); }}>Actual Tables</button><button type="button" className={tableTransferTargetKind === "defined" ? "is-active" : ""} onClick={() => { setTableTransferTargetKind("defined"); setTableTransferTarget(""); setTableTransferError(""); }}>Defined Tables</button></div>{tableTransferTargetKind === "actual" ? <><header><div><strong>Available actual tables</strong><small>Select a destination table</small></div></header><div className="pos-transfer-dest-list">{tableTransferDestinations.map((destination) => <button type="button" key={destination.id} className={tableTransferTarget === destination.id ? "is-selected" : ""} onClick={() => { setTableTransferTarget(destination.id); setTableTransferError(""); }}><strong>{destination.tableNo}</strong><small>{destination.area} · {destination.chairs} seats</small></button>)}{tableTransferDestinations.length === 0 && <p className="pos-transfer-empty">No available actual tables.</p>}</div></> : <><header><div><strong>Defined destinations</strong><small>Temporary names for this POS session</small></div></header><div className="pos-transfer-defined-add"><input maxLength={40} value={tableTransferDefinedName} onChange={(event) => setTableTransferDefinedName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") addDefinedTransferTable(); }} placeholder="Enter a destination name"/><button type="button" onClick={addDefinedTransferTable}>Add</button></div><div className="pos-transfer-dest-list">{tableTransferDefinedNames.map((name) => <button type="button" key={name} className={tableTransferTarget === `Defined · ${name}` ? "is-selected" : ""} onClick={() => { setTableTransferTarget(`Defined · ${name}`); setTableTransferError(""); }}><strong>{name}</strong><small>Defined destination · session only</small></button>)}{tableTransferDefinedNames.length === 0 && <p className="pos-transfer-empty">Add a named destination above.</p>}</div></>}</aside>
             </div>{tableTransferError && <p className="pos-transfer-error" role="alert">{tableTransferError}</p>}</div>
-            <footer className="pos-transfer-footer"><span>Order data is read from HoldUps.</span><div><button type="button" onClick={() => { setTableTransferTarget(""); setTableTransferError(""); }}>Clear</button><button type="button" onClick={cancelTableTransfer}>Cancel</button><button type="button" className="is-confirm" disabled={!tableTransferOrder || !tableTransferTarget} onClick={confirmTableTransfer}>Transfer</button></div></footer>
+            <footer className="pos-transfer-footer"><span>Order data is read from HoldUps. Transfers stay in this POS session; no database write is made.</span><div><button type="button" onClick={() => { setTableTransferTarget(""); setTableTransferError(""); }}>Clear</button><button type="button" onClick={cancelTableTransfer}>Cancel</button><button type="button" className="is-confirm" disabled={!tableTransferOrder || !tableTransferTarget} onClick={confirmTableTransfer}>Transfer</button></div></footer>
           </section>
         </div>
       )}
@@ -4965,12 +4967,12 @@ export default function PosWorkspace() {
             onKeyDown={(event) => { if (event.key === "Escape") setPaymentItemsModalOpen(false); }}
           >
             <header>
-              <div><span className="pos-orders-eyebrow">ORDER ITEMS · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-items-modal-title">Item Details</h2><small>{selectedPaymentOrder.items} items · discount, Other VAT and Service Charge by item</small></div>
+              <div><span className="pos-orders-eyebrow">ORDER ITEMS · {selectedPaymentOrder.reference}</span><h2 id="pos-payment-items-modal-title">Item Details</h2><small>{selectedPaymentOrder.items} items · discount and configured tax/charge breakdown</small></div>
               <button type="button" onClick={() => setPaymentItemsModalOpen(false)} aria-label="Close item details">×</button>
             </header>
             <div className="pos-payment-items-modal-scroll">
               <table className="pos-payment-items-modal-table">
-                <thead><tr><th>Item Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th><th>Item Discount</th><th>Other VAT</th><th>Service Charge</th><th>Line Total</th></tr></thead>
+                <thead><tr><th>Item Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th><th>Item Discount</th>{paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <th key={rule.code}>{rule.name}</th>) : <><th>Other VAT</th><th>Service Charge</th></>}<th>Line Total</th></tr></thead>
                 <tbody>
                   {selectedPaymentOrder.lines.map((line, index) => {
                     const discount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
@@ -4979,13 +4981,12 @@ export default function PosWorkspace() {
                       <td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td>
                       <td>{money(discount?.unitPrice ?? line.unitPrice)}</td><td>{money(discount?.gross ?? cartLineAmount(line))}</td>
                       <td className={discount?.discountedItem ? "is-discounted" : "is-none"}>{discount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)}>{discount.percentage}% · Edit</button><small>−{money(discount.amount)}</small></> : "—"}</td>
-                      <td>{lineCalculation ? money(lineCalculation.otherVat) : "—"}</td>
-                      <td>{lineCalculation ? money(lineCalculation.serviceCharge) : "—"}</td>
+                      {paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <td key={rule.code}>{lineCalculation ? money(lineCalculation.dynamicValues?.[rule.code] ?? 0) : "—"}</td>) : <><td>{lineCalculation ? money(lineCalculation.otherVat) : "—"}</td><td>{lineCalculation ? money(lineCalculation.serviceCharge) : "—"}</td></>}
                       <td className="is-line-total">{lineCalculation ? money(lineCalculation.netTotal) : "—"}</td>
                     </tr>;
                   })}
                 </tbody>
-                <tfoot><tr><td colSpan={4}>Order totals</td><td>{money(selectedPaymentGross)}</td><td>−{money(selectedItemDiscount)}</td><td>{money(paymentCalculation?.otherVat ?? 0)}</td><td>{money(paymentCalculation?.serviceCharge ?? 0)}</td><td className="is-line-total">{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</td></tr></tfoot>
+                <tfoot><tr><td colSpan={4}>Order totals</td><td>{money(selectedPaymentGross)}</td><td>−{money(selectedItemDiscount)}</td>{paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <td key={rule.code}>{money(rule.amount)}</td>) : <><td>{money(paymentCalculation?.otherVat ?? 0)}</td><td>{money(paymentCalculation?.serviceCharge ?? 0)}</td></>}<td className="is-line-total">{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</td></tr></tfoot>
               </table>
             </div>
           </section>
