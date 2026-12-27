@@ -1,35 +1,15 @@
-# Tax/VAT definition storage patch
+# Billing Control → Reference → Menu Item Setup
 
-This patch updates the Tax, Charges and Discount screen to use **`dbo.Tbl_TaxVatDefinitions`** as its active storage destination. The screen and API do not write to `dbo.Tbl_BillCalcRule`.
+## Install
+Copy the files into the same relative paths in the Next.js project. Apply `AppShell.integration.patch` to add the navigation link and route permission. The screen is guarded by the same `void-approval:VIEW` permission already used by the Billing Control reference screen, The navigation link is not filtered by an extra path permission; the page and API still enforce `void-approval:VIEW`.
 
-## What is included
+## Runtime behavior
+- Read-only screen. It queries SQL Server through the existing server-side `mssql` pool and does not write menu data.
+- No SQL DDL, migrations, schema changes, inserts, updates, or deletes are included.
+- Menu rows: `dbo.Tbl_MenuItems`; combo lookup: `dbo.Tbl_ComboTypes`; taxes/charges: `dbo.Tbl_TaxVatDefinitions`.
+- The query uses only the supplied column spellings (including `SepecialSellingPrice` and `REvisedpriceApply`).
+- Per-item tax/charge checkboxes are deliberately disabled: no item-to-tax-definition relationship table/key was supplied, so assigning/persisting them would be unsafe.
+- The `ExclSerChg` field is intentionally not displayed.
 
-- Fixed system records: `SV` (Sum of sales value), `LID` (Line item discount), `BWD` (Bill-wise discount), `CUD` (Customer discount), and `NT` (Net Total).
-- Gross and discount rows expose only their enabled switches. Their names/codes and other configuration remain database-managed.
-- Tax/charge rows support name, unique code, type, rate type/value, formula, item-wise setting, mode switches, order and enabled state. New tax/charge rows default to `IsItemWise = 1` and enabled.
-- Net Total has a fixed code/name/enabled state; only its formula is editable in the screen.
-- Save-time validation rejects duplicate tax/charge orders and duplicate/reserved codes before writing. It reports which rules share the order.
-- Saves use a transaction and update only fields owned by the screen. They do not truncate or recreate the table.
-- The SQL script creates the supplied table if needed, adds safe defaults for `NOT NULL` fields, seeds the fixed rows, copies existing legacy settings into the new table when available, and seeds missing standard tax/charge defaults. It only reads the legacy table; it does not write to it.
-- Formula data uses `SV`, `LID`, `BWD`, and `CUD` references; `AFTER_DISCOUNT` remains a computed formula component, not an extra stored system row. Formula-builder rate labels remain rule-specific while the stored rate token stays `[RATE]`.
-
-## Files
-
-- `components/TaxChargeDiscountSetup.tsx`
-- `app/api/billing-control/tax-charge-discount/route.ts`
-- `app/(main)/billing-control/tax-charge-discount/tax-charge-discount.css`
-- `lib/billCalculationRules.ts`
-- `sql/Tbl_TaxVatDefinitions.sql`
-
-## Apply
-
-1. Back up the database and the matching project files.
-2. Copy the files in this archive into the existing project root, retaining the relative paths.
-3. Run **`sql/Tbl_TaxVatDefinitions.sql`** in a test/backed-up SQL Server database before deploying the app. This is the script for the new active destination. It seeds fixed rows only when missing and will preserve existing rows/manual settings in the target table.
-4. Deploy/restart the Next.js application. Confirm GET loads definitions from `Tbl_TaxVatDefinitions`, change enabled/formula/rule values, save, and verify the target rows.
-
-## Verification / limitations
-
-- `npx tsc --noEmit` passed after the application changes.
-- Static checks confirmed all explicit SQL seed `VALUES` rows match the 16-column target shape and the active API contains no inserts/deletes against `Tbl_BillCalcRule`.
-- The SQL script has not been executed against a live SQL Server from this workspace. Validate the migration and legacy copy behavior in a test database first.
+## Not verified
+No live SQL Server credentials were provided, so actual table availability/permissions and live result values have not been verified. The project TypeScript check and lint on the new route/page/component passed. `npm run build` is blocked by an existing unrelated dependency resolution error for `@react-pdf/renderer` → nested `pdfkit.browser.js` in `app/bill/page.tsx`.
