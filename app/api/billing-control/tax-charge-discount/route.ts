@@ -56,11 +56,28 @@ function normalizeLegacyFormula(formula: string) {
     .replace(/\[SV\]/gi, "[SALES_VALUE]")
     .replace(/\[AFTER_DISCOUNT\]/gi, "[GROSS_AFTER_DISCOUNT]");
 }
+function hasRatePerHundred(formula: string) {
+  return /\[RATE\]\s*\/\s*\(?\s*100\s*\)?(?![\d.])/i.test(formula);
+}
 function formulaTokensForDisplay(formula: string, rows: DbDefinitionRow[]) {
   const labels = Object.fromEntries(rows.map((row) => [String(row.TaxVatCode).toUpperCase(), row.TaxVatName]));
   labels.SALES_VALUE = "Sales amount";
   labels.GROSS_AFTER_DISCOUNT = "Gross After Discount";
   return expressionToFormulaTokens(normalizeLegacyFormula(formula || ""), labels);
+}
+function formulaForRuleDisplay(row: DbDefinitionRow, rows: DbDefinitionRow[]) {
+  let formula = normalizeLegacyFormula(row.Formula || "");
+  const isPercent = String(row.RateType ?? "").trim().toUpperCase() === "PERCENT";
+  const amount = Number(row.Amount);
+  // Older rows store percent rates as fractions and still contain RATE / 100.
+  // New rows store the entered rate and have the fraction embedded in Formula.
+  if (isPercent && !hasRatePerHundred(formula) && Number.isFinite(amount)) {
+    const factor = amount / 100;
+    formula = formula.replace(/(^|[^\w.])(\d+(?:\.\d*)?|\.\d+)(?=$|[^\w.])/g, (match, prefix: string, numeric: string) =>
+      Math.abs(Number(numeric) - factor) < 1e-12 ? `${prefix}[RATE] / 100` : match,
+    );
+  }
+  return formulaTokensForDisplay(formula, rows);
 }
 function mapRows(rows: DbDefinitionRow[]) {
   const totals = rows.filter((row) => String(row.RuleType).toUpperCase() === "TOTAL");
@@ -72,9 +89,10 @@ function mapRows(rows: DbDefinitionRow[]) {
       id: row.TaxVatCode, name: row.TaxVatName, code: row.TaxVatCode,
       kind: row.RuleType === "TAX" ? "Tax" : "Charge",
       rateType: row.RateType === "PERCENT" ? "Percentage" : row.RateType === "INPUT" ? "Input" : "Fixed amount",
-      rate: String(row.Amount), enabled: flag(row.IsEnabled),
+      // Legacy rows pair a fractional Amount with RATE / 100; new rows keep entered percentage units.
+      rate: String(String(row.RateType ?? "").trim().toUpperCase() === "PERCENT" && hasRatePerHundred(String(row.Formula ?? "")) ? Number(row.Amount) * 100 : row.Amount), enabled: flag(row.IsEnabled),
       modes: MODE_CODES.filter((mode) => flag(row[MODE_COLUMN[mode]])) as UiMode[],
-      formula: formulaTokensForDisplay(row.Formula, rows), order: Number(row.CalcOrder), itemWiseCalculation: flag(row.IsItemWise),
+      formula: formulaForRuleDisplay(row, rows), order: Number(row.CalcOrder), itemWiseCalculation: flag(row.IsItemWise),
     }));
   const total = totals[0];
   return {
@@ -107,6 +125,11 @@ export async function GET(req: NextRequest) {
     console.error("Tax and charge settings GET failed:", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to load settings." }, { status: 500 });
   }
+}
+
+function formulaWithEnteredPercentage(formula: string, rate: number) {
+  const factor = Number((rate / 100).toPrecision(15)).toString();
+  return formula.replace(/\[RATE\]\s*\/\s*\(?\s*100\s*\)?(?![\d.])/gi, factor);
 }
 
 function formulaToDatabase(tokens: string[], rules: SaveRule[], baseNames: Array<{ name: string; code: string }>) {
@@ -175,7 +198,10 @@ function buildSaveData(body: Record<string, unknown>): SaveData {
     const code = safeCode(input.code);
     const rule = rules.find((item) => item.code === code)!;
     if (!Array.isArray(input.formula) || !input.formula.length) throw new Error(`Formula for ${code} is required.`);
-    rule.formula = formulaToDatabase(input.formula.map(String), rules, baseNames);
+    const formulaTemplate = formulaToDatabase(input.formula.map(String), rules, baseNames);
+    rule.formula = rule.rateType === "PERCENT"
+      ? formulaWithEnteredPercentage(formulaTemplate, rule.amount)
+      : formulaTemplate;
     const formulaReferences = [...rule.formula.matchAll(/\[([A-Za-z][A-Za-z0-9_]*)\]/g)].map((match) => match[1].toUpperCase());
     const unavailableReference = formulaReferences.find((reference) =>
       !baseNames.some((base) => base.code === reference) && !rules.some((candidate) => candidate.code === reference && candidate.order < rule.order),

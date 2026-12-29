@@ -60,6 +60,7 @@ export default function OrderNotepad({
 }: OrderNotepadProps) {
   const [qtyNumpadRowId, setQtyNumpadRowId] = useState<string | null>(null);
   const [qtyDraft, setQtyDraft] = useState("1");
+  const [activeItemSuggestion, setActiveItemSuggestion] = useState<{ rowId: string; index: number }>({ rowId: "", index: 0 });
   const itemRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const remarkRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -174,8 +175,8 @@ export default function OrderNotepad({
     const term = row.itemText.trim().toLocaleLowerCase();
     if (!term || row.productId) return [];
     return menuItems
-      .filter((item) => `${item.name} ${item.id} ${item.description ?? ""}`.toLocaleLowerCase().includes(term))
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter((item) => item.name.trim().toLocaleLowerCase().startsWith(term))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id, undefined, { numeric: true }))
       .slice(0, 10);
   };
 
@@ -254,6 +255,9 @@ export default function OrderNotepad({
           {rows.map((row, rowIndex) => {
             const product = row.productId ? productById.get(row.productId.trim().toLocaleUpperCase()) : undefined;
             const itemMatches = itemMatchesFor(row);
+            const activeItemIndex = activeItemSuggestion.rowId === row.id
+              ? Math.min(activeItemSuggestion.index, Math.max(0, itemMatches.length - 1))
+              : 0;
             const showItemDropdown = focus?.rowId === row.id && focus.field === "item" && itemMatches.length > 0;
             const remarkPresets = remarkPresetsFor(row);
             const showRemarkDropdown = focus?.rowId === row.id && focus.field === "remark" && remarkPresets.length > 0;
@@ -287,13 +291,23 @@ export default function OrderNotepad({
                     value={row.itemText}
                     placeholder="Type item name…"
                     aria-label={`Item name row ${rowIndex + 1}`}
-                    onFocus={() => onFocusChange({ rowId: row.id, field: "item" })}
-                    onChange={(event) => updateRow(row.id, { itemText: event.target.value, productId: null })}
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={showItemDropdown}
+                    aria-controls={`notepad-item-suggestions-${row.id}`}
+                    onFocus={() => { onFocusChange({ rowId: row.id, field: "item" }); setActiveItemSuggestion({ rowId: row.id, index: 0 }); }}
+                    onChange={(event) => { updateRow(row.id, { itemText: event.target.value, productId: null }); setActiveItemSuggestion({ rowId: row.id, index: 0 }); }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (event.key === "ArrowDown" && itemMatches.length) {
+                        event.preventDefault();
+                        setActiveItemSuggestion({ rowId: row.id, index: Math.min(activeItemIndex + 1, itemMatches.length - 1) });
+                      } else if (event.key === "ArrowUp" && itemMatches.length) {
+                        event.preventDefault();
+                        setActiveItemSuggestion({ rowId: row.id, index: Math.max(activeItemIndex - 1, 0) });
+                      } else if (event.key === "Enter") {
                         event.preventDefault();
                         if (row.productId) onFocusChange({ rowId: row.id, field: "remark" });
-                        else if (itemMatches.length) selectItem(row, itemMatches[0]);
+                        else if (itemMatches.length) selectItem(row, itemMatches[activeItemIndex]);
                       }
                     }}
                   />
@@ -303,15 +317,16 @@ export default function OrderNotepad({
                     </small>
                   )}
                   {showItemDropdown && (
-                    <div className="notepad-dropdown" role="listbox" aria-label="Matching menu items">
+                    <div id={`notepad-item-suggestions-${row.id}`} className="notepad-dropdown" role="listbox" aria-label="Matching menu items">
                       {itemMatches.map((item) => (
                         <button
                           key={item.id}
-                          className="notepad-dropdown-item"
                           type="button"
                           role="option"
-                          aria-selected="false"
+                          aria-selected={itemMatches.indexOf(item) === activeItemIndex}
+                          className={`notepad-dropdown-item ${itemMatches.indexOf(item) === activeItemIndex ? "is-active" : ""}`}
                           onMouseDown={(event) => event.preventDefault()}
+                          onMouseEnter={() => setActiveItemSuggestion({ rowId: row.id, index: itemMatches.indexOf(item) })}
                           onClick={() => selectItem(row, item)}
                         >
                           <span className="notepad-dropdown-name">{item.name}</span>

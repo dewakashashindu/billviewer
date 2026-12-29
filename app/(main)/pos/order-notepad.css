@@ -221,7 +221,8 @@
   text-align: left;
   cursor: pointer;
 }
-.notepad-dropdown-item:hover { background: #f8f1e7; }
+.notepad-dropdown-item:hover,
+.notepad-dropdown-item.is-active { background: #f8f1e7; }
 .notepad-dropdown-item:last-child { border-bottom: 0; }
 .notepad-dropdown-name { font-size: 12px; font-weight: 750; }
 .notepad-dropdown-meta { flex: none; color: #8a7a68; font-size: 10px; font-weight: 700; }

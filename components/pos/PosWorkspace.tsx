@@ -83,9 +83,9 @@ const forwardLinesFromCart = (lines: CartLine[], menuItems: Product[]) => lines.
   const gross = Math.max(0, line.qty * line.unitPrice);
   const discount = percentage > 0 ? Math.round(Number((gross * percentage / 100 * 100).toPrecision(15))) / 100 : 0;
   return {
+    itemCode: line.product.id,
     gross,
     discount,
-    otherVatCalItem: item?.otherVatCalItem ?? line.product.otherVatCalItem ?? false,
     exclSerChg: item?.exclSerChg ?? line.product.exclSerChg ?? false,
   };
 });
@@ -763,6 +763,7 @@ export default function PosWorkspace() {
   const [category, setCategory] = useState<CategoryFilter>("All");
   const [search, setSearch] = useState("");
   const [menuSearchOpen, setMenuSearchOpen] = useState(false);
+  const [activeMenuSuggestion, setActiveMenuSuggestion] = useState(0);
   const menuSearchInputRef = useRef<HTMLInputElement | null>(null);
   const menuSearchToggleRef = useRef<HTMLButtonElement | null>(null);
   const [selectedLevels, setSelectedLevels] = useState<MenuLevelNode[]>([]);
@@ -1264,11 +1265,17 @@ export default function PosWorkspace() {
     return getCategoryBucket(item.category) === activeCategory;
   }).sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true })), [menuItems, activeCategory]);
   const searchTerm = search.trim().toLocaleLowerCase();
+  const searchSuggestions = useMemo(() => searchTerm
+    ? menuItems
+      .filter((item) => item.name.trim().toLocaleLowerCase().startsWith(searchTerm))
+      .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }))
+      .slice(0, 8)
+    : [], [menuItems, searchTerm]);
   const pathItems = useMemo(() => {
-    // Search is global and returns matching menu items directly, not category/level folders.
+    // Search is global and returns item names that start with the typed prefix.
     if (searchTerm) {
       return menuItems
-        .filter((item) => `${item.id} ${item.name}`.toLocaleLowerCase().includes(searchTerm))
+        .filter((item) => item.name.trim().toLocaleLowerCase().startsWith(searchTerm))
         .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }));
     }
     return categoryItems.filter((item) =>
@@ -1487,7 +1494,7 @@ export default function PosWorkspace() {
   const selectedPaymentIsCredit = selectedPaymentCustomerMode === "credit" && Boolean(selectedPaymentCreditCustomer);
   const storedPaymentManualDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
   const paymentLineDiscounts = useMemo(() => {
-    if (!selectedPaymentOrder) return [] as { lineId: string; discountedItem: boolean; discounted: boolean; percentage: number; basePercentage: number; unitPrice: number; gross: number; amount: number; otherVatCalItem: boolean; exclSerChg: boolean }[];
+    if (!selectedPaymentOrder) return [] as { lineId: string; itemCode: string; discountedItem: boolean; discounted: boolean; percentage: number; basePercentage: number; unitPrice: number; gross: number; amount: number; exclSerChg: boolean }[];
     const overrides = paymentItemDiscountOverrides[selectedPaymentOrder.id] ?? {};
     return selectedPaymentOrder.lines.map((line) => {
       const menuItem = menuItems.find((item) => item.id.trim().toUpperCase() === line.product.id.trim().toUpperCase());
@@ -1506,6 +1513,7 @@ export default function PosWorkspace() {
         : 0;
       return {
         lineId: line.id,
+        itemCode: line.product.id,
         discountedItem: discounted,
         discounted: discounted && percentage > 0,
         percentage,
@@ -1513,7 +1521,6 @@ export default function PosWorkspace() {
         unitPrice,
         gross,
         amount,
-        otherVatCalItem: menuItem?.otherVatCalItem ?? line.product.otherVatCalItem ?? false,
         exclSerChg: menuItem?.exclSerChg ?? line.product.exclSerChg ?? false,
       };
     });
@@ -1545,9 +1552,9 @@ export default function PosWorkspace() {
         remainingOrderDiscount = Math.max(0, Math.round(Number(((remainingOrderDiscount - orderDiscount) * 100).toPrecision(15))) / 100);
       }
       return {
+        itemCode: line.itemCode,
         gross: line.gross,
         discount: Math.min(line.gross, line.amount + orderDiscount),
-        otherVatCalItem: line.otherVatCalItem,
         exclSerChg: line.exclSerChg,
       };
     });
@@ -4192,16 +4199,53 @@ export default function PosWorkspace() {
                           ref={menuSearchInputRef}
                           type="search"
                           value={search}
-                          onChange={(event) => { setSearch(event.target.value); setSelectedLevels([]); }}
+                          onChange={(event) => { setSearch(event.target.value); setSelectedLevels([]); setActiveMenuSuggestion(0); }}
                           onKeyDown={(event) => {
-                            if (event.key === "Escape") {
+                            if (event.key === "ArrowDown" && searchSuggestions.length) {
+                              event.preventDefault();
+                              setActiveMenuSuggestion((current) => Math.min(current + 1, searchSuggestions.length - 1));
+                            } else if (event.key === "ArrowUp" && searchSuggestions.length) {
+                              event.preventDefault();
+                              setActiveMenuSuggestion((current) => Math.max(0, current - 1));
+                            } else if (event.key === "Enter" && searchSuggestions[activeMenuSuggestion]) {
+                              event.preventDefault();
+                              const product = searchSuggestions[activeMenuSuggestion];
+                              setSearch("");
+                              handleProductTap(product);
+                              menuSearchInputRef.current?.focus({ preventScroll: true });
+                            } else if (event.key === "Escape") {
                               event.preventDefault();
                               closeMenuSearch();
                             }
                           }}
-                          placeholder="Search item name or code…"
+                          placeholder="Search item name…"
                           aria-label="Search menu items"
+                          aria-autocomplete="list"
+                          aria-controls="pos-menu-search-suggestions"
                         />
+                        {searchSuggestions.length > 0 && (
+                          <div id="pos-menu-search-suggestions" className="pos-menu-search-suggestions" role="listbox" aria-label="Matching menu item names">
+                            {searchSuggestions.map((product, index) => (
+                              <button
+                                key={product.id}
+                                type="button"
+                                role="option"
+                                aria-selected={index === activeMenuSuggestion}
+                                className={`pos-menu-search-suggestion ${index === activeMenuSuggestion ? "is-active" : ""}`}
+                                onPointerDown={(event) => event.preventDefault()}
+                                onMouseEnter={() => setActiveMenuSuggestion(index)}
+                                onClick={() => {
+                                  setSearch("");
+                                  handleProductTap(product);
+                                  menuSearchInputRef.current?.focus({ preventScroll: true });
+                                }}
+                              >
+                                <span>{product.name}</span>
+                                <small>{product.askForPrice ? "Ask for price" : product.setMenu ? "Set menu" : money(product.price)}</small>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </>
                     ) : null}
                     <button

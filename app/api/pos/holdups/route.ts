@@ -5,7 +5,7 @@
 // GET  — loads the open tickets back as Orders-panel orders: rows are
 //         grouped per TableNo + TxnDate day (TableNo is the order's
 //         own number: T-07 / TA00023 / PU00001 / DL00001).
-// CostPrice, KOTBOT, discount, OtherVATCalItem and ExclSerChg plus
+// CostPrice, KOTBOT, discount and ExclSerChg plus
 // current tax settings are read from the database on POST. Existing
 // Tbl_HoldUps fields persist discount %, discount value, service charge
 // and the calculated batch net total. Any failure rolls the
@@ -222,7 +222,6 @@ type MenuCalculationInfo = {
   kotBot: string;
   discountedItem: boolean;
   itemDiscountPercentage: number;
-  otherVatCalItem: boolean;
   exclSerChg: boolean;
 };
 
@@ -248,7 +247,6 @@ async function loadMenuInfo(pool: sql.ConnectionPool, itemCodes: string[]): Prom
       ${names.has("kotbot") ? "LTRIM(RTRIM(ISNULL(KOTBOT, '')))" : "CAST('' AS char(2))"} AS KOTBOT,
       ${optional("DiscountedItem", "0")} AS DiscountedItem,
       ${optional("ItemDiscountPercentage", "0")} AS ItemDiscountPercentage,
-      ${optional("OtherVATCalItem", "0")} AS OtherVATCalItem,
       ${optional("ExclSerChg", "0")} AS ExclSerChg
     FROM dbo.Tbl_MenuItems
     WHERE LTRIM(RTRIM(MenuItmId)) IN (${itemCodes.map((_, index) => `@c${index}`).join(", ")});
@@ -260,47 +258,31 @@ async function loadMenuInfo(pool: sql.ConnectionPool, itemCodes: string[]): Prom
       kotBot: rawFlag === "K" || rawFlag === "B" ? rawFlag : "",
       discountedItem: asFlag(item.DiscountedItem),
       itemDiscountPercentage: Math.min(100, Math.max(0, num(item.ItemDiscountPercentage))),
-      otherVatCalItem: asFlag(item.OtherVATCalItem),
       exclSerChg: asFlag(item.ExclSerChg),
     });
   }
   return info;
 }
 
-async function loadCalculationConfig(pool: sql.ConnectionPool, mode: string): Promise<ForwardCalculationConfig> {
-  const application = await pool.request().input("mode", sql.VarChar(2), mode).query(`
-    SELECT TOP (2) ServiceChg, TDL, VAT, OtherVAT
-    FROM dbo.Tbl_TaxApplication
-    WHERE UPPER(LTRIM(RTRIM(ModeID)))=@mode;
-  `);
-  const rates = await pool.request().query(`
-    SELECT TOP (2) SerChgRate, VATRate, TDLRate, OVATRate, ItemWiseVATCalculation, OthVatName
-    FROM dbo.Tbl_VATRates;
-  `);
-  if (application.recordset.length !== 1 || rates.recordset.length !== 1) {
-    throw new Error("POS tax application/rate settings are missing or duplicated; KOT was not saved.");
+async function loadCalculationConfig(pool: sql.ConnectionPool, mode: string, locCode: string): Promise<ForwardCalculationConfig> {
+  const dynamicSettings = await loadPosDynamicCalculationSettings(pool, locCode);
+  if (!dynamicSettings || !dynamicSettings.dynamicNetTotalFormula) {
+    throw new Error("Tax definitions and a Net Total formula are required; KOT was not saved.");
   }
-  const a = application.recordset[0] as Record<string, unknown>;
-  const r = rates.recordset[0] as Record<string, unknown>;
-  const asRate = (value: unknown, name: string) => {
-    const rate = value == null || value === "" ? 0 : Number(value);
-    if (!Number.isFinite(rate) || rate < 0) throw new Error(`Invalid rate in ${name}.`);
-    return rate;
-  };
-  const dynamicSettings = await loadPosDynamicCalculationSettings(pool);
   return {
     mode,
-    serviceChargeEnabled: asFlag(a.ServiceChg),
-    tdlEnabled: asFlag(a.TDL),
-    vatEnabled: asFlag(a.VAT),
-    otherVatEnabled: asFlag(a.OtherVAT),
-    serviceChargeRate: asRate(r.SerChgRate, "SerChgRate"),
-    tdlRate: asRate(r.TDLRate, "TDLRate"),
-    vatRate: asRate(r.VATRate, "VATRate"),
-    otherVatRate: asRate(r.OVATRate, "OVATRate"),
-    otherVatName: String(r.OthVatName ?? "Other VAT").trim() || "Other VAT",
-    itemWiseVatCalculation: asFlag(r.ItemWiseVATCalculation),
-    ...(dynamicSettings ?? {}),
+    // KOT uses the same database-formula engine as POS payment; no legacy hardcoded rates.
+    serviceChargeEnabled: false,
+    tdlEnabled: false,
+    vatEnabled: false,
+    otherVatEnabled: false,
+    serviceChargeRate: 0,
+    tdlRate: 0,
+    vatRate: 0,
+    otherVatRate: 0,
+    otherVatName: "Other VAT",
+    itemWiseVatCalculation: false,
+    ...dynamicSettings,
   };
 }
 
@@ -419,7 +401,7 @@ export async function POST(req: NextRequest) {
       : paxSchema.itemPax ? INSERT_SQL_WITHOUT_PAX_COLUMNS : INSERT_SQL_LEGACY;
     const locCode = await resolveLocCode(pool, String(session.userId ?? ""));
     const menuInfo = await loadMenuInfo(pool, [...new Set(rows.map((row) => row.itemCode.toUpperCase()))]);
-    const calculationConfig = await loadCalculationConfig(pool, orderMode);
+    const calculationConfig = await loadCalculationConfig(pool, orderMode, locCode);
     const calculationLines = rows.map((row) => {
       const info = menuInfo.get(row.itemCode.toUpperCase());
       const gross = roundMoney(row.salesPrice * row.qty);
@@ -428,9 +410,9 @@ export async function POST(req: NextRequest) {
       row.discountPercentage = discountPercentage;
       row.discountValue = discountValue;
       return {
+        itemCode: row.itemCode,
         gross,
         discount: discountValue,
-        otherVatCalItem: info?.otherVatCalItem ?? false,
         exclSerChg: info?.exclSerChg ?? false,
       };
     });

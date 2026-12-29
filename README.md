@@ -1,15 +1,31 @@
-# Billing Control → Reference → Menu Item Setup
+# Tax / VAT percentage rate storage update
 
-## Install
-Copy the files into the same relative paths in the Next.js project. Apply `AppShell.integration.patch` to add the navigation link and route permission. The screen is guarded by the same `void-approval:VIEW` permission already used by the Billing Control reference screen, The navigation link is not filtered by an extra path permission; the page and API still enforce `void-approval:VIEW`.
+This update changes **saved storage only**. The existing form and formula builder UI are unchanged.
 
-## Runtime behavior
-- Read-only screen. It queries SQL Server through the existing server-side `mssql` pool and does not write menu data.
-- No SQL DDL, migrations, schema changes, inserts, updates, or deletes are included.
-- Menu rows: `dbo.Tbl_MenuItems`; combo lookup: `dbo.Tbl_ComboTypes`; taxes/charges: `dbo.Tbl_TaxVatDefinitions`.
-- The query uses only the supplied column spellings (including `SepecialSellingPrice` and `REvisedpriceApply`).
-- Per-item tax/charge checkboxes are deliberately disabled: no item-to-tax-definition relationship table/key was supplied, so assigning/persisting them would be unsafe.
-- The `ExclSerChg` field is intentionally not displayed.
+## Result
 
-## Not verified
-No live SQL Server credentials were provided, so actual table availability/permissions and live result values have not been verified. The project TypeScript check and lint on the new route/page/component passed. `npm run build` is blocked by an existing unrelated dependency resolution error for `@react-pdf/renderer` → nested `pdfkit.browser.js` in `app/bill/page.tsx`.
+- The user continues to enter and see rates in percentage units (for example, `18`).
+- On save, a `PERCENT` rate is stored in `dbo.Tbl_TaxVatDefinitions.Amount` as a fraction (`0.18`). Fixed and input amounts are not divided by 100.
+- The settings GET response converts the stored fraction back to percentage units so the existing form still displays `18`.
+- The POS dynamic calculation loader converts the fraction back to percentage units before evaluating the existing saved formula. Formula contents and formula-builder behavior remain unchanged.
+- Existing percentage rows are normalized by the included one-time SQL migration.
+
+## Install / migration
+
+1. Back up the configured application database.
+2. Review the current `PERCENT` `Amount` rows in `dbo.Tbl_TaxVatDefinitions`. The migration assumes these were previously saved as whole percentages (e.g. `18` for 18%).
+3. Run `sql/Tbl_TaxVatDefinitions_PercentageFraction_Migration.sql` once in that database. It records a migration key and does not divide values again if re-run.
+4. Deploy the two TypeScript files to their matching application paths.
+
+## Included files
+
+- `app/api/billing-control/tax-charge-discount/route.ts`
+- `lib/posDynamicCalculationSettings.ts`
+- `sql/Tbl_TaxVatDefinitions_PercentageFraction_Migration.sql`
+
+## Verification
+
+- TypeScript validation passed.
+- ESLint passed for the changed API and calculation-loader files.
+- `git diff --check` passed.
+- No live database migration or tax calculation was executed in this workspace.
