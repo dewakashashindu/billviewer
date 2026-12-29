@@ -428,6 +428,7 @@ export async function POST(req: NextRequest) {
     });
 
     const now = new Date();
+    let sourceCutoff = "";
     const tx = await pool.transaction();
     await tx.begin();
     try {
@@ -470,13 +471,21 @@ export async function POST(req: NextRequest) {
         if (paxSchema.itemPax) insertRequest.input("ItemPax", sql.NVarChar(sql.MAX), JSON.stringify(row.people));
         await insertRequest.query(insertSql);
       }
+      const sourceTime = await tx.request()
+        .input("savedAt", sql.DateTime, now)
+        .query("SELECT CONVERT(varchar(23), @savedAt, 121) AS TxnDateText;");
+      sourceCutoff = str(sourceTime.recordset[0]?.TxnDateText, 23).trim();
       await tx.commit();
     } catch (error) {
       await tx.rollback().catch(() => undefined);
       throw error;
     }
 
-    return NextResponse.json({ ok: true, inserted: rows.length });
+    return NextResponse.json({
+      ok: true,
+      inserted: rows.length,
+      sourceGroups: sourceCutoff ? [{ tableNo, orderDay: sourceCutoff.slice(0, 10), cutoff: sourceCutoff }] : [],
+    });
   } catch (error) {
     console.error("HoldUps KOT write failed:", error);
     return NextResponse.json(
@@ -517,6 +526,7 @@ type HoldUpsOrderDto = {
   tableContext: string;
   localPax: number;
   foreignPax: number;
+  sourceGroups: Array<{ tableNo: string; orderDay: string; cutoff: string }>;
   paxAssignments: Record<string, string>;
   paxColors: Record<string, number>;
   paxImages: Record<string, string>;
@@ -585,6 +595,7 @@ export async function GET(req: NextRequest) {
            ${itemPaxExpr} AS ItemPax,
            h.ITEMNO AS ITEMNO,
            h.TxnDate AS TxnDate,
+           CONVERT(varchar(23), h.TxnDate, 121) AS TxnDateText,
            h.TxnTime AS TxnTime,
            u.UserName AS StewardName
          FROM dbo.Tbl_HoldUps h WITH (NOLOCK)
@@ -598,9 +609,10 @@ export async function GET(req: NextRequest) {
     const groups = new Map<string, HoldUpsOrderDto>();
     for (const row of result.recordset) {
       const txDate = row.TxnDate instanceof Date ? row.TxnDate : new Date(row.TxnDate);
-      if (Number.isNaN(txDate.getTime())) continue;
+      const txDateText = str(row.TxnDateText, 23).trim();
+      if (Number.isNaN(txDate.getTime()) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/.test(txDateText)) continue;
       const tableNo = str(row.TableNo, 20).trim();
-      const dayKey = `${txDate.getFullYear()}-${String(txDate.getMonth() + 1).padStart(2, "0")}-${String(txDate.getDate()).padStart(2, "0")}`;
+      const dayKey = txDateText.slice(0, 10);
       const key = `${tableNo || "notable"}::${dayKey}`;
 
       const mode = str(row.OrderMode, 2).trim().toUpperCase();
@@ -626,6 +638,7 @@ export async function GET(req: NextRequest) {
           tableContext: serviceType === "Dining" ? tableNo : "",
           localPax: serviceType === "Dining" ? Math.max(0, nopax - foriPax) : 0,
           foreignPax: serviceType === "Dining" ? foriPax : 0,
+          sourceGroups: [{ tableNo, orderDay: dayKey, cutoff: txDateText }],
           paxAssignments: parsePaxObject(row.PaxAssignments, isString),
           paxColors: parsePaxObject(row.PaxColors, isHue),
           paxImages: parsePaxObject(row.PaxImages, isString),
@@ -634,6 +647,9 @@ export async function GET(req: NextRequest) {
           lines: [],
         };
         groups.set(key, group);
+      } else {
+        const sourceGroup = group.sourceGroups[0];
+        if (sourceGroup && txDateText > sourceGroup.cutoff) sourceGroup.cutoff = txDateText;
       }
 
       const rawFlag = str(row.KOTBOT, 2).trim().toUpperCase();

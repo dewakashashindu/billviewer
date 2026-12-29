@@ -113,9 +113,12 @@ type Steward = {
   picture: string | null;
 };
 
+type HoldUpsSourceGroup = { tableNo: string; orderDay: string; cutoff: string };
+
 type PosOrder = {
   id: string;
   splitGroupId?: string;
+  holdUpsSources?: HoldUpsSourceGroup[];
   reference: string;
   serviceType: ServiceType;
   time: string;
@@ -403,16 +406,17 @@ type HoldUpsOrderDto = {
   paxImages: Record<string, string>;
   total: number;
   items: number;
+  sourceGroups: HoldUpsSourceGroup[];
   lines: HoldUpsOrderLineDto[];
 };
 
 /** Fetch open tickets from HoldUps and map them into PosOrder cards. */
-async function fetchHoldUpsOrders(): Promise<PosOrder[]> {
+async function fetchHoldUpsOrders(): Promise<PosOrder[] | null> {
   try {
     const response = await fetch("/api/pos/holdups");
-    if (!response.ok) return [];
+    if (!response.ok) return null;
     const payload = await response.json();
-    if (!payload?.ok || !Array.isArray(payload.orders)) return [];
+    if (!payload?.ok || !Array.isArray(payload.orders)) return null;
     return (payload.orders as HoldUpsOrderDto[]).map((dto): PosOrder => {
       const rawLines: CartLine[] = dto.lines.map((line, index) => ({
         id: `${dto.id}-${index}`,
@@ -453,6 +457,7 @@ async function fetchHoldUpsOrders(): Promise<PosOrder[]> {
         items: distinctCartItemCount(mergeTicketLines([], rawLines)),
         status: "Preparing",
         tableContext: dto.tableContext,
+        holdUpsSources: Array.isArray(dto.sourceGroups) ? dto.sourceGroups : [],
         localPax: dto.localPax,
         foreignPax: dto.foreignPax,
         paxNames: dto.paxAssignments,
@@ -463,7 +468,7 @@ async function fetchHoldUpsOrders(): Promise<PosOrder[]> {
       };
     });
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -481,7 +486,6 @@ const holdUpsOrderDay = (order: PosOrder): string => {
 };
 
 function mergeHoldUpsOrders(current: PosOrder[], loaded: PosOrder[], sessionKeptOrderIds: ReadonlySet<string> = new Set()): PosOrder[] {
-  if (!loaded.length) return current;
   // Match per reference + day: the same TableNo (or TA/PU/DL number) can be
   // open on different days, and mapping two loaded orders onto one session
   // copy would duplicate React keys.
@@ -492,7 +496,10 @@ function mergeHoldUpsOrders(current: PosOrder[], loaded: PosOrder[], sessionKept
       if (!byKey.has(key)) byKey.set(key, order);
     }
   }
-  const merged = loaded.map((order) => byKey.get(`${order.reference}::${holdUpsOrderDay(order)}`) ?? order);
+  const merged = loaded.map((order) => {
+    const currentOrder = byKey.get(`${order.reference}::${holdUpsOrderDay(order)}`);
+    return currentOrder ? { ...currentOrder, holdUpsSources: order.holdUpsSources } : order;
+  });
   const mergedIds = new Set(merged.map((order) => order.id));
   const sessionOnlyOrders = current.filter((order) => (order.splitGroupId || sessionKeptOrderIds.has(order.id)) && !mergedIds.has(order.id));
   return [...merged, ...sessionOnlyOrders];
@@ -894,6 +901,7 @@ export default function PosWorkspace() {
   const [splitBillNameDraft, setSplitBillNameDraft] = useState("");
   const [splitBillError, setSplitBillError] = useState("");
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const [settlementSubmitting, setSettlementSubmitting] = useState(false);
   const [paymentDrafts, setPaymentDrafts] = useState<Record<string, PaymentAmounts>>({});
   const [paymentMethodRowsByOrder, setPaymentMethodRowsByOrder] = useState<Record<string, PaymentMethod[]>>({});
   const [paymentModeOptions, setPaymentModeOptions] = useState<PaymentModeOption[]>([]);
@@ -1596,6 +1604,20 @@ export default function PosWorkspace() {
   const selectedPaymentPaid = selectedPaymentMethodIds.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
   const selectedPaymentBalance = Math.max(0, selectedPaymentNet - selectedPaymentPaid);
   const selectedPaymentChange = Math.max(0, selectedPaymentPaid - selectedPaymentNet);
+  const activePaymentRules = (forwardConfig?.dynamicRules ?? []).filter((rule) =>
+    rule.enabled && rule.modes.includes(selectedPaymentOrder ? serviceModeCode[selectedPaymentOrder.serviceType] : ""),
+  );
+  const paymentRuleAmount = (code: string) => paymentCalculation?.dynamicBreakdown?.find((rule) => rule.code.trim().toUpperCase() === code.trim().toUpperCase())?.amount ?? 0;
+  const selectedPaymentTaxTotal = activePaymentRules.length
+    ? activePaymentRules.filter((rule) => rule.kind === "TAX").reduce((sum, rule) => sum + paymentRuleAmount(rule.code), 0)
+    : (paymentCalculation?.vat ?? 0) + (paymentCalculation?.otherVat ?? 0) + (paymentCalculation?.tdl ?? 0);
+  const hasDeliveryChargeRule = activePaymentRules.some((rule) =>
+    ["DEL", "DELIVERY"].includes(rule.code.trim().toUpperCase()) || /delivery/i.test(rule.name),
+  );
+  const selectedPaymentChargesTotal = activePaymentRules.length
+    ? activePaymentRules.filter((rule) => rule.kind === "CHARGE").reduce((sum, rule) => sum + paymentRuleAmount(rule.code), 0)
+      + (!hasDeliveryChargeRule ? selectedPaymentDeliveryCharge : 0)
+    : (paymentCalculation?.serviceCharge ?? 0) + selectedPaymentDeliveryCharge;
 
   useEffect(() => {
     if (!creditCustomerModalOpen || !creditCustomerModalOrderId) return;
@@ -1727,7 +1749,7 @@ export default function PosWorkspace() {
   const refreshOrdersFromHoldups = async () => {
     try {
       const loaded = await fetchHoldUpsOrders();
-      if (!loaded.length) return;
+      if (!loaded) return;
       const visibleFromHoldUps = loaded.filter((order) => !mergedSourceOrderIdsRef.current.has(order.id) && !sessionKeptOrderIdsRef.current.has(order.id));
       setOrders((current) => mergeHoldUpsOrders(current, visibleFromHoldUps, sessionKeptOrderIdsRef.current));
       const maxPickup = maxReferenceSequence(loaded, "PU");
@@ -2912,6 +2934,7 @@ export default function PosWorkspace() {
     setOrderPanelOpen(false);
     setItemRemark("");
     setPaymentOrderId(null);
+    setPaymentFullscreen(false);
     setPaymentKeypadTarget(null);
     setMobilePaymentView("orders");
     setModal(null);
@@ -2980,6 +3003,7 @@ export default function PosWorkspace() {
       setMenu: line.isSetMenu ? 1 : 0,
       people: line.people ?? [],
     }));
+    let savedHoldUpSources: HoldUpsSourceGroup[] = [...(existingOrder?.holdUpsSources ?? [])];
     setKotSending(true);
     try {
       const holdUpRes = await fetch("/api/pos/holdups", {
@@ -3004,6 +3028,13 @@ export default function PosWorkspace() {
         notify(failure?.error || "KOT write failed — nothing was sent. Please try again.");
         return;
       }
+      const savedPayload = await holdUpRes.json().catch(() => null) as { sourceGroups?: HoldUpsSourceGroup[] } | null;
+      const returnedSources = Array.isArray(savedPayload?.sourceGroups) ? savedPayload.sourceGroups : [];
+      savedHoldUpSources = [...new Map([...savedHoldUpSources, ...returnedSources].map((source) => {
+        const key = `${source.tableNo}::${source.orderDay}`;
+        const previous = savedHoldUpSources.find((entry) => `${entry.tableNo}::${entry.orderDay}` === key);
+        return [key, previous && previous.cutoff > source.cutoff ? previous : source] as const;
+      })).values()];
     } catch {
       notify("KOT write failed — nothing was sent. Check the database connection and try again.");
       return;
@@ -3018,6 +3049,7 @@ export default function PosWorkspace() {
     const now = new Date().toLocaleTimeString("en-LK", { hour: "2-digit", minute: "2-digit" });
     const savedOrder: PosOrder = {
       id: orderId,
+      holdUpsSources: savedHoldUpSources,
       reference,
       serviceType,
       time: now,
@@ -3313,6 +3345,8 @@ export default function PosWorkspace() {
     mergedIds.forEach((id) => mergedSourceOrderIdsRef.current.add(id));
     const combined: PosOrder = {
       ...target,
+      holdUpsSources: [...new Map([...(target.holdUpsSources ?? []), ...sources.flatMap((order) => order.holdUpsSources ?? [])]
+        .map((source) => [`${source.tableNo}::${source.orderDay}`, source])).values()],
       lines: mergedLines,
       total: target.total + sources.reduce((sum, order) => sum + order.total, 0),
       items: distinctCartItemCount(mergedLines),
@@ -3711,9 +3745,9 @@ export default function PosWorkspace() {
     }));
   };
 
-  const settleSelectedPayment = () => {
-    if (!selectedPaymentOrder) return;
-    if (!paymentCalculationReady) {
+  const settleSelectedPayment = async () => {
+    if (!selectedPaymentOrder || settlementSubmitting) return;
+    if (!paymentCalculationReady || !paymentCalculation) {
       notify(calculationUnavailableReason || "Current tax settings are not ready. Settlement is paused.");
       return;
     }
@@ -3721,13 +3755,66 @@ export default function PosWorkspace() {
       notify(`Amount due: ${money(selectedPaymentBalance)}. Add payment before settling.`);
       return;
     }
-    const reference = selectedPaymentOrder.reference;
-    setSettledOrderIds((current) => new Set(current).add(selectedPaymentOrder.id));
-    setPaymentKeypadTarget(null);
-    setPaymentItemsModalOpen(false);
-    setPaymentOrderId(null);
-    setMobilePaymentView("orders");
-    notify(`${reference} settled in this POS session. Connect a payment API to persist settlement.`);
+    const order = selectedPaymentOrder;
+    const pendingSplitSiblings = order.splitGroupId
+      ? orders.some((candidate) => candidate.id !== order.id
+        && candidate.splitGroupId === order.splitGroupId
+        && !settledOrderIds.has(candidate.id))
+      : false;
+    const sourceGroupsToClose = pendingSplitSiblings ? [] : (order.holdUpsSources ?? []);
+    setSettlementSubmitting(true);
+    try {
+      const response = await fetch("/api/pos/settlement", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order: {
+            serviceType: order.serviceType,
+            tableNo: order.serviceType === "Dining" ? order.tableContext.split(" · ")[0] : "",
+            stewardId: order.steward.id,
+            localPax: order.localPax,
+            foreignPax: order.foreignPax,
+            customerId: selectedPaymentIsCredit ? selectedPaymentCreditCustomer?.cusCode ?? "" : "",
+            remarks: order.customer.remarks,
+            deliveryId: "",
+          },
+          sourceGroups: sourceGroupsToClose,
+          billType: selectedPaymentBillType,
+          deliveryCharge: selectedPaymentDeliveryCharge,
+          expectedNetTotal: selectedPaymentNet,
+          lines: order.lines.map((line, index) => ({
+            itemCode: line.product.id,
+            itemName: cartLineName(line),
+            qty: line.qty,
+            unitPrice: paymentLineDiscounts[index]?.unitPrice ?? line.unitPrice,
+            costPrice: line.product.cost ?? 0,
+            discount: paymentCalculationLines[index]?.discount ?? 0,
+            openItem: line.openItm === "Y",
+            openItemName: line.openItemDes ?? "",
+            setMenu: Boolean(line.isSetMenu),
+          })),
+          payments: selectedPaymentBillType === "Complimentary" ? [] : selectedPaymentMethodIds.map((payCode) => ({
+            payCode,
+            tendered: Math.max(0, selectedPaymentAmounts[payCode] || 0),
+            remarks: selectedPaymentRemarks[payCode] ?? "",
+          })),
+        }),
+      });
+      const payload = await response.json().catch(() => null) as { ok?: boolean; billNo?: string; error?: string } | null;
+      if (!response.ok || !payload?.ok || !payload.billNo) throw new Error(payload?.error || "Unable to save the bill.");
+      setSettledOrderIds((current) => new Set(current).add(order.id));
+      setOrders((current) => current.filter((candidate) => candidate.id !== order.id));
+      setPaymentKeypadTarget(null);
+      setPaymentItemsModalOpen(false);
+      setPaymentOrderId(null);
+      setPaymentFullscreen(false);
+      setMobilePaymentView("orders");
+      notify(`${payload.billNo} saved to the bill database.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Settlement failed. Please retry.");
+    } finally {
+      setSettlementSubmitting(false);
+    }
   };
 
   const printCustomerSlip = () => {
@@ -3751,6 +3838,7 @@ export default function PosWorkspace() {
     setPaymentKeypadTarget(null);
     setPaymentItemsModalOpen(false);
     setPaymentOrderId(null);
+    setPaymentFullscreen(false);
     setMobilePaymentView("orders");
   };
 
@@ -4027,7 +4115,7 @@ export default function PosWorkspace() {
   };
 
   return (
-    <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""} ${notepadView !== "pos" ? "is-notepad-fullscreen" : ""}`} ref={pageRef}>
+    <div className={`pos-page ${keyboardTarget ? "has-touch-keyboard" : ""} ${notepadView !== "pos" ? "is-notepad-fullscreen" : ""} ${paymentFullscreen ? "is-payment-fullscreen" : ""}`} ref={pageRef}>
       {notepadView !== "pos" ? (
         <div className="notepad-fullscreen-host">
           {notepadView === "dining-setup" ? (
@@ -4795,20 +4883,10 @@ export default function PosWorkspace() {
                         <div className="pos-payment-credit-values"><span>Available Credit <b>{selectedPaymentCreditCustomer.creditValue == null ? "—" : money(Math.max(0, selectedPaymentCreditCustomer.creditValue - (selectedPaymentCreditCustomer.usedCredit ?? 0)))}</b></span><span>Used Credit <b>{selectedPaymentCreditCustomer.usedCredit == null ? "—" : money(selectedPaymentCreditCustomer.usedCredit)}</b></span></div>
                       ) : null}
                       <div className="pos-payment-guest-type"><span>Guest Type</span><div role="group" aria-label="Guest type">{(["Standard Guest", "VAT Free"] as const).map((type) => <button type="button" key={type} className={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type ? "is-active" : ""} aria-pressed={(paymentGuestTypes[selectedPaymentOrder.id] ?? "Standard Guest") === type} onClick={() => setPaymentGuestTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}>{type === "Standard Guest" ? "Std.Guest" : "VAT Free"}</button>)}</div></div>
-                      {selectedPaymentIsCredit ? (
-                        <div className="pos-payment-customer-discount"><span>Customer discount · {selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</span><strong>−{money(selectedCustomerDiscount)}</strong></div>
-                      ) : (
-                        <div className="pos-payment-summary-discount" aria-label="Additional bill-level discount">
-                          <strong>Bill-wise discount</strong>
-                          <label><small>Percent</small><span><input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscountPercentage.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-percent" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-percent" }); } }} aria-haspopup="dialog" aria-label="Bill discount percentage · open touch keypad" title="Enter percentage; value is calculated from eligible items" />%</span></label>
-                          <label><small>Value</small><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscount.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-value" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-value" }); } }} aria-haspopup="dialog" aria-label="Bill discount value · open touch keypad" title="Enter value; percentage is calculated from eligible items" /></span></label>
-                        </div>
-                      )}
-                      <div className="pos-payment-discount-summary" aria-label="Discount totals">
-                        <div><span>Item discount total</span><strong>−{money(selectedItemDiscount)}</strong></div>
-                        <div><span>Bill-wise discount <small>{selectedPaymentOrderDiscount > 0 ? `${selectedPaymentManualDiscountPercentage.toFixed(2)}% of eligible items` : "—"}</small></span><strong>−{money(selectedPaymentOrderDiscount)}</strong></div>
-                        <div><span>Customer discount <small>{selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</small></span><strong>−{money(selectedCustomerDiscount)}</strong></div>
-                        <div className="is-total"><span>Total Bill Discount <small>{selectedPaymentDiscountPercentage.toFixed(2)}%</small></span><strong>−{money(selectedPaymentDiscount)}</strong></div>
+                      <div className="pos-payment-collapsed-summary" aria-label="Total discount, taxes and charges">
+                        <div><small>Total Discount</small><strong>−{money(selectedPaymentDiscount)}</strong></div>
+                        <div><small>Total VAT &amp; Taxes</small><strong>{money(selectedPaymentTaxTotal)}</strong></div>
+                        <div><small>Total Charges</small><strong>{money(selectedPaymentChargesTotal)}</strong></div>
                       </div>
                       <button
                         className="pos-payment-breakdown-toggle"
@@ -4822,6 +4900,15 @@ export default function PosWorkspace() {
                       </button>
                       {paymentBreakdownExpanded && (
                         <div className="pos-payment-breakdown-details" id="pos-payment-breakdown-details">
+                          {selectedPaymentIsCredit ? (
+                            <div className="pos-payment-customer-discount"><span>Customer discount · {selectedCustomerDiscountPercentage.toFixed(2)}% of eligible items</span><strong>−{money(selectedCustomerDiscount)}</strong></div>
+                          ) : (
+                            <div className="pos-payment-summary-discount" aria-label="Additional bill-level discount">
+                              <strong>Bill-wise discount</strong>
+                              <label><small>Percent</small><span><input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscountPercentage.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-percent" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-percent" }); } }} aria-haspopup="dialog" aria-label="Bill discount percentage · open touch keypad" title="Enter percentage; value is calculated from eligible items" />%</span></label>
+                              <label><small>Value</small><span>Rs. <input className="is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentManualDiscount.toFixed(2)} onClick={() => openPaymentKeypad({ kind: "discount-value" })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "discount-value" }); } }} aria-haspopup="dialog" aria-label="Bill discount value · open touch keypad" title="Enter value; percentage is calculated from eligible items" /></span></label>
+                            </div>
+                          )}
                           {selectedPaymentOrder.serviceType === "Delivery" && (
                             <label className="pos-payment-discount"><span>Delivery Charge</span><span>Rs. <input type="number" min="0" step="0.01" inputMode="decimal" value={selectedPaymentDeliveryCharge} onChange={(event) => updatePaymentDeliveryCharge(Number(event.target.value))} aria-label="Delivery charge amount" /></span></label>
                           )}
@@ -4855,7 +4942,7 @@ export default function PosWorkspace() {
                 </div>
                 <div className="pos-payment-actions">
                   <span className="pos-payment-settlement-status">{selectedPaymentOrder.serviceType === "Dining" ? `Table ${selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference}` : `Order ${selectedPaymentOrder.reference}`} · {paymentCalculationReady ? "Ready for settlement" : "Calculating total…"}</span>
-                  <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady} title={!paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">✓</span><span>Settlement</span></button>
+                  <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady || settlementSubmitting} title={!paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">{settlementSubmitting ? "…" : "✓"}</span><span>{settlementSubmitting ? "Saving…" : "Settlement"}</span></button>
                   <button className="is-slip" type="button" onClick={printCustomerSlip} disabled={!paymentCalculationReady}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
                   <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
                 </div>
@@ -4865,7 +4952,7 @@ export default function PosWorkspace() {
                 <span className="pos-payment-empty-icon" aria-hidden="true">▤</span>
                 <strong>Payment details appear here</strong>
                 <span>Select a service mode on the left and press <b>Pay</b> on an order. Its items, total and payment balance will load here.</span>
-                <small>Payments are held in this POS session until a settlement API is connected.</small>
+                <small>Settlement writes the bill, item lines and payment tenders to the database.</small>
               </div>
             )}
           </aside>
