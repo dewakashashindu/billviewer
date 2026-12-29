@@ -1884,3 +1884,63 @@
   .pos-payment-collapsed-summary small { font-size: 7px; }
   .pos-payment-collapsed-summary strong { font-size: 9px; }
 }
+
+/* Warm Mila settlement success: show over Orders, then auto-return to the list. */
+.pos-success-backdrop {
+  position: fixed;
+  z-index: 10010;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(49, 35, 24, .34);
+  backdrop-filter: blur(3px);
+  animation: pos-success-backdrop-in .35s ease both;
+}
+.pos-success-backdrop.is-closing { animation: pos-success-backdrop-out .44s ease both; }
+.pos-success-card {
+  position: relative;
+  width: min(455px, 100%);
+  overflow: hidden;
+  border: 1px solid #E9DDCE;
+  border-radius: 21px;
+  background: #FFFEFA;
+  box-shadow: 0 28px 80px rgba(42, 29, 17, .32), 0 4px 12px rgba(42, 29, 17, .1);
+  animation: pos-success-card-in .72s cubic-bezier(.16, 1, .3, 1) both;
+}
+.pos-success-backdrop.is-closing .pos-success-card { animation: pos-success-card-out .44s ease both; }
+.pos-success-accent { height: 5px; background: linear-gradient(90deg, #6B4A2F, #BC925B, #74AD89); }
+.pos-success-content { position: relative; z-index: 2; padding: 27px 28px 28px; text-align: center; }
+.pos-success-seal { position: relative; display: grid; width: 94px; height: 94px; place-items: center; margin: 0 auto 14px; }
+.pos-success-halo { position: absolute; inset: 0; border: 1px solid #C2DFCA; border-radius: 50%; background: radial-gradient(circle, #F8FFF9 15%, #E4F3E8 72%); box-shadow: 0 0 0 8px #EFF8F0, 0 12px 25px rgba(50, 130, 91, .16); animation: pos-success-seal-pop .8s .08s cubic-bezier(.18, .9, .3, 1.35) both; }
+.pos-success-halo::before, .pos-success-halo::after { position: absolute; inset: -10px; border: 2px solid #78B48C; border-radius: 50%; content: ""; animation: pos-success-ripple 1.15s .4s ease-out both; }
+.pos-success-halo::after { animation-delay: .72s; }
+.pos-success-seal svg { position: relative; z-index: 1; width: 43px; height: 43px; fill: none; stroke: #278153; stroke-width: 4.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 55; stroke-dashoffset: 55; animation: pos-success-check .48s .57s ease forwards; }
+.pos-success-kicker { color: #498366; font-size: 9px; font-weight: 950; letter-spacing: .19em; text-transform: uppercase; animation: pos-success-rise .45s .52s both; }
+.pos-success-content h2 { margin: 8px 0 6px; color: #3E2D1D; font: 700 29px/1.08 Georgia, "Times New Roman", serif; animation: pos-success-rise .48s .58s both; }
+.pos-success-message { margin: 0; color: #877461; font-size: 12px; line-height: 1.5; animation: pos-success-rise .5s .66s both; }
+.pos-success-amount { margin: 19px 0 0; padding: 13px 12px; border: 1px solid #EADFCE; border-radius: 12px; background: linear-gradient(180deg, #FCF8F1, #FFFEFA); animation: pos-success-rise .52s .75s both; }
+.pos-success-amount small { display: block; color: #95816A; font-size: 9px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
+.pos-success-amount strong { display: block; margin-top: 5px; color: #493522; font-size: 26px; font-weight: 950; font-variant-numeric: tabular-nums; }
+.pos-success-bill { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 11px 0 0; color: #937E66; font-size: 11px; animation: pos-success-rise .5s .84s both; }
+.pos-success-bill b { color: #684830; letter-spacing: .035em; }
+.pos-success-confetti { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
+.pos-success-confetti i { position: absolute; top: -15px; width: 8px; height: 13px; border-radius: 2px; opacity: 0; animation: pos-success-confetti-fall 2.8s .24s ease-in both; }
+@keyframes pos-success-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pos-success-backdrop-out { to { opacity: 0; } }
+@keyframes pos-success-card-in { 0% { opacity: 0; transform: translateY(35px) scale(.82); filter: blur(5px); } 65% { opacity: 1; transform: translateY(-5px) scale(1.025); filter: blur(0); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes pos-success-card-out { to { opacity: 0; transform: translateY(-17px) scale(.96); filter: blur(2px); } }
+@keyframes pos-success-seal-pop { 0% { opacity: 0; transform: scale(.12) rotate(-25deg); } 62% { opacity: 1; transform: scale(1.12) rotate(5deg); } 82% { transform: scale(.95); } 100% { transform: scale(1) rotate(0); } }
+@keyframes pos-success-ripple { 0% { opacity: .72; transform: scale(.78); } 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes pos-success-check { to { stroke-dashoffset: 0; } }
+@keyframes pos-success-rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes pos-success-confetti-fall { 0% { opacity: 0; transform: translateY(-5px) rotate(0); } 12% { opacity: .95; } 100% { opacity: 0; transform: translateY(350px) rotate(650deg); } }
+@media (max-width: 560px) {
+  .pos-success-backdrop { padding: 14px; }
+  .pos-success-content { padding: 23px 18px 24px; }
+  .pos-success-content h2 { font-size: 26px; }
+  .pos-success-amount strong { font-size: 23px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pos-success-backdrop, .pos-success-card, .pos-success-seal *, .pos-success-content *, .pos-success-confetti i { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

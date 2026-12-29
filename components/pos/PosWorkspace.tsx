@@ -31,6 +31,7 @@ type PaymentCreditCustomer = { cusCode: string; cusName: string; address: string
 type PaymentItemDiscountOverride = { percentage: number; remark: string };
 type PaymentItemDiscountEdit = { orderId: string; lineId: string; itemName: string; basePercentage: number; percentage: string; remark: string };
 type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount-value" } | { kind: "discount-percent" };
+type SettlementSuccess = { billNo: string; amount: number; reference: string; isClosing: boolean };
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderPanelTab = "current" | "previous";
@@ -902,6 +903,11 @@ export default function PosWorkspace() {
   const [splitBillError, setSplitBillError] = useState("");
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
   const [settlementSubmitting, setSettlementSubmitting] = useState(false);
+  const [settlementSuccess, setSettlementSuccess] = useState<SettlementSuccess | null>(null);
+  const settlementSuccessTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (settlementSuccessTimer.current !== null) window.clearTimeout(settlementSuccessTimer.current);
+  }, []);
   const [paymentDrafts, setPaymentDrafts] = useState<Record<string, PaymentAmounts>>({});
   const [paymentMethodRowsByOrder, setPaymentMethodRowsByOrder] = useState<Record<string, PaymentMethod[]>>({});
   const [paymentModeOptions, setPaymentModeOptions] = useState<PaymentModeOption[]>([]);
@@ -3809,7 +3815,16 @@ export default function PosWorkspace() {
       setPaymentOrderId(null);
       setPaymentFullscreen(false);
       setMobilePaymentView("orders");
-      notify(`${payload.billNo} saved to the bill database.`);
+      setActiveSection("orders");
+      setOrderServiceFilter(order.serviceType);
+      setToast("");
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+      if (settlementSuccessTimer.current !== null) window.clearTimeout(settlementSuccessTimer.current);
+      setSettlementSuccess({ billNo: payload.billNo, amount: selectedPaymentNet, reference: order.reference, isClosing: false });
+      settlementSuccessTimer.current = window.setTimeout(() => {
+        setSettlementSuccess((current) => current ? { ...current, isClosing: true } : null);
+        settlementSuccessTimer.current = window.setTimeout(() => setSettlementSuccess(null), 460);
+      }, 3550);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Settlement failed. Please retry.");
     } finally {
@@ -5983,6 +5998,36 @@ export default function PosWorkspace() {
         />
       )}
 
+      {settlementSuccess && (
+        <div className={`pos-success-backdrop ${settlementSuccess.isClosing ? "is-closing" : ""}`}>
+          <section className="pos-success-card" role="status" aria-live="polite" aria-atomic="true">
+            <div className="pos-success-accent" />
+            <div className="pos-success-confetti" aria-hidden="true">
+              {Array.from({ length: 32 }, (_, index) => (
+                <i
+                  key={index}
+                  style={{
+                    left: `${(index * 37 + 5) % 96}%`,
+                    animationDelay: `${((index * 17) % 95) / 100}s`,
+                    backgroundColor: ["#C99F68", "#62A27B", "#E7BF74", "#87BDA0", "#DF9579", "#A9875C"][index % 6],
+                  }}
+                />
+              ))}
+            </div>
+            <div className="pos-success-content">
+              <div className="pos-success-seal" aria-hidden="true">
+                <span className="pos-success-halo" />
+                <svg viewBox="0 0 48 48"><path d="m10 25 9 9L38 14" /></svg>
+              </div>
+              <div className="pos-success-kicker">Settlement complete</div>
+              <h2>Payment Successful!</h2>
+              <p className="pos-success-message">Payment confirmed. Returning to Orders…</p>
+              <div className="pos-success-amount"><small>Amount paid</small><strong>{money(settlementSuccess.amount)}</strong></div>
+              <p className="pos-success-bill">Bill <b>{settlementSuccess.billNo}</b><span>·</span>Order <b>{settlementSuccess.reference}</b></p>
+            </div>
+          </section>
+        </div>
+      )}
       {toast && <div className="pos-toast" role="status" aria-live="polite">{toast}</div>}
     </div>
   );
