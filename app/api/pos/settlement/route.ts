@@ -5,6 +5,7 @@ import { AccessDeniedError, requireWebPermission } from "@/lib/webAuthorization"
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
 import { calculateForwardTotal, type ForwardCalculationConfig } from "@/lib/forwardCalculation";
 import { loadPosDynamicCalculationSettings } from "@/lib/posDynamicCalculationSettings";
+import { allocatePosSystemSerial } from "@/lib/posSystemSerial";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -18,6 +19,8 @@ type SettlementLineInput = {
   unitPrice?: unknown;
   costPrice?: unknown;
   discount?: unknown;
+  lineItemDiscountPercentage?: unknown;
+  discountRemarks?: unknown;
   openItem?: unknown;
   openItemName?: unknown;
   setMenu?: unknown;
@@ -39,6 +42,7 @@ type SettlementBody = {
   lines?: unknown;
   payments?: unknown;
   sourceGroups?: unknown;
+  traceSourceGroups?: unknown;
 };
 type SettlementLine = {
   itemCode: string;
@@ -48,6 +52,9 @@ type SettlementLine = {
   costPrice: number;
   gross: number;
   discount: number;
+  lineItemDiscountPercentage: number;
+  lineItemDiscountAmount: number;
+  discountRemarks: string;
   openItem: boolean;
   openItemName: string;
   setMenu: boolean;
@@ -146,6 +153,18 @@ export async function POST(request: NextRequest) {
       }
       sourceGroups.push({ tableNo, orderDay, cutoff });
     }
+    const rawTraceSourceGroups = Array.isArray(body.traceSourceGroups) ? body.traceSourceGroups as Array<Record<string, unknown>> : rawSourceGroups;
+    if (rawTraceSourceGroups.length > 20) return NextResponse.json({ ok: false, error: "Too many source orders for serial allocation." }, { status: 400 });
+    const traceSourceGroups: SourceGroup[] = [];
+    for (const raw of rawTraceSourceGroups) {
+      const tableNo = text(raw?.tableNo, 10);
+      const orderDay = text(raw?.orderDay, 10);
+      const cutoff = text(raw?.cutoff, 23);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDay) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/.test(cutoff) || cutoff.slice(0, 10) !== orderDay) {
+        return NextResponse.json({ ok: false, error: "Invalid serial source reference. Refresh Orders and retry." }, { status: 400 });
+      }
+      traceSourceGroups.push({ tableNo, orderDay, cutoff });
+    }
 
     const serviceType = text(body.order.serviceType, 20) as ServiceType;
     const mode = SERVICE_MODES[serviceType];
@@ -173,15 +192,20 @@ export async function POST(request: NextRequest) {
       const unitPrice = number(raw?.unitPrice);
       const costPrice = number(raw?.costPrice ?? 0);
       const discount = number(raw?.discount ?? 0);
+      const lineItemDiscountPercentage = number(raw?.lineItemDiscountPercentage ?? 0);
+      const discountRemarks = text(raw?.discountRemarks, 50) || " ";
       const openItem = flag(raw?.openItem);
       const itemName = text(raw?.itemName, 300) || itemCode || `Open item ${index + 1}`;
       const openItemName = openItem ? text(raw?.openItemName, 300) || itemName : " ";
-      if ((!itemCode && !openItem) || !Number.isFinite(qty) || qty <= 0 || qty > 999 || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1_000_000 || !Number.isFinite(costPrice) || costPrice < 0 || !Number.isFinite(discount) || discount < 0) {
+      if ((!itemCode && !openItem) || !Number.isFinite(qty) || qty <= 0 || qty > 999 || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1_000_000 || !Number.isFinite(costPrice) || costPrice < 0 || !Number.isFinite(discount) || discount < 0
+        || !Number.isFinite(lineItemDiscountPercentage) || lineItemDiscountPercentage < 0 || lineItemDiscountPercentage > 100) {
         return NextResponse.json({ ok: false, error: `Invalid bill item on line ${index + 1}.` }, { status: 400 });
       }
       const gross = money(qty * unitPrice);
       if (discount > gross + 0.005) return NextResponse.json({ ok: false, error: `Discount exceeds line amount on line ${index + 1}.` }, { status: 400 });
-      lines.push({ itemCode: itemCode || "OPENITEM", itemName, qty, unitPrice, costPrice, gross, discount: money(Math.min(gross, discount)), openItem, openItemName, setMenu: flag(raw?.setMenu), salesDept: "" });
+      const lineItemDiscountAmount = money(gross * lineItemDiscountPercentage / 100);
+      if (lineItemDiscountAmount > discount + 0.02) return NextResponse.json({ ok: false, error: `Item discount does not match the total discount on line ${index + 1}.` }, { status: 400 });
+      lines.push({ itemCode: itemCode || "OPENITEM", itemName, qty, unitPrice, costPrice, gross, discount: money(Math.min(gross, discount)), lineItemDiscountPercentage, lineItemDiscountAmount, discountRemarks, openItem, openItemName, setMenu: flag(raw?.setMenu), salesDept: "" });
     }
 
     const pool = await getPool();
@@ -255,6 +279,10 @@ export async function POST(request: NextRequest) {
         && !["SC", "DEL", "DELIVERY", "PACK", "PACKING"].includes(rule.code.trim().toUpperCase())
         && !["service charge", "delivery", "delivery charge", "packing", "packing charge"].includes(rule.name.trim().toLowerCase()))
       .reduce((sum, rule) => sum + (calculation.dynamicBreakdown?.find((entry) => entry.code.toUpperCase() === rule.code.toUpperCase())?.amount ?? 0), 0));
+    const billTaxVatRules = (config.dynamicRules ?? []).filter((rule) => rule.enabled && rule.modes.includes(mode)
+      && ["TAX", "CHARGE"].includes(rule.kind)
+      && (calculation.dynamicBreakdown?.find((entry) => entry.code.trim().toUpperCase() === rule.code.trim().toUpperCase())?.amount ?? 0) > 0);
+    if (billTaxVatRules.some((rule) => rule.code.trim().length > 10)) throw new Error("TAXVAT_CODE");
 
     tx = new sql.Transaction(pool);
     await tx.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
@@ -271,12 +299,51 @@ export async function POST(request: NextRequest) {
     const nextTxnNo = currentTxnNo + 1;
     const billNo = `${prefix}${String(nextTxnNo).padStart(6, "0")}`;
     if (billNo.length > 15) throw new Error("COUNTER");
+    if (billTaxVatRules.length && billNo.length > 10) throw new Error("TAXVAT_BILLNO");
     const duplicate = await tx.request()
       .input("loc", sql.Char(10), locCode)
       .input("bill", sql.Char(15), billNo)
       .query(`SELECT COUNT_BIG(*) AS Total FROM dbo.Tbl_BillHeader WITH (UPDLOCK, HOLDLOCK)
         WHERE LTRIM(RTRIM(LocCode)) = LTRIM(RTRIM(@loc)) AND LTRIM(RTRIM(BillNo)) = LTRIM(RTRIM(@bill));`);
     if (Number(duplicate.recordset[0]?.Total ?? 0) > 0) throw new Error("DUPLICATE_BILL");
+
+    let systemSerialNo = 0;
+    let slipRefNo = 0;
+    if (traceSourceGroups.length) {
+      const traceConditions = traceSourceGroups.map((_, index) => `(ISNULL(LTRIM(RTRIM(TableNo)),'')=@traceTable${index}
+        AND TxnDate>=CONVERT(datetime,@traceDay${index},120)
+        AND TxnDate<DATEADD(day,1,CONVERT(datetime,@traceDay${index},120))
+        AND TxnDate<=CONVERT(datetime,@traceCutoff${index},121))`);
+      const traceRequest = tx.request().input("traceLoc", sql.Char(10), locCode);
+      traceSourceGroups.forEach((source, index) => {
+        traceRequest.input(`traceTable${index}`, sql.VarChar(10), source.tableNo)
+          .input(`traceDay${index}`, sql.VarChar(10), source.orderDay)
+          .input(`traceCutoff${index}`, sql.VarChar(23), source.cutoff);
+      });
+      const traceRows = await traceRequest.query(`SELECT TRACENO AS TraceNo, SlipPrintRef
+        FROM dbo.Tbl_HoldUps WITH (UPDLOCK, HOLDLOCK)
+        WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@traceLoc)) AND ISNULL(CANCEL,0)=0
+          AND (${traceConditions.join(" OR ")});`);
+      if (!traceRows.recordset.length) throw new Error("HOLDUPS_CHANGED");
+      const existingTraceNos = [...new Set(traceRows.recordset.map((row) => Number(row.TraceNo)).filter((value) => Number.isSafeInteger(value) && value > 0))];
+      if (existingTraceNos.length === 1 && traceRows.recordset.every((row) => Number(row.TraceNo) === existingTraceNos[0])) {
+        systemSerialNo = existingTraceNos[0];
+      } else {
+        systemSerialNo = await allocatePosSystemSerial(tx, locCode);
+        const updateTrace = tx.request().input("traceLoc", sql.Char(10), locCode).input("systemSerial", sql.Float, systemSerialNo);
+        traceSourceGroups.forEach((source, index) => {
+          updateTrace.input(`traceTable${index}`, sql.VarChar(10), source.tableNo)
+            .input(`traceDay${index}`, sql.VarChar(10), source.orderDay)
+            .input(`traceCutoff${index}`, sql.VarChar(23), source.cutoff);
+        });
+        await updateTrace.query(`UPDATE dbo.Tbl_HoldUps SET TRACENO=@systemSerial
+          WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@traceLoc)) AND ISNULL(CANCEL,0)=0
+            AND (${traceConditions.join(" OR ")});`);
+      }
+      slipRefNo = traceRows.recordset.reduce((max, row) => Math.max(max, number(row.SlipPrintRef ?? 0) || 0), 0);
+    } else {
+      systemSerialNo = await allocatePosSystemSerial(tx, locCode);
+    }
 
     const header = tx.request()
       .input("LocCode", sql.Char(10), locCode)
@@ -297,7 +364,7 @@ export async function POST(request: NextRequest) {
       .input("StewID", sql.Char(10), stewardId)
       .input("NOPax", sql.Float, localPax + foreignPax)
       .input("TableNo", sql.Char(10), tableNo)
-      .input("RefNo", sql.Float, 0)
+      .input("RefNo", sql.Float, slipRefNo)
       .input("BillType", sql.Char(2), billType)
       .input("OrderMode", sql.Char(2), mode)
       .input("CusID", sql.Char(10), customerId)
@@ -305,7 +372,7 @@ export async function POST(request: NextRequest) {
       .input("Rmks", sql.VarChar(200), remarks)
       .input("OtherVAT", sql.Float, otherVat)
       .input("TRACENO", sql.Float, 0)
-      .input("SysSerialNo", sql.Float, 0)
+      .input("SysSerialNo", sql.Float, systemSerialNo)
       .input("MemberID", sql.Char(10), " ")
       .input("VatCusID", sql.VarChar(50), " ")
       .input("VatCusName", sql.VarChar(500), " ")
@@ -361,6 +428,7 @@ export async function POST(request: NextRequest) {
       await tx.request()
         .input("LocCode", sql.Char(10), locCode)
         .input("BillNo", sql.Char(15), billNo)
+        .input("RefNo", sql.Float, slipRefNo)
         .input("SubItmId", sql.Char(10), line.itemCode)
         .input("Qty", sql.Float, line.qty)
         .input("SalesPrice", sql.Float, line.unitPrice)
@@ -369,6 +437,9 @@ export async function POST(request: NextRequest) {
         .input("KOTBOTNO", sql.VarChar(50), " ")
         .input("Taxrate", sql.Float, taxRate)
         .input("TaxAmt", sql.Float, taxAmount)
+        .input("LineItemDisPer", sql.Float, line.lineItemDiscountPercentage)
+        .input("LineItemDisAmt", sql.Float, line.lineItemDiscountAmount)
+        .input("DiscountRmk", sql.VarChar(50), line.discountRemarks)
         .input("DAYENDUSED", sql.Bit, 0)
         .input("ComboProNo", sql.Char(10), line.setMenu ? line.itemCode : " ")
         .input("PROMOCODE", sql.Char(10), " ")
@@ -376,13 +447,13 @@ export async function POST(request: NextRequest) {
         .input("Uploaded", sql.Bit, 0)
         .input("OpenItemName", sql.VarChar(300), line.openItemName || " ")
         .query(`INSERT INTO dbo.Tbl_BillDetails (
-          LocCode, BillNo, SubItmId, Qty, SalesPrice, TotalItmPrice, CostPrice,
-          KOTBOTNO, Taxrate, TaxAmt, DAYENDUSED, ComboProNo, PROMOCODE,
-          SalesDept, Uploaded, OpenItemName
+          LocCode, BillNo, RefNo, SubItmId, Qty, SalesPrice, TotalItmPrice, CostPrice,
+          KOTBOTNO, Taxrate, TaxAmt, LineItemDisPer, LineItemDisAmt, DiscountRmk,
+          DAYENDUSED, ComboProNo, PROMOCODE, SalesDept, Uploaded, OpenItemName
         ) VALUES (
-          @LocCode, @BillNo, @SubItmId, @Qty, @SalesPrice, @TotalItmPrice, @CostPrice,
-          @KOTBOTNO, @Taxrate, @TaxAmt, @DAYENDUSED, @ComboProNo, @PROMOCODE,
-          @SalesDept, @Uploaded, @OpenItemName
+          @LocCode, @BillNo, @RefNo, @SubItmId, @Qty, @SalesPrice, @TotalItmPrice, @CostPrice,
+          @KOTBOTNO, @Taxrate, @TaxAmt, @LineItemDisPer, @LineItemDisAmt, @DiscountRmk,
+          @DAYENDUSED, @ComboProNo, @PROMOCODE, @SalesDept, @Uploaded, @OpenItemName
         );`);
     }
 
@@ -399,6 +470,23 @@ export async function POST(request: NextRequest) {
         .input("Uploaded", sql.Bit, 0)
         .query(`INSERT INTO dbo.Tbl_BillPayTxn (LocCode, BillNo, PayCode, TenderedAmt, ActAmt, Rmks, PromoCCID, Uploaded)
           VALUES (@LocCode, @BillNo, @PayCode, @TenderedAmt, @ActAmt, @Rmks, @PromoCCID, @Uploaded);`);
+    }
+
+    for (const rule of billTaxVatRules) {
+      const ruleAmount = money(calculation.dynamicBreakdown?.find((entry) => entry.code.trim().toUpperCase() === rule.code.trim().toUpperCase())?.amount ?? 0);
+      if (ruleAmount <= 0) continue;
+      const insertedTaxVat = await tx.request()
+        .input("LocCode", sql.Char(10), locCode)
+        .input("BillNo", sql.Char(15), billNo)
+        .input("TaxVatCode", sql.Char(10), rule.code.trim())
+        .input("TaxVatRate", sql.Float, rule.amount)
+        .input("TaxVatAmount", sql.Float, ruleAmount)
+        .query(`INSERT INTO dbo.Tbl_BillPayTaxVat (LocCode, BillNo, TaxVatCode, TaxVatRate, TaxVatAmount, TxnDate)
+          SELECT @LocCode, @BillNo, @TaxVatCode, @TaxVatRate, @TaxVatAmount, h.Txndate
+          FROM dbo.Tbl_BillHeader h
+          WHERE LTRIM(RTRIM(h.LocCode))=LTRIM(RTRIM(@LocCode))
+            AND LTRIM(RTRIM(h.BillNo))=LTRIM(RTRIM(@BillNo));`);
+      if (insertedTaxVat.rowsAffected[0] !== 1) throw new Error("TAXVAT_INSERT");
     }
 
     for (const source of sourceGroups) {
@@ -431,6 +519,8 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (tx) await tx.rollback().catch(() => undefined);
     if (error instanceof Error && error.message === "TAX_SETTINGS") return NextResponse.json({ ok: false, error: "Tax definitions or the Net Total formula are missing for this location." }, { status: 503 });
+    if (error instanceof Error && error.message === "TAXVAT_CODE") return NextResponse.json({ ok: false, error: "A configured tax/charge code exceeds the 10-character Tbl_BillPayTaxVat limit." }, { status: 409 });
+    if (error instanceof Error && error.message === "TAXVAT_BILLNO") return NextResponse.json({ ok: false, error: "This BillNo exceeds the 10-character Tbl_BillPayTaxVat limit. Increase that table column length before settling." }, { status: 409 });
     if (error instanceof Error && error.message === "COUNTER") return NextResponse.json({ ok: false, error: "The INV number setup is missing, disabled or invalid for this location." }, { status: 409 });
     if (error instanceof Error && error.message === "DUPLICATE_BILL") return NextResponse.json({ ok: false, error: "The next BillNo already exists. Nothing was saved; check the INV counter." }, { status: 409 });
     if (error instanceof Error && error.message === "HOLDUPS_CHANGED") return NextResponse.json({ ok: false, error: "The HoldUps order changed or was already settled. Refresh Orders; no bill was saved." }, { status: 409 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { getPosTableConfigurationDataAction, type PosTableConfigurationRecord } from "@/app/actions/posTableConfiguration";
@@ -120,6 +120,8 @@ type PosOrder = {
   id: string;
   splitGroupId?: string;
   holdUpsSources?: HoldUpsSourceGroup[];
+  traceNo?: number;
+  slipRefNo?: number;
   reference: string;
   serviceType: ServiceType;
   time: string;
@@ -408,6 +410,8 @@ type HoldUpsOrderDto = {
   total: number;
   items: number;
   sourceGroups: HoldUpsSourceGroup[];
+  traceNo: number;
+  slipRefNo: number;
   lines: HoldUpsOrderLineDto[];
 };
 
@@ -459,6 +463,8 @@ async function fetchHoldUpsOrders(): Promise<PosOrder[] | null> {
         status: "Preparing",
         tableContext: dto.tableContext,
         holdUpsSources: Array.isArray(dto.sourceGroups) ? dto.sourceGroups : [],
+        traceNo: Number(dto.traceNo) || 0,
+        slipRefNo: Number(dto.slipRefNo) || 0,
         localPax: dto.localPax,
         foreignPax: dto.foreignPax,
         paxNames: dto.paxAssignments,
@@ -903,6 +909,8 @@ export default function PosWorkspace() {
   const [splitBillError, setSplitBillError] = useState("");
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
   const [settlementSubmitting, setSettlementSubmitting] = useState(false);
+  const [customerSlipPrinting, setCustomerSlipPrinting] = useState(false);
+  const [customerSlipRefNo, setCustomerSlipRefNo] = useState<number | null>(null);
   const [settlementSuccess, setSettlementSuccess] = useState<SettlementSuccess | null>(null);
   const settlementSuccessTimer = useRef<number | null>(null);
   useEffect(() => () => {
@@ -1444,9 +1452,9 @@ export default function PosWorkspace() {
   const orderSearchTerm = ordersSearch.trim().toLocaleLowerCase();
   const visibleOrders = useMemo(() => orders.filter((order) => {
     if (order.serviceType !== orderServiceFilter) return false;
-    const searchable = `${order.reference} ${order.serviceType} ${order.steward.name} ${order.steward.id} ${order.status} ${order.lines.map(cartLineName).join(" ")}`;
+    const searchable = `${order.reference} ${order.serviceType} ${order.steward.name} ${order.steward.id} ${order.status} ${order.slipRefNo ? "customer slip printed" : "customer slip not printed"} ${order.lines.map(cartLineName).join(" ")}`;
     return searchable.toLocaleLowerCase().includes(orderSearchTerm);
-  }), [orders, orderServiceFilter, orderSearchTerm]);
+  }).sort((a, b) => Number(Boolean(b.slipRefNo)) - Number(Boolean(a.slipRefNo))), [orders, orderServiceFilter, orderSearchTerm]);
   const orderCounts = useMemo<Record<ServiceType, number>>(() => ({
     "Take Away": orders.filter((order) => order.serviceType === "Take Away").length,
     Dining: orders.filter((order) => order.serviceType === "Dining").length,
@@ -3547,6 +3555,7 @@ export default function PosWorkspace() {
 
   const openPaymentForOrder = (order: PosOrder) => {
     if (settledOrderIds.has(order.id)) return;
+    setCustomerSlipRefNo(null);
     setPaymentItemsModalOpen(false);
     setPaymentBreakdownExpanded(false);
     // Presentation only: open the selected order in the full-screen settlement workspace.
@@ -3785,6 +3794,7 @@ export default function PosWorkspace() {
             deliveryId: "",
           },
           sourceGroups: sourceGroupsToClose,
+          traceSourceGroups: order.holdUpsSources ?? [],
           billType: selectedPaymentBillType,
           deliveryCharge: selectedPaymentDeliveryCharge,
           expectedNetTotal: selectedPaymentNet,
@@ -3795,6 +3805,8 @@ export default function PosWorkspace() {
             unitPrice: paymentLineDiscounts[index]?.unitPrice ?? line.unitPrice,
             costPrice: line.product.cost ?? 0,
             discount: paymentCalculationLines[index]?.discount ?? 0,
+            lineItemDiscountPercentage: paymentLineDiscounts[index]?.percentage ?? 0,
+            discountRemarks: paymentItemDiscountOverrides[order.id]?.[line.id]?.remark ?? "",
             openItem: line.openItm === "Y",
             openItemName: line.openItemDes ?? "",
             setMenu: Boolean(line.isSetMenu),
@@ -3832,9 +3844,52 @@ export default function PosWorkspace() {
     }
   };
 
-  const printCustomerSlip = () => {
-    if (!selectedPaymentOrder) return;
-    window.print();
+  const printCustomerSlip = async () => {
+    if (!selectedPaymentOrder || customerSlipPrinting) return;
+    const order = selectedPaymentOrder;
+    const sourceGroups = order.holdUpsSources ?? [];
+    if (!sourceGroups.length) {
+      notify("This order has no saved POS reference. Refresh Orders and retry.");
+      return;
+    }
+    setCustomerSlipPrinting(true);
+    try {
+      const response = await fetch("/api/pos/slip-print", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order: {
+            serviceType: order.serviceType,
+            tableNo: order.serviceType === "Dining" ? order.tableContext.split(" · ")[0] || order.reference : order.reference,
+            stewardId: order.steward.id,
+          },
+          sourceGroups,
+          billType: selectedPaymentBillType,
+          deliveryCharge: selectedPaymentDeliveryCharge,
+          expectedNetTotal: selectedPaymentNet,
+          lines: order.lines.map((line, index) => ({
+            itemCode: line.product.id,
+            itemName: cartLineName(line),
+            qty: line.qty,
+            unitPrice: paymentLineDiscounts[index]?.unitPrice ?? line.unitPrice,
+            costPrice: line.product.cost ?? 0,
+            discount: paymentCalculationLines[index]?.discount ?? 0,
+            exclSerChg: paymentLineDiscounts[index]?.exclSerChg ?? false,
+          })),
+        }),
+      });
+      const payload = await response.json().catch(() => null) as { ok?: boolean; refNo?: number; traceNo?: number; error?: string } | null;
+      if (!response.ok || !payload?.ok || !payload.refNo || !payload.traceNo) throw new Error(payload?.error || "Unable to save the customer slip.");
+      setCustomerSlipRefNo(payload.refNo);
+      setOrders((current) => current.map((candidate) => candidate.id === order.id
+        ? { ...candidate, traceNo: payload.traceNo, slipRefNo: payload.refNo }
+        : candidate));
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.print()));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Customer slip could not be saved.");
+    } finally {
+      setCustomerSlipPrinting(false);
+    }
   };
 
   const cancelSelectedPayment = () => {
@@ -4749,7 +4804,7 @@ export default function PosWorkspace() {
               />
             </label>
             <div className="pos-order-grid" aria-live="polite">
-              {visibleOrders.map((order) => {
+              {visibleOrders.map((order, index) => {
                 const isSettled = settledOrderIds.has(order.id);
                 const isSelectedForPayment = paymentOrderId === order.id;
                 const orderIdentifier = order.serviceType === "Dining"
@@ -4757,7 +4812,14 @@ export default function PosWorkspace() {
                   : order.reference;
                 const setMenuPlateCount = order.lines.reduce((sum, line) => sum + (line.isSetMenu ? line.qty : 0), 0);
                 return (
-                  <article className={`pos-order-card ${isSelectedForPayment ? "is-payment-selected" : ""}`} data-service={order.serviceType} key={order.id}>
+                  <Fragment key={order.id}>
+                  {(index === 0 || Boolean(visibleOrders[index - 1]?.slipRefNo) !== Boolean(order.slipRefNo)) && (
+                    <div className={`pos-order-list-divider ${order.slipRefNo ? "is-printed" : "is-not-printed"}`}>
+                      <span>{order.slipRefNo ? "Customer Slip Printed" : "Customer Slip Not Printed"}</span>
+                      <small>{order.slipRefNo ? "Printed orders · first" : "Other open orders"}</small>
+                    </div>
+                  )}
+                  <article className={`pos-order-card ${order.slipRefNo ? "is-customer-slip-printed" : ""} ${isSelectedForPayment ? "is-payment-selected" : ""}`} data-service={order.serviceType}>
                     <div className="pos-order-card-main">
                       <div className="pos-order-card-top">
                         <div className="pos-order-reference-text">
@@ -4769,6 +4831,7 @@ export default function PosWorkspace() {
                       <div className="pos-order-card-context">
                         <span>{order.serviceType}</span><small>{order.time}</small>
                       </div>
+                      {order.slipRefNo ? <span className="pos-order-slip-printed-badge">✓ Customer Slip Printed · RF {order.slipRefNo}</span> : null}
                       {setMenuPlateCount > 0 && (
                         <span className="pos-order-set-menu-badge"><span aria-hidden="true">▦</span>Set Menu · {setMenuPlateCount} plate{setMenuPlateCount === 1 ? "" : "s"}</span>
                       )}
@@ -4781,6 +4844,7 @@ export default function PosWorkspace() {
                       </span>
                     </div>
                   </article>
+                  </Fragment>
                 );
               })}
               {visibleOrders.length === 0 && (
@@ -4846,21 +4910,16 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Select a mode and enter the amount to pay</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
-                      <div className="pos-payment-totals-strip" aria-label="Payment totals">
-                        <div className="pos-payment-total-box is-net"><small>Net total</small><strong>{selectedPaymentBillType === "Complimentary" ? money(0) : paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</strong></div>
-                        <div className="pos-payment-total-box"><small>Paid amount</small><strong>{money(selectedPaymentPaid)}</strong></div>
-                        <div className={`pos-payment-total-box ${selectedPaymentChange > 0 ? "is-change" : "is-balance"}`}><small>{selectedPaymentChange > 0 ? "Change due" : "Balance due"}</small><strong>{paymentCalculationReady ? money(selectedPaymentChange > 0 ? selectedPaymentChange : selectedPaymentBalance) : "—"}</strong></div>
-                      </div>
-                      <div className="pos-payment-available" aria-label="Available payment modes">
-                        <div className="pos-payment-available-heading"><strong>Available payment modes</strong><small>{availablePaymentModes.length} available · scroll sideways</small></div>
-                        {availablePaymentModes.length > 0 ? (
-                          <div className="pos-payment-mode-strip" role="group" aria-label="Choose a payment mode to add">
-                            {availablePaymentModes.map((mode) => <button type="button" key={mode.code} onClick={() => addPaymentModeRow(mode)} title={`Add ${mode.label} and enter its amount`}><span aria-hidden="true">＋</span>{mode.label}</button>)}
-                          </div>
-                        ) : (
-                          <p className="pos-payment-no-modes">{paymentModesStatus === "loading" ? "Loading available modes…" : paymentModesStatus === "unavailable" ? "Payment modes could not be loaded." : "All available payment modes are already listed."}</p>
-                        )}
+                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Tap a method to pay the balance</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className={`pos-payment-balance-hero ${selectedPaymentChange > 0 ? "is-change" : paymentCalculationReady && selectedPaymentBalance <= 0 ? "is-paid" : ""}`} aria-label="Payment balance" aria-live="polite">
+                        <div className="pos-payment-balance-main">
+                          <span>{!paymentCalculationReady ? "Calculating total" : selectedPaymentChange > 0 ? "Change due" : selectedPaymentBalance > 0 ? "Balance due" : "Fully paid"}</span>
+                          <strong>{paymentCalculationReady ? money(selectedPaymentChange > 0 ? selectedPaymentChange : selectedPaymentBalance) : "—"}</strong>
+                        </div>
+                        <div className="pos-payment-balance-side">
+                          <div><span>Net total</span><b>{selectedPaymentBillType === "Complimentary" ? money(0) : paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</b></div>
+                          <div><span>Paid</span><b>{money(selectedPaymentPaid)}</b></div>
+                        </div>
                       </div>
                       <div className="pos-payment-tender-label"><span>Active tenders</span><small>{selectedPaymentModes.length} payment method{selectedPaymentModes.length === 1 ? "" : "s"}</small></div>
                       <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span><span aria-label="Remove payment row">×</span></div>
@@ -4877,6 +4936,16 @@ export default function PosWorkspace() {
                             </div>
                           );
                         })}
+                      </div>
+                      <div className="pos-payment-available" aria-label="Available payment modes">
+                        <div className="pos-payment-available-heading"><strong>Other payment modes</strong><small>{availablePaymentModes.length} available</small></div>
+                        {availablePaymentModes.length > 0 ? (
+                          <div className="pos-payment-mode-strip" role="group" aria-label="Choose a payment mode to add">
+                            {availablePaymentModes.map((mode) => <button type="button" key={mode.code} onClick={() => addPaymentModeRow(mode)} title={`Add ${mode.label} and enter its amount`}><span aria-hidden="true">＋</span>{mode.label}</button>)}
+                          </div>
+                        ) : (
+                          <p className="pos-payment-no-modes">{paymentModesStatus === "loading" ? "Loading available modes…" : paymentModesStatus === "unavailable" ? "Payment modes could not be loaded." : "All available payment modes are already listed."}</p>
+                        )}
                       </div>
                       <div className="pos-payment-entry-actions">
                         <button type="button" onClick={clearPaymentAmounts} disabled={!selectedPaymentMethodIds.length}>Clear</button>
@@ -4958,7 +5027,7 @@ export default function PosWorkspace() {
                 <div className="pos-payment-actions">
                   <span className="pos-payment-settlement-status">{selectedPaymentOrder.serviceType === "Dining" ? `Table ${selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference}` : `Order ${selectedPaymentOrder.reference}`} · {paymentCalculationReady ? "Ready for settlement" : "Calculating total…"}</span>
                   <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady || settlementSubmitting} title={!paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">{settlementSubmitting ? "…" : "✓"}</span><span>{settlementSubmitting ? "Saving…" : "Settlement"}</span></button>
-                  <button className="is-slip" type="button" onClick={printCustomerSlip} disabled={!paymentCalculationReady}><span aria-hidden="true">▤</span><span>Cus. Slip</span></button>
+                  <button className="is-slip" type="button" onClick={() => void printCustomerSlip()} disabled={!paymentCalculationReady || customerSlipPrinting}><span aria-hidden="true">▤</span><span>{customerSlipPrinting ? "Saving slip…" : "Cus. Slip"}</span></button>
                   <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
                 </div>
               </>
@@ -5226,7 +5295,7 @@ export default function PosWorkspace() {
       )}
 
       {selectedPaymentOrder && <div className="pos-customer-slip" aria-hidden="true">
-        <header><span>MILA MIRISSA</span><strong>Customer Slip</strong><small>{selectedPaymentOrder.reference} · {selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time}</small></header>
+        <header><span>MILA MIRISSA</span><strong>Customer Slip</strong><small>Ref No: {customerSlipRefNo ?? selectedPaymentOrder.slipRefNo ?? "—"}</small><small>{selectedPaymentOrder.reference} · {selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time}</small></header>
         <table><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{selectedPaymentOrder.lines.map((line) => { const paymentLine = paymentLineDiscounts.find((entry) => entry.lineId === line.id); return <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(paymentLine?.gross ?? cartLineAmount(line))}</td></tr>; })}</tbody></table>
         <div className="pos-slip-total"><span>Gross</span><b>{money(selectedPaymentGross)}</b></div>
         <div className="pos-slip-total"><span>Discount</span><b>{money(selectedPaymentDiscount)}</b></div>

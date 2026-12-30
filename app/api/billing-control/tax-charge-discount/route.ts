@@ -13,7 +13,7 @@ type UiMode = typeof MODE_CODES[number];
 const MODE_COLUMN: Record<UiMode, "ApplyDI" | "ApplyTA" | "ApplyDL" | "ApplyPU"> = { DI: "ApplyDI", TA: "ApplyTA", DL: "ApplyDL", PU: "ApplyPU" };
 type RuleInput = { id?: unknown; name?: unknown; code?: unknown; kind?: unknown; rateType?: unknown; rate?: unknown; enabled?: unknown; modes?: unknown; formula?: unknown[]; order?: unknown; itemWiseCalculation?: unknown };
 type DbDefinitionRow = { TaxVatCode: string; TaxVatName: string; RuleType: string; RateType: string; Amount: number; Formula: string; IsItemWise: unknown; ApplyDI: unknown; ApplyTA: unknown; ApplyDL: unknown; ApplyPU: unknown; CalcOrder: number; DisplayOrder: number; IsEnabled: unknown };
-type SaveRule = { sourceCode: string | null; code: string; name: string; ruleType: "TAX" | "CHARGE"; rateType: "PERCENT" | "FIXED" | "INPUT"; amount: number; formula: string; isItemWise: boolean; applyDI: boolean; applyTA: boolean; applyDL: boolean; applyPU: boolean; order: number; enabled: boolean };
+type SaveRule = { sourceCode: string | null; code: string; name: string; ruleType: "TAX" | "CHARGE"; rateType: "PERCENT" | "FIXED"; amount: number; formula: string; isItemWise: boolean; applyDI: boolean; applyTA: boolean; applyDL: boolean; applyPU: boolean; order: number; enabled: boolean };
 type SaveData = { rules: SaveRule[]; hasNetTotal: boolean; netTotalCode: string; netTotalName: string; netFormula: string };
 
 const RETIRED_CODES = new Set(["SV", "LID", "BWD", "CUD"]);
@@ -88,7 +88,7 @@ function mapRows(rows: DbDefinitionRow[]) {
     .map((row) => ({
       id: row.TaxVatCode, name: row.TaxVatName, code: row.TaxVatCode,
       kind: row.RuleType === "TAX" ? "Tax" : "Charge",
-      rateType: row.RateType === "PERCENT" ? "Percentage" : row.RateType === "INPUT" ? "Input" : "Fixed amount",
+      rateType: row.RateType === "PERCENT" ? "Percentage" : "Amount",
       // Legacy rows pair a fractional Amount with RATE / 100; new rows keep entered percentage units.
       rate: String(String(row.RateType ?? "").trim().toUpperCase() === "PERCENT" && hasRatePerHundred(String(row.Formula ?? "")) ? Number(row.Amount) * 100 : row.Amount), enabled: flag(row.IsEnabled),
       modes: MODE_CODES.filter((mode) => flag(row[MODE_COLUMN[mode]])) as UiMode[],
@@ -182,7 +182,7 @@ function buildSaveData(body: Record<string, unknown>): SaveData {
     const kind = String(input.kind ?? "").toUpperCase();
     if (kind !== "TAX" && kind !== "CHARGE") throw new Error(`Select Tax or Charge for ${code}.`);
     const rateTypeText = String(input.rateType ?? "").toLowerCase();
-    const rateType = rateTypeText === "percentage" ? "PERCENT" : rateTypeText === "input" ? "INPUT" : rateTypeText === "fixed amount" ? "FIXED" : null;
+    const rateType = rateTypeText === "percentage" ? "PERCENT" : ["amount", "fixed amount"].includes(rateTypeText) ? "FIXED" : null;
     if (!rateType) throw new Error(`Select a valid rate type for ${code}.`);
     const amount = input.rate == null || input.rate === "" ? 0 : num(input.rate);
     if (amount < 0 || amount > 1000000000) throw new Error(`Invalid amount for ${code}.`);

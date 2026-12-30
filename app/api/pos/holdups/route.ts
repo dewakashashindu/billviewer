@@ -432,6 +432,36 @@ export async function POST(req: NextRequest) {
     const tx = await pool.transaction();
     await tx.begin();
     try {
+      // A newly sent KOT/BOT changes the customer-facing slip. Invalidate any
+      // saved slip for this open table/order before the new lines are inserted.
+      const priorSlipRows = await tx.request()
+        .input("loc", sql.VarChar(10), locCode)
+        .input("tableNo", sql.VarChar(10), tableNo)
+        .input("savedAt", sql.DateTime, now)
+        .query(`SELECT DISTINCT TRACENO AS TraceNo
+          FROM dbo.Tbl_HoldUps WITH (UPDLOCK, HOLDLOCK)
+          WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc))
+            AND LTRIM(RTRIM(TableNo))=LTRIM(RTRIM(@tableNo))
+            AND ISNULL(CANCEL,0)=0
+            AND TxnDate>=CONVERT(date,@savedAt)
+            AND TxnDate<DATEADD(day,1,CONVERT(date,@savedAt))
+            AND ISNULL(SlipPrintRef,0)<>0;`);
+      const oldTraceNos = [...new Set(priorSlipRows.recordset.map((entry) => Math.max(0, num(entry.TraceNo, 0))).filter((value) => value > 0))];
+      for (const oldTraceNo of oldTraceNos) {
+        await tx.request().input("loc", sql.VarChar(10), locCode).input("trace", sql.Float, oldTraceNo)
+          .query(`DELETE FROM dbo.Tbl_SlipPrintDetails WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc)) AND TraceNo=@trace;
+                  DELETE FROM dbo.Tbl_SlipPrintHeder WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc)) AND TraceNo=@trace;
+                  UPDATE dbo.Tbl_HoldUps SET TRACENO=0, SlipPrintRef=0, SlipPrintVal=0
+                  WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc)) AND TRACENO=@trace;`);
+      }
+      await tx.request().input("loc", sql.VarChar(10), locCode).input("tableNo", sql.VarChar(10), tableNo).input("savedAt", sql.DateTime, now)
+        .query(`UPDATE dbo.Tbl_HoldUps SET TRACENO=0, SlipPrintRef=0, SlipPrintVal=0
+          WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc))
+            AND LTRIM(RTRIM(TableNo))=LTRIM(RTRIM(@tableNo))
+            AND ISNULL(CANCEL,0)=0
+            AND TxnDate>=CONVERT(date,@savedAt)
+            AND TxnDate<DATEADD(day,1,CONVERT(date,@savedAt));`);
+
       for (const row of rows) {
         const info = menuInfo.get(row.itemCode.toUpperCase());
         const itmCost = info ? info.cost : row.itmCost;
@@ -527,6 +557,8 @@ type HoldUpsOrderDto = {
   localPax: number;
   foreignPax: number;
   sourceGroups: Array<{ tableNo: string; orderDay: string; cutoff: string }>;
+  traceNo: number;
+  slipRefNo: number;
   paxAssignments: Record<string, string>;
   paxColors: Record<string, number>;
   paxImages: Record<string, string>;
@@ -597,6 +629,8 @@ export async function GET(req: NextRequest) {
            h.TxnDate AS TxnDate,
            CONVERT(varchar(23), h.TxnDate, 121) AS TxnDateText,
            h.TxnTime AS TxnTime,
+           h.TRACENO AS TraceNo,
+           h.SlipPrintRef AS SlipPrintRef,
            u.UserName AS StewardName
          FROM dbo.Tbl_HoldUps h WITH (NOLOCK)
          LEFT JOIN dbo.Tbl_UserDetails u WITH (NOLOCK)
@@ -639,6 +673,8 @@ export async function GET(req: NextRequest) {
           localPax: serviceType === "Dining" ? Math.max(0, nopax - foriPax) : 0,
           foreignPax: serviceType === "Dining" ? foriPax : 0,
           sourceGroups: [{ tableNo, orderDay: dayKey, cutoff: txDateText }],
+          traceNo: Math.max(0, num(row.TraceNo, 0)),
+          slipRefNo: Math.max(0, num(row.SlipPrintRef, 0)),
           paxAssignments: parsePaxObject(row.PaxAssignments, isString),
           paxColors: parsePaxObject(row.PaxColors, isHue),
           paxImages: parsePaxObject(row.PaxImages, isString),
@@ -650,6 +686,10 @@ export async function GET(req: NextRequest) {
       } else {
         const sourceGroup = group.sourceGroups[0];
         if (sourceGroup && txDateText > sourceGroup.cutoff) sourceGroup.cutoff = txDateText;
+        const rowTraceNo = Math.max(0, num(row.TraceNo, 0));
+        const rowSlipRef = Math.max(0, num(row.SlipPrintRef, 0));
+        if (!group.traceNo && rowTraceNo) group.traceNo = rowTraceNo;
+        if (rowSlipRef > group.slipRefNo) group.slipRefNo = rowSlipRef;
       }
 
       const rawFlag = str(row.KOTBOT, 2).trim().toUpperCase();
