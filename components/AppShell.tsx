@@ -17,6 +17,26 @@ declare global { interface Window { __inventoryCanLeave?: (message?: string) => 
 
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
+function requestPointOfSaleBrowserFullscreen() {
+  if (typeof document === "undefined") return false;
+  if (document.fullscreenElement || !document.documentElement.requestFullscreen) return false;
+  try {
+    const request = document.documentElement.requestFullscreen();
+    request.catch(() => {
+      // Continue with the POS route even if the browser blocks fullscreen.
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function exitPointOfSaleBrowserFullscreen() {
+  if (typeof document === "undefined" || !document.fullscreenElement || !document.exitFullscreen) return;
+  const request = document.exitFullscreen();
+  request.catch(() => {});
+}
+
 /* ── Icons ── */
 function IGrid() {
   return (
@@ -1062,8 +1082,14 @@ export default function AppShell({
                 title={item.label}
                 className={`sh-group-btn icon-mode ${activeItem ? "active" : ""}`}
                 onClick={async () => {
-                  if (isDirect && item.path) { if (window.__inventoryCanLeave && !(await window.__inventoryCanLeave("Leave page without saving?"))) return; router.push(item.path); }
-                  else {
+                  if (isDirect && item.path) {
+                    const requestedFullscreen = item.path === "/pos" && requestPointOfSaleBrowserFullscreen();
+                    if (window.__inventoryCanLeave && !(await window.__inventoryCanLeave("Leave page without saving?"))) {
+                      if (requestedFullscreen) exitPointOfSaleBrowserFullscreen();
+                      return;
+                    }
+                    router.push(item.path);
+                  } else {
                     setOpen(true);
                     setExpanded((p) => ({ ...p, [item.key]: true }));
                   }
@@ -1082,7 +1108,11 @@ export default function AppShell({
                 onClick={async () => {
                   if (isDirect && item.path) {
                     setMobOpen(false);
-                    if (window.__inventoryCanLeave && !(await window.__inventoryCanLeave("Leave page without saving?"))) return;
+                    const requestedFullscreen = item.path === "/pos" && requestPointOfSaleBrowserFullscreen();
+                    if (window.__inventoryCanLeave && !(await window.__inventoryCanLeave("Leave page without saving?"))) {
+                      if (requestedFullscreen) exitPointOfSaleBrowserFullscreen();
+                      return;
+                    }
                     router.push(item.path);
                   } else {
                     toggle(item.key);
