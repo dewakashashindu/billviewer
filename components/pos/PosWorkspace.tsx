@@ -4864,7 +4864,7 @@ export default function PosWorkspace() {
                   <div className="pos-payment-heading-copy">
                     <span className="pos-orders-eyebrow">SETTLEMENT · {selectedPaymentOrder.serviceType.toLocaleUpperCase()}</span>
                     <h2>Payment Details</h2>
-                    <p>{selectedPaymentOrder.time} · {selectedPaymentOrder.items} items</p>
+                    <p>{selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time} · {selectedPaymentOrder.items} {selectedPaymentOrder.items === 1 ? "item" : "items"}</p>
                   </div>
                   <div className="pos-payment-head-actions">
                     <button
@@ -4893,14 +4893,14 @@ export default function PosWorkspace() {
                 </header>
                 <div className="pos-payment-scroll">
                   <section className="pos-payment-item-card" aria-label="Item details for selected order">
-                    <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><div className="pos-payment-item-heading-actions"><b>{selectedPaymentOrder.items} items</b><button type="button" className="pos-payment-items-open" onClick={() => setPaymentItemsModalOpen(true)} aria-haspopup="dialog" aria-label="Open all item details in a popup" title="View all item details">▢ <span>View all</span></button></div></div>
+                    <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><div className="pos-payment-item-heading-actions"><b>{selectedPaymentOrder.items} items</b><button type="button" className="pos-payment-items-open" onClick={() => setPaymentItemsModalOpen(true)} aria-haspopup="dialog" aria-label="Open all item details in a popup" title="View all item details"><span>View all</span></button></div></div>
                     <div className="pos-payment-item-table-wrap">
                       <table className="pos-payment-item-table">
                         <thead><tr><th>ItemCode</th><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th><th>Item discount</th></tr></thead>
                         <tbody>
                           {selectedPaymentOrder.lines.map((line) => {
                             const itemDiscount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
-                            return <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">{itemDiscount.percentage}% <span>Edit</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
+                            return <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">Discount {itemDiscount.percentage}% <span aria-hidden="true">✎</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
                           })}
                         </tbody>
                         <tfoot><tr><td colSpan={5}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={5}>Item discount total</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
@@ -4910,7 +4910,7 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Tap a method to pay the balance</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Select a method, then enter the amount</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
                       <div className={`pos-payment-balance-hero ${selectedPaymentChange > 0 ? "is-change" : paymentCalculationReady && selectedPaymentBalance <= 0 ? "is-paid" : ""}`} aria-label="Payment balance" aria-live="polite">
                         <div className="pos-payment-balance-main">
                           <span>{!paymentCalculationReady ? "Calculating total" : selectedPaymentChange > 0 ? "Change due" : selectedPaymentBalance > 0 ? "Balance due" : "Fully paid"}</span>
@@ -4979,8 +4979,8 @@ export default function PosWorkspace() {
                         aria-controls="pos-payment-breakdown-details"
                         onClick={() => setPaymentBreakdownExpanded((expanded) => !expanded)}
                       >
-                        <span><span className="pos-payment-breakdown-chevron" aria-hidden="true">⌄</span> Tax &amp; charge breakdown</span>
-                        <small>{paymentBreakdownExpanded ? "Hide details" : "Show details"}</small>
+                        <span>{paymentBreakdownExpanded ? "Hide" : "Show"} tax &amp; charge breakdown</span>
+                        
                       </button>
                       {paymentBreakdownExpanded && (
                         <div className="pos-payment-breakdown-details" id="pos-payment-breakdown-details">
