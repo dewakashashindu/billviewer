@@ -351,7 +351,7 @@ const NAV: NavItem[] = [
     key: "billing-control",
     label: "Billing Control",
     icon: <IBillingControl />,
-    children: [{ key: "billing-reference", label: "Reference", children: [{ key: "menu-item-setup", label: "Menu Item Setup", path: "/billing-control/menu-item-setup" }, { key: "tax-charge-discount", label: "Tax, Charges and Discount Setup", path: "/billing-control/tax-charge-discount" }] }, { key: "billing-actions", label: "Billing Control", children: [{ key: "void-approval", label: "Void Approval", path: "/billing-control/void-approval" }] }],
+    children: [{ key: "billing-reference", label: "Reference", children: [{ key: "menu-item-setup", label: "Menu Item Setup", path: "/billing-control/menu-item-setup" }, { key: "tax-charge-discount", label: "Tax and Charges Setup", path: "/billing-control/tax-charge-discount" }] }, { key: "billing-actions", label: "Billing Control", children: [{ key: "void-approval", label: "Void Approval", path: "/billing-control/void-approval" }] }],
   },
   {
     key: "inventory",
@@ -724,7 +724,7 @@ function UserBar({
             <line x1="3" y1="18" x2="21" y2="18" />
           </svg>
         </button>
-        {showPosTitle && <div className="sh-pos-page-title" role="heading" aria-level={1}><small>MILA MIRISSA · COUNTER</small><strong>Point of Sale</strong></div>}
+        {showPosTitle && <div className="sh-pos-page-title" role="heading" aria-level={1}><img src="/echef-logo.png" alt="EChef Software Solutions" /><span><small>MILA MIRISSA · COUNTER</small><strong>Point of Sale</strong></span></div>}
       </div>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 10, minWidth: 0 }}>

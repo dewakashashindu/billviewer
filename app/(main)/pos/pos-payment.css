@@ -276,7 +276,9 @@
 /* POS title sits in the global top bar beside the brand; section tabs lead the local toolbar. */
 .pos-shell .sh-user-bar-left { display: flex; min-width: 0; align-items: center; gap: 10px; transition: margin-left .78s cubic-bezier(.22,.8,.22,1); }
 .pos-shell:has(.sh-pos-sidebar.is-hidden) .sh-user-bar-left { margin-left: 64px; }
-.pos-shell .sh-pos-page-title { display: grid; min-width: 0; gap: 1px; line-height: 1.1; }
+.pos-shell .sh-pos-page-title { display: flex; min-width: 0; align-items: center; gap: 8px; line-height: 1.1; }
+.pos-shell .sh-pos-page-title > img { display: block; width: 57px; height: 38px; flex: 0 0 auto; object-fit: contain; }
+.pos-shell .sh-pos-page-title > span { display: grid; gap: 1px; }
 .pos-shell .sh-pos-page-title small { color: #907860; font-size: 7px; font-weight: 850; letter-spacing: 1px; }
 .pos-shell .sh-pos-page-title strong { color: #45301D; font: 17px Georgia,"Times New Roman",serif; white-space: nowrap; }
 .pos-page-heading.pos-compact-heading { position: relative; display: flex; min-height: 45px; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; margin-bottom: 7px; padding-inline: clamp(6px,.65vw,10px); }
@@ -297,6 +299,7 @@
 @media (max-width: 767px) {
   .pos-shell .sh-user-bar-left { gap: 7px; }
   .pos-shell:has(.sh-pos-sidebar.is-hidden) .sh-user-bar-left { margin-left: 58px; }
+  .pos-shell .sh-pos-page-title > img { width: 48px; height: 32px; }
   .pos-shell .sh-pos-page-title strong { font-size: 14px; }
   .pos-shell .sh-pos-page-title small { font-size: 6px; letter-spacing: .7px; }
   .pos-page-heading.pos-compact-heading { display: grid; min-height: 0; grid-template-columns: minmax(0,1fr); justify-items: center; gap: 5px; margin-bottom: 7px; }
@@ -1910,7 +1913,9 @@
 }
 .pos-success-backdrop.is-closing .pos-success-card { animation: pos-success-card-out .44s ease both; }
 .pos-success-accent { height: 5px; background: linear-gradient(90deg, #6B4A2F, #BC925B, #74AD89); }
-.pos-success-content { position: relative; z-index: 2; padding: 27px 28px 28px; text-align: center; }
+.pos-success-content { position: relative; z-index: 2; padding: 22px 28px 28px; text-align: center; }
+.pos-success-brand { display: grid; min-height: 76px; place-items: center; margin: 0 auto 7px; animation: pos-success-rise .45s .15s both; }
+.pos-success-brand img { display: block; width: 124px; height: 81px; object-fit: contain; }
 .pos-success-seal { position: relative; display: grid; width: 94px; height: 94px; place-items: center; margin: 0 auto 14px; }
 .pos-success-halo { position: absolute; inset: 0; border: 1px solid #C2DFCA; border-radius: 50%; background: radial-gradient(circle, #F8FFF9 15%, #E4F3E8 72%); box-shadow: 0 0 0 8px #EFF8F0, 0 12px 25px rgba(50, 130, 91, .16); animation: pos-success-seal-pop .8s .08s cubic-bezier(.18, .9, .3, 1.35) both; }
 .pos-success-halo::before, .pos-success-halo::after { position: absolute; inset: -10px; border: 2px solid #78B48C; border-radius: 50%; content: ""; animation: pos-success-ripple 1.15s .4s ease-out both; }
