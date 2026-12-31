@@ -218,7 +218,9 @@ export async function POST(request: NextRequest) {
     const config = await getCalculationConfig(pool, mode, locCode);
     const calculationLines = lines.map((line) => ({ itemCode: line.itemCode, gross: line.gross, discount: line.discount }));
     const calculation = calculateForwardTotal({ gross, discount, deliveryCharge, lines: calculationLines }, config);
-    const netTotal = calculation.netTotal;
+    // Complimentary bills retain cost-based gross and calculated tax values for
+    // reporting, while the customer-facing amount due remains zero.
+    const netTotal = billKind === "Complimentary" ? 0 : calculation.netTotal;
     const expectedNet = number(body.expectedNetTotal);
     if (!Number.isFinite(expectedNet) || Math.abs(expectedNet - netTotal) > 0.02) {
       return NextResponse.json({ ok: false, error: "The bill total changed or does not match the current tax settings. Reopen settlement and try again." }, { status: 409 });

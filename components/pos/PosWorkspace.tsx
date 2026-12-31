@@ -1582,7 +1582,11 @@ export default function PosWorkspace() {
   const splitBillOrder = splitBillOrderId ? orders.find((order) => order.id === splitBillOrderId) ?? null : null;
   const splitBillPaxCount = splitBillOrder ? Math.max(0, splitBillOrder.localPax + splitBillOrder.foreignPax, maxAssignedPersonNumber(splitBillOrder.lines)) : 0;
   const splitBillPaxIds = Array.from({ length: Math.min(30, splitBillPaxCount) }, (_, index) => `P${index + 1}`);
-  const paymentModeCatalog = paymentModeOptions;
+  const paymentModeCatalog = useMemo(() => paymentModeOptions.map((mode) =>
+    mode.complimentary && mode.label.trim().toLocaleLowerCase() !== "complimentary"
+      ? { ...mode, label: "Complimentary" }
+      : mode,
+  ), [paymentModeOptions]);
   const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
   const defaultPaymentModes = paymentModeCatalog.filter((mode) => mode.defLoad && !mode.complimentary);
   const defaultOneOffMode = defaultPaymentModes.find((mode) => mode.oneOff);
@@ -1595,8 +1599,7 @@ export default function PosWorkspace() {
   const availablePaymentModes = paymentModeCatalog.filter((mode) => {
     if (selectedPaymentMethodIds.includes(mode.code)) return false;
     if (selectedPaymentBillType === "Complimentary") return false;
-    if (mode.complimentary) return false;
-    return !hasSelectedOneOffMode || mode.oneOff;
+    return mode.complimentary || !hasSelectedOneOffMode || mode.oneOff;
   });
   const effectiveActivePaymentMethod = selectedPaymentMethodIds.includes(activePaymentMethod)
     ? activePaymentMethod
@@ -1613,7 +1616,7 @@ export default function PosWorkspace() {
   const selectedPaymentIsCredit = selectedPaymentCustomerMode === "credit" && Boolean(selectedPaymentCreditCustomer);
   const storedPaymentManualDiscount = selectedPaymentOrder ? Math.max(0, paymentDiscounts[selectedPaymentOrder.id] ?? 0) : 0;
   const paymentLineDiscounts = useMemo(() => {
-    if (!selectedPaymentOrder) return [] as { lineId: string; itemCode: string; discountedItem: boolean; discounted: boolean; percentage: number; basePercentage: number; unitPrice: number; gross: number; amount: number; exclSerChg: boolean }[];
+    if (!selectedPaymentOrder) return [] as { lineId: string; itemCode: string; discountedItem: boolean; discounted: boolean; percentage: number; basePercentage: number; unitPrice: number; costPrice: number; costMissing: boolean; gross: number; amount: number; exclSerChg: boolean }[];
     const overrides = paymentItemDiscountOverrides[selectedPaymentOrder.id] ?? {};
     return selectedPaymentOrder.lines.map((line) => {
       const menuItem = menuItems.find((item) => item.id.trim().toUpperCase() === line.product.id.trim().toUpperCase());
@@ -1622,10 +1625,12 @@ export default function PosWorkspace() {
       const basePercentage = discounted && Number.isFinite(rawBasePercentage) ? Math.min(100, Math.max(0, rawBasePercentage)) : 0;
       const override = overrides[line.id];
       const percentage = discounted ? Math.min(100, Math.max(0, override?.percentage ?? basePercentage)) : 0;
-      const storedCost = menuItem?.cost ?? line.product.cost;
-      const unitPrice = selectedPaymentBillType === "Cost" && Number.isFinite(Number(storedCost))
-        ? Math.max(0, Number(storedCost))
-        : line.unitPrice;
+      const costCandidates = [menuItem?.cost, line.product.cost]
+        .map((value) => Number(value))
+        .filter((value) => Number.isFinite(value) && value > 0);
+      const costPrice = costCandidates[0] ?? 0;
+      const costMissing = costPrice <= 0;
+      const unitPrice = selectedPaymentBillType === "Standard" ? line.unitPrice : costPrice;
       const gross = Math.max(0, unitPrice * line.qty);
       const amount = percentage > 0
         ? Math.round(Number((gross * percentage / 100 * 100).toPrecision(15))) / 100
@@ -1638,12 +1643,17 @@ export default function PosWorkspace() {
         percentage,
         basePercentage,
         unitPrice,
+        costPrice,
+        costMissing,
         gross,
         amount,
         exclSerChg: menuItem?.exclSerChg ?? line.product.exclSerChg ?? false,
       };
     });
   }, [selectedPaymentOrder, menuItems, selectedPaymentBillType, paymentItemDiscountOverrides]);
+  const missingPaymentCostLines = selectedPaymentBillType === "Standard"
+    ? []
+    : paymentLineDiscounts.filter((line) => line.costMissing);
   const selectedPaymentGross = paymentLineDiscounts.reduce((sum, line) => sum + line.gross, 0);
   const selectedItemDiscount = Math.min(selectedPaymentGross, paymentLineDiscounts.reduce((sum, line) => sum + line.amount, 0));
   const selectedBillDiscountEligibleGross = paymentLineDiscounts.reduce(
@@ -1699,6 +1709,7 @@ export default function PosWorkspace() {
           : "";
   const paymentCalculation = useMemo<ForwardCalculationResult | null>(() => {
     if (!selectedPaymentOrder || !calculationConfigReady || !forwardConfig || forwardConfigMode !== serviceModeCode[selectedPaymentOrder.serviceType]) return null;
+    if (selectedPaymentBillType !== "Standard" && missingPaymentCostLines.length) return null;
     try {
       return calculateForwardTotal({
         gross: selectedPaymentGross,
@@ -1709,8 +1720,8 @@ export default function PosWorkspace() {
     } catch {
       return null;
     }
-  }, [calculationConfigReady, forwardConfig, forwardConfigMode, selectedPaymentOrder, selectedPaymentGross, selectedPaymentDiscount, selectedPaymentDeliveryCharge, paymentCalculationLines]);
-  const selectedPaymentNet = paymentCalculation?.netTotal ?? 0;
+  }, [calculationConfigReady, forwardConfig, forwardConfigMode, selectedPaymentOrder, selectedPaymentGross, selectedPaymentDiscount, selectedPaymentDeliveryCharge, paymentCalculationLines, selectedPaymentBillType, missingPaymentCostLines.length]);
+  const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : paymentCalculation?.netTotal ?? 0;
   const paymentCalculationReady = Boolean(paymentCalculation);
 
   useEffect(() => {
@@ -3833,8 +3844,12 @@ export default function PosWorkspace() {
 
   const addPaymentModeRow = (mode: PaymentModeOption) => {
     if (!selectedPaymentOrder) return;
-    if (selectedPaymentBillType === "Complimentary" || mode.complimentary) {
-      notify("Complimentary bill type can only be settled with its Complimentary payment mode.");
+    if (mode.complimentary) {
+      setSelectedPaymentBillType("Complimentary");
+      return;
+    }
+    if (selectedPaymentBillType === "Complimentary") {
+      notify("Switch to Standard or Cost before adding another payment mode.");
       return;
     }
     const alreadySelected = selectedPaymentMethodIds.includes(mode.code);
@@ -3933,7 +3948,17 @@ export default function PosWorkspace() {
 
   const openCreditCustomerPicker = () => {
     if (!selectedPaymentOrder) return;
-    setCreditCustomerModalOrderId(selectedPaymentOrder.id);
+    const orderId = selectedPaymentOrder.id;
+    // Each new Credit Cus action starts with a fresh customer selection rather
+    // than silently reusing the previous credit customer for this order.
+    setPaymentCreditCustomers((current) => {
+      if (!current[orderId]) return current;
+      const next = { ...current };
+      delete next[orderId];
+      return next;
+    });
+    setPaymentCustomerModes((current) => ({ ...current, [orderId]: "non-credit" }));
+    setCreditCustomerModalOrderId(orderId);
     setCreditCustomerSearch("");
     setCreditCustomerError("");
     setCreditCustomerModalOpen(true);
@@ -4016,6 +4041,10 @@ export default function PosWorkspace() {
 
   const settleSelectedPayment = async () => {
     if (!selectedPaymentOrder || settlementSubmitting) return;
+    if (selectedPaymentBillType !== "Standard" && missingPaymentCostLines.length) {
+      notify("Cost price is missing for one or more items. Update the menu cost price before settling this bill type.");
+      return;
+    }
     if (!paymentCalculationReady || !paymentCalculation) {
       notify(calculationUnavailableReason || "Current tax settings are not ready. Settlement is paused.");
       return;
@@ -4077,7 +4106,7 @@ export default function PosWorkspace() {
             itemName: cartLineName(line),
             qty: line.qty,
             unitPrice: paymentLineDiscounts[index]?.unitPrice ?? line.unitPrice,
-            costPrice: line.product.cost ?? 0,
+            costPrice: paymentLineDiscounts[index]?.costPrice ?? line.product.cost ?? 0,
             discount: paymentCalculationLines[index]?.discount ?? 0,
             lineItemDiscountPercentage: paymentLineDiscounts[index]?.percentage ?? 0,
             discountRemarks: paymentItemDiscountOverrides[order.id]?.[line.id]?.remark ?? "",
@@ -5237,13 +5266,15 @@ export default function PosWorkspace() {
                 <div className="pos-payment-scroll">
                   <section className="pos-payment-item-card" aria-label="Item details for selected order">
                     <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><div className="pos-payment-item-heading-actions"><b>{selectedPaymentOrder.items} items</b><button type="button" className="pos-payment-items-open" onClick={() => setPaymentItemsModalOpen(true)} aria-haspopup="dialog" aria-label="Open all item details in a popup" title="View all item details">▢ <span>View all</span></button></div></div>
+                    {missingPaymentCostLines.length > 0 && <p className="pos-payment-cost-warning" role="alert">Cost price is missing for {missingPaymentCostLines.length} item{missingPaymentCostLines.length === 1 ? "" : "s"}. Add each item's cost price before choosing Cost or Complimentary.</p>}
                     <div className="pos-payment-item-table-wrap">
                       <table className="pos-payment-item-table">
                         <thead><tr><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th><th>Item discount</th></tr></thead>
                         <tbody>
                           {selectedPaymentOrder.lines.map((line) => {
                             const itemDiscount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
-                            return <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">{itemDiscount.percentage}% <span>Edit</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
+                            const costMissing = selectedPaymentBillType !== "Standard" && Boolean(itemDiscount?.costMissing);
+                            return <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{costMissing ? <span className="pos-payment-cost-missing">Cost not set</span> : money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{costMissing ? <span className="pos-payment-cost-missing">—</span> : money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">{itemDiscount.percentage}% <span>Edit</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
                           })}
                         </tbody>
                         <tfoot><tr><td colSpan={4}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={4}>Item discount total</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
@@ -5260,7 +5291,7 @@ export default function PosWorkspace() {
                           <strong>{paymentCalculationReady ? money(selectedPaymentChange > 0 ? selectedPaymentChange : selectedPaymentBalance) : "—"}</strong>
                         </div>
                         <div className="pos-payment-balance-side">
-                          <div><span>Net total</span><b>{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</b></div>
+                          <div><span>Net total</span><b>{paymentCalculation ? money(selectedPaymentNet) : "—"}</b></div>
                           <div><span>Paid</span><b>{money(selectedPaymentPaid)}</b></div>
                         </div>
                       </div>
@@ -5391,7 +5422,7 @@ export default function PosWorkspace() {
                 </div>
                 <div className="pos-payment-actions">
                   <span className="pos-payment-settlement-status">{selectedPaymentOrder.serviceType === "Dining" ? `Table ${selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference}` : `Order ${selectedPaymentOrder.reference}`} · {paymentCalculationReady ? "Ready for settlement" : "Calculating total…"}</span>
-                  <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady || settlementSubmitting} title={!paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">{settlementSubmitting ? "…" : "✓"}</span><span>{settlementSubmitting ? "Saving…" : "Settlement"}</span></button>
+                  <button className="is-settle" type="button" onClick={settleSelectedPayment} disabled={!paymentCalculationReady || settlementSubmitting} title={missingPaymentCostLines.length ? "Cost price is missing for one or more items." : !paymentCalculationReady ? "Settlement is disabled until current tax settings are available." : undefined}><span aria-hidden="true">{settlementSubmitting ? "…" : "✓"}</span><span>{settlementSubmitting ? "Saving…" : "Settlement"}</span></button>
                   <button className="is-slip" type="button" onClick={() => void printCustomerSlip()} disabled={!paymentCalculationReady || customerSlipPrinting}><span aria-hidden="true">▤</span><span>{customerSlipPrinting ? "Saving slip…" : "Cus. Slip"}</span></button>
                   <button className="is-cancel" type="button" onClick={cancelSelectedPayment}><span aria-hidden="true">×</span><span>Cancel</span></button>
                 </div>
