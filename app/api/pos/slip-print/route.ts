@@ -128,6 +128,9 @@ export async function POST(request: NextRequest) {
     const discount = money(lines.reduce((sum, line) => sum + line.discount, 0));
     if (discount > gross + 0.005) return NextResponse.json({ ok: false, error: "Discount exceeds gross." }, { status: 400 });
     const pool = await getPool();
+    const locationLookup = await pool.request().input("loc", sql.Char(10), locCode)
+      .query("SELECT RTRIM(LocDes) AS LocationName FROM dbo.Tbl_LocationMaster WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc));");
+    const locationName = str(locationLookup.recordset[0]?.LocationName, 100) || locCode;
     const config = await getCalculationConfig(pool, mode, locCode);
     const calculation = calculateForwardTotal({ gross, discount, deliveryCharge, lines: lines.map((line) => ({ itemCode: line.itemCode, gross: line.gross, discount: line.discount, exclSerChg: line.exclSerChg })) }, config);
     const netTotal = calculation.netTotal;
@@ -197,7 +200,7 @@ export async function POST(request: NextRequest) {
     }
     await tx.commit();
     tx = undefined;
-    return NextResponse.json({ ok: true, refNo, traceNo, locCode, netTotal }, { status: 201 });
+    return NextResponse.json({ ok: true, refNo, traceNo, locCode, locationName, netTotal }, { status: 201 });
   } catch (error) {
     if (tx) await tx.rollback().catch(() => undefined);
     if (error instanceof Error && error.message === "TAX_SETTINGS") return NextResponse.json({ ok: false, error: "Tax definitions or the Net Total formula are missing for this location." }, { status: 503 });

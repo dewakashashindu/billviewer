@@ -172,8 +172,13 @@ export async function POST(request: NextRequest) {
     const billType = BILL_TYPES[billKind];
     if (!mode || !billType) return NextResponse.json({ ok: false, error: "Invalid order mode or bill type." }, { status: 400 });
 
+    const pool = await getPool();
     const locCode = text(access.defaultLocation, 10);
     if (!locCode) return NextResponse.json({ ok: false, error: "A default POS location is required." }, { status: 403 });
+    const locationLookup = await pool.request().input("loc", sql.Char(10), locCode)
+      .query("SELECT RTRIM(LocDes) AS LocationName FROM dbo.Tbl_LocationMaster WHERE LTRIM(RTRIM(LocCode))=LTRIM(RTRIM(@loc));");
+    const locationName = text(locationLookup.recordset[0]?.LocationName, 100) || locCode;
+    const cashierName = text(session.userName, 100) || text(session.loginName, 100) || text(session.userId, 100);
     const tableNo = text(body.order.tableNo, 10);
     const stewardId = text(body.order.stewardId, 10);
     if (serviceType === "Dining" && (!tableNo || !stewardId)) {
@@ -211,7 +216,6 @@ export async function POST(request: NextRequest) {
       lines.push({ itemCode: itemCode || "OPENITEM", itemName, qty, unitPrice, costPrice, gross, discount: money(Math.min(gross, discount)), lineItemDiscountPercentage, lineItemDiscountAmount, discountRemarks, openItem, openItemName, setMenu: flag(raw?.setMenu), salesDept: "" });
     }
 
-    const pool = await getPool();
     const salesDepartments = await loadSalesDepartments(pool, [...new Set(lines.filter((line) => !line.openItem).map((line) => line.itemCode))]);
     for (const line of lines) line.salesDept = salesDepartments.get(cleanCode(line.itemCode)) ?? "";
 
@@ -315,6 +319,19 @@ export async function POST(request: NextRequest) {
 
     tx = new sql.Transaction(pool);
     await tx.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+    const billReferenceSchema = await tx.request().query(`
+      SELECT LOWER(TABLE_NAME) AS TableName, LOWER(COLUMN_NAME) AS ColumnName
+      FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA='dbo' AND TABLE_NAME IN ('Tbl_BillHeader','Tbl_BillDetails');
+    `);
+    const billReferenceColumns = new Set<string>(billReferenceSchema.recordset.map((row) => `${String(row.TableName ?? "")}.${String(row.ColumnName ?? "")}`));
+    const billHeaderHasRefNo = billReferenceColumns.has("tbl_billheader.refno");
+    const billDetailsHasRefNo = billReferenceColumns.has("tbl_billdetails.refno");
+    const headerRefNoColumn = billHeaderHasRefNo ? ", RefNo" : "";
+    const headerRefNoValue = billHeaderHasRefNo ? ", @RefNo" : "";
+    const detailsRefNoColumn = billDetailsHasRefNo ? ", RefNo" : "";
+    const detailsRefNoValue = billDetailsHasRefNo ? ", @RefNo" : "";
+
     const counter = await tx.request()
       .input("loc", sql.Char(10), locCode)
       .input("type", sql.VarChar(10), "INV")
@@ -430,7 +447,7 @@ export async function POST(request: NextRequest) {
       INSERT INTO dbo.Tbl_BillHeader (
         LocCode, BillNo, DeptID, Txndate, Gross, DisPre, DisVal, GrossAfterDis,
         SerChg, OtherSerChg, VAT, TDL, PackChg, DelChg, NetTotal, CasherID,
-        StewID, NOPax, TableNo, RefNo, BillType, OrderMode, CusID, DeliveryId,
+        StewID, NOPax, TableNo${headerRefNoColumn}, BillType, OrderMode, CusID, DeliveryId,
         Rmks, TxnTime, OtherVAT, TRACENO, SysSerialNo, MemberID, VatCusID,
         VatCusName, DeleveryAreaID, DeleveryDriverID, DeleveryCusID,
         DeleveryAreaChg, DeleveredTime, TableGroupID, TabGrpChgPrecentage,
@@ -440,7 +457,7 @@ export async function POST(request: NextRequest) {
       ) VALUES (
         @LocCode, @BillNo, @DeptID, @now, @Gross, @DisPre, @DisVal, @GrossAfterDis,
         @SerChg, @OtherSerChg, @VAT, @TDL, @PackChg, @DelChg, @NetTotal, @CasherID,
-        @StewID, @NOPax, @TableNo, @RefNo, @BillType, @OrderMode, @CusID, @DeliveryId,
+        @StewID, @NOPax, @TableNo${headerRefNoValue}, @BillType, @OrderMode, @CusID, @DeliveryId,
         @Rmks, @now, @OtherVAT, @TRACENO, @SysSerialNo, @MemberID, @VatCusID,
         @VatCusName, @DeleveryAreaID, @DeleveryDriverID, @DeleveryCusID,
         @DeleveryAreaChg, @DeleveredTime, @TableGroupID, @TabGrpChgPrecentage,
@@ -476,11 +493,11 @@ export async function POST(request: NextRequest) {
         .input("Uploaded", sql.Bit, 0)
         .input("OpenItemName", sql.VarChar(300), line.openItemName || " ")
         .query(`INSERT INTO dbo.Tbl_BillDetails (
-          LocCode, BillNo, RefNo, SubItmId, Qty, SalesPrice, TotalItmPrice, CostPrice,
+          LocCode, BillNo${detailsRefNoColumn}, SubItmId, Qty, SalesPrice, TotalItmPrice, CostPrice,
           KOTBOTNO, Taxrate, TaxAmt, LineItemDisPer, LineItemDisAmt, DiscountRmk,
           DAYENDUSED, ComboProNo, PROMOCODE, SalesDept, Uploaded, OpenItemName
         ) VALUES (
-          @LocCode, @BillNo, @RefNo, @SubItmId, @Qty, @SalesPrice, @TotalItmPrice, @CostPrice,
+          @LocCode, @BillNo${detailsRefNoValue}, @SubItmId, @Qty, @SalesPrice, @TotalItmPrice, @CostPrice,
           @KOTBOTNO, @Taxrate, @TaxAmt, @LineItemDisPer, @LineItemDisAmt, @DiscountRmk,
           @DAYENDUSED, @ComboProNo, @PROMOCODE, @SalesDept, @Uploaded, @OpenItemName
         );`);
@@ -566,7 +583,7 @@ export async function POST(request: NextRequest) {
     if (counterUpdate.rowsAffected[0] !== 1) throw new Error("COUNTER");
     await tx.commit();
     tx = undefined;
-    return NextResponse.json({ ok: true, billNo, locCode, netTotal, billType, orderMode: mode }, { status: 201 });
+    return NextResponse.json({ ok: true, billNo, locCode, locationName, cashierName, netTotal, billType, orderMode: mode }, { status: 201 });
   } catch (error) {
     if (tx) await tx.rollback().catch(() => undefined);
     if (error instanceof Error && error.message === "TAX_SETTINGS") return NextResponse.json({ ok: false, error: "Tax definitions or the Net Total formula are missing for this location." }, { status: 503 });

@@ -32,6 +32,23 @@ type PaymentItemDiscountOverride = { percentage: number; remark: string };
 type PaymentItemDiscountEdit = { orderId: string; lineId: string; itemName: string; basePercentage: number; percentage: string; remark: string };
 type PaymentKeypadTarget = { kind: "payment"; method: PaymentMethod } | { kind: "discount-value" } | { kind: "discount-percent" };
 type SettlementSuccess = { billNo: string; amount: number; reference: string; isClosing: boolean };
+type PrintDocumentKind = "customer" | "settlement" | null;
+type SettlementPrintData = {
+  billNo: string;
+  order: PosOrder;
+  billType: PaymentBillType;
+  locationName: string;
+  cashierName: string;
+  gross: number;
+  itemDiscountTotal: number;
+  billDiscount: number;
+  itemDiscounts: Array<{ lineId: string; amount: number; unitPrice: number; gross: number }>;
+  discount: number;
+  netTotal: number;
+  deliveryCharge: number;
+  taxes: Array<{ name: string; amount: number }>;
+  payments: Array<{ label: string; amount: number }>;
+};
 type ModalName = "quantity" | "open-item" | "set-menu" | "tables" | "customer" | "stewards" | "pax" | "qr-orders" | null;
 type PosSection = "registration" | "orders";
 type OrderPanelTab = "current" | "previous";
@@ -902,10 +919,21 @@ export default function PosWorkspace() {
   const [settlementSubmitting, setSettlementSubmitting] = useState(false);
   const [customerSlipPrinting, setCustomerSlipPrinting] = useState(false);
   const [customerSlipRefNo, setCustomerSlipRefNo] = useState<number | null>(null);
+  const [customerSlipLocationName, setCustomerSlipLocationName] = useState("");
+  const [printDocumentKind, setPrintDocumentKind] = useState<PrintDocumentKind>(null);
+  const [settlementPrintData, setSettlementPrintData] = useState<SettlementPrintData | null>(null);
   const [settlementSuccess, setSettlementSuccess] = useState<SettlementSuccess | null>(null);
   const settlementSuccessTimer = useRef<number | null>(null);
   useEffect(() => () => {
     if (settlementSuccessTimer.current !== null) window.clearTimeout(settlementSuccessTimer.current);
+  }, []);
+  useEffect(() => {
+    const handleAfterPrint = () => {
+      setPrintDocumentKind(null);
+      setSettlementPrintData(null);
+    };
+    window.addEventListener("afterprint", handleAfterPrint);
+    return () => window.removeEventListener("afterprint", handleAfterPrint);
   }, []);
   const [paymentDrafts, setPaymentDrafts] = useState<Record<string, PaymentAmounts>>({});
   const [paymentMethodRowsByOrder, setPaymentMethodRowsByOrder] = useState<Record<string, PaymentMethod[]>>({});
@@ -1293,15 +1321,15 @@ export default function PosWorkspace() {
   const searchTerm = search.trim().toLocaleLowerCase();
   const searchSuggestions = useMemo(() => searchTerm
     ? menuItems
-      .filter((item) => item.name.trim().toLocaleLowerCase().startsWith(searchTerm))
+      .filter((item) => item.name.trim().toLocaleLowerCase().includes(searchTerm))
       .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }))
       .slice(0, 5)
     : [], [menuItems, searchTerm]);
   const pathItems = useMemo(() => {
-    // Search is global and returns item names that start with the typed prefix.
+    // Search is global and matches the query anywhere in the item name.
     if (searchTerm) {
       return menuItems
-        .filter((item) => item.name.trim().toLocaleLowerCase().startsWith(searchTerm))
+        .filter((item) => item.name.trim().toLocaleLowerCase().includes(searchTerm))
         .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }));
     }
     return categoryItems.filter((item) =>
@@ -4124,7 +4152,7 @@ export default function PosWorkspace() {
           })),
         }),
       });
-      const payload = await response.json().catch(() => null) as { ok?: boolean; billNo?: string; error?: string } | null;
+      const payload = await response.json().catch(() => null) as { ok?: boolean; billNo?: string; locationName?: string; cashierName?: string; error?: string } | null;
       if (!response.ok || !payload?.ok || !payload.billNo) throw new Error(payload?.error || "Unable to save the bill.");
       setSettledOrderIds((current) => new Set(current).add(order.id));
       setOrders((current) => current.filter((candidate) => candidate.id !== order.id));
@@ -4139,10 +4167,36 @@ export default function PosWorkspace() {
       if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
       if (settlementSuccessTimer.current !== null) window.clearTimeout(settlementSuccessTimer.current);
       setSettlementSuccess({ billNo: payload.billNo, amount: selectedPaymentNet, reference: order.reference, isClosing: false });
+      setSettlementPrintData({
+        billNo: payload.billNo,
+        order: { ...order, lines: order.lines.map(cloneCartLine) },
+        billType: selectedPaymentBillType,
+        locationName: payload.locationName || "",
+        cashierName: payload.cashierName || "",
+        gross: selectedPaymentGross,
+        itemDiscountTotal: selectedItemDiscount,
+        billDiscount: selectedPaymentAppliedBillDiscount,
+        itemDiscounts: paymentLineDiscounts.map((line) => ({ lineId: line.lineId, amount: line.amount, unitPrice: line.unitPrice, gross: line.gross })),
+        discount: selectedPaymentDiscount,
+        netTotal: selectedPaymentNet,
+        deliveryCharge: selectedPaymentDeliveryCharge,
+        taxes: (paymentCalculation?.dynamicBreakdown ?? []).map((rule) => ({ name: rule.name, amount: rule.amount })),
+        payments: selectedPaymentMethodIds
+          .map((payCode) => ({ label: getPaymentModeDisplay(payCode, paymentModeCatalog).label, amount: Math.max(0, selectedPaymentAmounts[payCode] || 0) }))
+          .filter((payment) => payment.amount > 0),
+      });
+      setPrintDocumentKind("settlement");
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        window.print();
+      }));
       settlementSuccessTimer.current = window.setTimeout(() => {
         setSettlementSuccess((current) => current ? { ...current, isClosing: true } : null);
-        settlementSuccessTimer.current = window.setTimeout(() => setSettlementSuccess(null), 460);
-      }, 3550);
+        settlementSuccessTimer.current = window.setTimeout(() => {
+          setSettlementSuccess(null);
+          setPrintDocumentKind(null);
+          setSettlementPrintData(null);
+        }, 460);
+      }, 12000);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Settlement failed. Please retry.");
     } finally {
@@ -4159,6 +4213,7 @@ export default function PosWorkspace() {
       return;
     }
     setCustomerSlipPrinting(true);
+    setCustomerSlipRefNo(null);
     try {
       const response = await fetch("/api/pos/slip-print", {
         method: "POST",
@@ -4184,13 +4239,18 @@ export default function PosWorkspace() {
           })),
         }),
       });
-      const payload = await response.json().catch(() => null) as { ok?: boolean; refNo?: number; traceNo?: number; error?: string } | null;
+      const payload = await response.json().catch(() => null) as { ok?: boolean; refNo?: number; traceNo?: number; locationName?: string; error?: string } | null;
       if (!response.ok || !payload?.ok || !payload.refNo || !payload.traceNo) throw new Error(payload?.error || "Unable to save the customer slip.");
       setCustomerSlipRefNo(payload.refNo);
+      setCustomerSlipLocationName(payload.locationName || "");
       setOrders((current) => current.map((candidate) => candidate.id === order.id
         ? { ...candidate, traceNo: payload.traceNo, slipRefNo: payload.refNo }
         : candidate));
-      window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.print()));
+      setPrintDocumentKind("customer");
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        window.print();
+        setPrintDocumentKind(null);
+      }));
     } catch (error) {
       notify(error instanceof Error ? error.message : "Customer slip could not be saved.");
     } finally {
@@ -4818,8 +4878,8 @@ export default function PosWorkspace() {
                       onClick={() => handleProductTap(product)}
                       aria-label={`${product.askForPrice ? "Open Ask for Price editor for" : product.setMenu ? "Open Set Menu editor for" : "Add one"} ${product.name}, ${product.askForPrice ? "ask for price" : money(product.price)}${alreadyAddedAccessibleText}`}
                     >
-                      <span className="pos-product-image-area" aria-hidden="true">
-                        {product.imageUrl && <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={480} height={180} unoptimized onError={(event) => { event.currentTarget.style.display = "none"; }} />}
+                      <span className={`pos-product-image-area ${product.imageUrl ? "has-image" : "is-empty"}`} aria-hidden="true">
+                        {product.imageUrl && <Image className="pos-menu-item-image" src={product.imageUrl} alt="" width={480} height={180} unoptimized onError={(event) => { event.currentTarget.style.display = "none"; const area = event.currentTarget.parentElement; area?.classList.remove("has-image"); area?.classList.add("is-empty"); }} />}
                       </span>
                       <span className="pos-product-content">
                         <span className="pos-product-name">{product.name}</span>
@@ -5693,14 +5753,68 @@ export default function PosWorkspace() {
         </div>
       )}
 
-      {selectedPaymentOrder && <div className="pos-customer-slip" aria-hidden="true">
-        <header><span>MILA MIRISSA</span><strong>Customer Slip</strong><small>Ref No: {customerSlipRefNo ?? selectedPaymentOrder.slipRefNo ?? "—"}</small><small>{selectedPaymentOrder.reference} · {selectedPaymentOrder.serviceType} · {selectedPaymentOrder.time}</small></header>
-        <table><thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead><tbody>{selectedPaymentOrder.lines.map((line) => { const paymentLine = paymentLineDiscounts.find((entry) => entry.lineId === line.id); return <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(paymentLine?.gross ?? cartLineAmount(line))}</td></tr>; })}</tbody></table>
-        <div className="pos-slip-total"><span>Gross</span><b>{money(selectedPaymentGross)}</b></div>
-        <div className="pos-slip-total"><span>Discount</span><b>{money(selectedPaymentDiscount)}</b></div>
-        <div className="pos-slip-total is-net"><span>Net Total</span><b>{money(selectedPaymentNet)}</b></div>
-        {selectedPaymentModes.filter((mode) => selectedPaymentAmounts[mode.code] > 0).map((mode) => <div className="pos-slip-total" key={mode.code}><span>{mode.label}</span><b>{money(selectedPaymentAmounts[mode.code])}</b></div>)}
-        <p>Thank you for dining with us.</p>
+      {selectedPaymentOrder && <div className={`pos-print-document pos-customer-slip ${printDocumentKind === "customer" ? "is-active" : ""}`} aria-hidden="true">
+        <header className="pos-receipt-brand"><img className="pos-receipt-logo" src="/millamirissa.png" alt="Mila Mirissa" /><small>{customerSlipLocationName || "—"} · CUSTOMER COPY</small></header>
+        <div className="pos-receipt-banner">ORDER CONFIRMATION</div>
+        <p className="pos-receipt-intro">Dear Customer,<br />Please check the items listed below. Let us know if any correction is needed before the final bill.</p>
+        <div className="pos-receipt-meta">
+          <div><b>Order type</b><span>{selectedPaymentOrder.serviceType.toUpperCase()}</span></div>
+          <div><b>Steward</b><span>{selectedPaymentOrder.steward.name || selectedPaymentOrder.steward.id || "—"}</span></div>
+          <div><b>Order / table no.</b><span>{selectedPaymentOrder.serviceType === "Dining" ? selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference : selectedPaymentOrder.reference}</span></div>
+          <div><b>Date in</b><span>{new Date().toLocaleString("en-LK", { dateStyle: "short", timeStyle: "short" })}</span></div>
+          <div><b>Reference No.</b><span>{customerSlipRefNo ?? ""}</span></div>
+          <div className="is-wide"><b>Customer</b><span>{selectedPaymentOrder.customer.name || ""}</span></div>
+        </div>
+        <div className="pos-receipt-food-band">FOOD</div>
+        <table className="pos-receipt-table"><thead><tr><th>Item description</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>
+          {selectedPaymentOrder.lines.map((line, index) => {
+            const paymentLine = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
+            const unitPrice = paymentLine?.unitPrice ?? line.unitPrice;
+            const amount = paymentLine?.gross ?? cartLineAmount(line);
+            return <tr key={`${line.id}-${index}`}><td><strong>{cartLineName(line)}</strong><small>{line.product.id}</small></td><td>{line.qty.toFixed(2)}</td><td>{money(unitPrice).replace("Rs. ", "")}</td><td>{money(amount).replace("Rs. ", "")}</td></tr>;
+          })}
+        </tbody></table>
+        <div className="pos-receipt-totals">
+          <div><span>Gross</span><b>{money(selectedPaymentGross)}</b></div>
+          {selectedPaymentDiscount > 0 && <div><span>Discount</span><b>−{money(selectedPaymentDiscount)}</b></div>}
+          {selectedPaymentDeliveryCharge > 0 && <div><span>Delivery charge</span><b>{money(selectedPaymentDeliveryCharge)}</b></div>}
+          {paymentCalculation?.dynamicBreakdown?.map((rule) => <div key={rule.code}><span>{rule.name}</span><b>{money(rule.amount)}</b></div>)}
+          <div className="is-grand"><span>NET TOTAL</span><b>{money(selectedPaymentNet)}</b></div>
+        </div>
+        <p className="pos-receipt-not-final">PLEASE NOTE: THIS IS NOT YOUR FINAL BILL</p>
+        <footer className="pos-receipt-powered"><span>POWERED BY</span><img src="/echef-powered-by-v2.png" alt="EChef Software Solutions" /><b>0772336233</b></footer>
+      </div>}
+
+      {settlementPrintData && <div className={`pos-print-document pos-settlement-slip ${printDocumentKind === "settlement" ? "is-active" : ""}`} aria-hidden="true">
+        <header className="pos-receipt-brand"><img className="pos-receipt-logo is-settlement-logo" src="/millamirissa.png" alt="Mila Mirissa" /><small>{settlementPrintData.locationName || "—"} · FINAL BILL</small></header>
+        <div className="pos-receipt-meta">
+          <div><b>Order type</b><span>{settlementPrintData.order.serviceType.toUpperCase()}</span></div><div><b>Bill type</b><span>{settlementPrintData.billType.toUpperCase()}</span></div>
+          <div><b>Cashier</b><span>{settlementPrintData.cashierName || "—"}</span></div><div><b>Steward</b><span>{settlementPrintData.order.steward.name || settlementPrintData.order.steward.id || "—"}</span></div>
+          <div><b>Bill No.</b><span>{settlementPrintData.billNo}</span></div><div><b>Table / order</b><span>{settlementPrintData.order.serviceType === "Dining" ? settlementPrintData.order.tableContext.split(" · ")[0] || settlementPrintData.order.reference : settlementPrintData.order.reference}</span></div>
+          <div><b>Pax count</b><span>{settlementPrintData.order.localPax + settlementPrintData.order.foreignPax || 1}</span></div><div><b>Date in</b><span>{new Date().toLocaleString("en-LK", { dateStyle: "short", timeStyle: "short" })}</span></div>
+        </div>
+        <div className="pos-receipt-food-band">FOOD</div>
+        <table className="pos-receipt-table"><thead><tr><th>Item description</th><th>Qty</th><th>Price</th><th>Amount</th><th>Item disc.</th></tr></thead><tbody>
+          {settlementPrintData.order.lines.map((line, index) => {
+            const itemDiscount = settlementPrintData.itemDiscounts[index];
+            return <tr key={`${line.id}-${index}`}><td><strong>{cartLineName(line)}</strong><small>{line.product.id}</small></td><td>{line.qty.toFixed(2)}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice).replace("Rs. ", "")}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line)).replace("Rs. ", "")}</td><td>{itemDiscount?.amount ? `−${money(itemDiscount.amount).replace("Rs. ", "")}` : "—"}</td></tr>;
+          })}
+        </tbody></table>
+        <div className="pos-receipt-totals">
+          <div><span>Gross</span><b>{money(settlementPrintData.gross)}</b></div>
+          <div className="is-discount"><span>Line-item discount total</span><b>−{money(settlementPrintData.itemDiscountTotal)}</b></div>
+          <div className="is-discount"><span>Bill-level discount</span><b>−{money(settlementPrintData.billDiscount)}</b></div>
+          <div className="is-discount is-total-discount"><span>TOTAL DISCOUNT</span><b>−{money(settlementPrintData.discount)}</b></div>
+          {settlementPrintData.deliveryCharge > 0 && <div><span>Delivery charge</span><b>{money(settlementPrintData.deliveryCharge)}</b></div>}
+          {settlementPrintData.taxes.map((tax, index) => <div key={`${tax.name}-${index}`}><span>{tax.name}</span><b>{money(tax.amount)}</b></div>)}
+          <div className="is-grand"><span>NET TOTAL</span><b>{money(settlementPrintData.netTotal)}</b></div>
+        </div>
+        <div className="pos-receipt-payments-title">· · · · · PAYMENTS · · · · ·</div>
+        {settlementPrintData.payments.map((payment, index) => <div className="pos-receipt-payment" key={`${payment.label}-${index}`}><span>{payment.label}</span><b>{money(payment.amount)}</b></div>)}
+        <div className="pos-receipt-payment is-paid"><span>PAID AMOUNT</span><b>{money(settlementPrintData.payments.reduce((sum, payment) => sum + payment.amount, 0))}</b></div>
+        <div className="pos-receipt-payment"><span>{settlementPrintData.payments.reduce((sum, payment) => sum + payment.amount, 0) >= settlementPrintData.netTotal ? "CHANGE" : "BALANCE DUE"}</span><b>{money(Math.abs(settlementPrintData.payments.reduce((sum, payment) => sum + payment.amount, 0) - settlementPrintData.netTotal))}</b></div>
+        <p className="pos-receipt-thanks">THANK YOU · COME AGAIN</p>
+        <footer className="pos-receipt-powered"><span>POWERED BY</span><img src="/echef-powered-by-v2.png" alt="EChef Software Solutions" /><b>0772336233</b></footer>
       </div>}
 
       {paymentKeypadTarget && selectedPaymentOrder && <div className="pos-payment-keypad-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePaymentKeypad(false); }}>
@@ -6485,6 +6599,7 @@ export default function PosWorkspace() {
               <p className="pos-success-message">Payment confirmed. Returning to Orders…</p>
               <div className="pos-success-amount"><small>Amount paid</small><strong>{money(settlementSuccess.amount)}</strong></div>
               <p className="pos-success-bill">Bill <b>{settlementSuccess.billNo}</b><span>·</span>Order <b>{settlementSuccess.reference}</b></p>
+              {settlementPrintData && <button className="pos-success-print" type="button" onClick={() => window.print()}>Print settlement receipt</button>}
             </div>
           </section>
         </div>

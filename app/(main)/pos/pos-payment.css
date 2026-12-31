@@ -1925,6 +1925,9 @@
 .pos-success-amount strong { display: block; margin-top: 5px; color: #493522; font-size: 26px; font-weight: 950; font-variant-numeric: tabular-nums; }
 .pos-success-bill { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 11px 0 0; color: #937E66; font-size: 11px; animation: pos-success-rise .5s .84s both; }
 .pos-success-bill b { color: #684830; letter-spacing: .035em; }
+.pos-success-print { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; margin-top: 15px; padding: 0 19px; border: 0; border-radius: 9px; background: #684830; color: #fff; font-size: 11px; font-weight: 850; cursor: pointer; box-shadow: 0 5px 13px rgba(104,72,48,.2); }
+.pos-success-print:hover { background: #503722; }
+.pos-success-print:focus-visible { outline: 3px solid #B37E4C; outline-offset: 2px; }
 .pos-success-confetti { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
 .pos-success-confetti i { position: absolute; top: -15px; width: 8px; height: 13px; border-radius: 2px; opacity: 0; animation: pos-success-confetti-fall 2.8s .24s ease-in both; }
 @keyframes pos-success-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
@@ -2503,3 +2506,190 @@
 .pos-page .pos-payment-entry-actions button.is-primary:disabled { border-color: #806B56; background: #806B56; color: #fff; opacity: 1; }
 .pos-payment-cost-warning { margin: 7px 10px 0; padding: 7px 9px; border: 1px solid #E8C7B9; border-radius: 7px; background: #FFF4F0; color: #8D4134; font-size: 9px; font-weight: 750; line-height: 1.4; }
 .pos-payment-cost-missing { color: #A54135; font-size: 9px; font-weight: 850; white-space: nowrap; }
+
+/* POS menu tiles: use compact content-sized rows and avoid empty image wells. */
+.pos-page .pos-product-image-area.is-empty { display: none; }
+@media (min-width: 768px) {
+  .pos-page .pos-product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(184px, 1fr));
+    grid-auto-rows: minmax(128px, max-content);
+    align-content: start;
+  }
+  .pos-page .pos-product-tile,
+  .pos-page .pos-category-tile { height: auto; min-height: 128px; }
+  .pos-page .pos-product-main { min-height: 126px; }
+  .pos-page .pos-product-content { min-height: 104px; }
+}
+@media (max-width: 767px) {
+  .pos-page .pos-product-grid { grid-auto-rows: minmax(105px, max-content); }
+  .pos-page .pos-category-tile { height: auto; min-height: 105px; }
+}
+
+/* Match the customer confirmation and final settlement printouts to the POS receipt preview. */
+.pos-print-document { display: none; }
+@media print {
+  @page { size: 80mm auto; margin: 0; }
+  html, body { width: 80mm !important; min-width: 80mm !important; max-width: 80mm !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; background: #fff !important; }
+  html:has(.sh-shell.pos-shell), body:has(.sh-shell.pos-shell), .sh-shell.pos-shell, .sh-shell.pos-shell .sh-main-body.pos-main-body, .sh-shell.pos-shell .pos-page {
+    display: block !important; position: static !important; width: 80mm !important; min-width: 0 !important; max-width: none !important;
+    height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important;
+    overflow: visible !important; transform: none !important; contain: none !important; clip-path: none !important;
+  }
+  body * { visibility: hidden !important; }
+  .pos-print-document, .pos-print-document * { visibility: visible !important; }
+  .pos-print-document:not(.is-active) { display: none !important; }
+  .pos-print-document.is-active {
+    display: block !important; position: fixed !important; top: 0 !important; left: 0 !important; right: auto !important; bottom: auto !important;
+    width: 80mm !important; box-sizing: border-box !important; min-height: 0 !important; margin: 0 !important; padding: 4mm !important;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+    background: #fff !important; color: #111 !important; font: 8.5pt/1.32 Arial, Helvetica, sans-serif !important;
+    overflow: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .pos-print-document .pos-receipt-brand { display: grid !important; gap: 1mm !important; justify-items: center !important; margin: 0 0 3mm !important; padding: 0 0 3mm !important; border: 0 !important; border-bottom: .25mm dashed #777 !important; text-align: center !important; color: #111 !important; }
+  .pos-receipt-logo { display: block !important; width: 16mm !important; height: 16mm !important; margin: 0 auto 1mm !important; object-fit: contain !important; }
+  .pos-receipt-logo.is-settlement-logo { width: 13mm !important; height: 13mm !important; }
+  .pos-print-document .pos-receipt-brand small { color: #333 !important; font-size: 7pt !important; letter-spacing: .4px !important; }
+  .pos-receipt-powered { display: flex !important; align-items: center !important; justify-content: center !important; gap: 1.5mm !important; margin: 3mm 0 0 !important; padding: 2mm 0 0 !important; border-top: .25mm dashed #999 !important; color: #333 !important; }
+  .pos-receipt-powered span { font-size: 5.8pt !important; font-weight: 800 !important; letter-spacing: .45px !important; white-space: nowrap !important; }
+  .pos-receipt-powered img { display: block !important; width: 15mm !important; height: 8mm !important; object-fit: contain !important; }
+  .pos-receipt-powered b { color: #111 !important; font-size: 7pt !important; font-weight: 800 !important; white-space: nowrap !important; font-variant-numeric: tabular-nums !important; }
+  .pos-receipt-banner { margin: 2.5mm 0 2mm !important; padding: 1.7mm 1mm !important; background: #333 !important; color: #fff !important; text-align: center !important; font-size: 9.5pt !important; font-weight: 900 !important; letter-spacing: .6px !important; }
+  .pos-receipt-intro { margin: 0 0 2mm !important; color: #222 !important; font-size: 7.5pt !important; line-height: 1.35 !important; }
+  .pos-receipt-meta { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 1.6mm 2mm !important; margin: 2mm 0 2.5mm !important; }
+  .pos-receipt-meta > div { min-width: 0 !important; }
+  .pos-receipt-meta > div.is-wide { grid-column: 1 / -1 !important; }
+  .pos-receipt-meta b { display: block !important; margin-bottom: .3mm !important; color: #666 !important; font-size: 6.4pt !important; font-weight: 600 !important; letter-spacing: .2px !important; text-transform: uppercase !important; }
+  .pos-receipt-meta span { display: block !important; color: #111 !important; font-size: 7.4pt !important; font-weight: 700 !important; overflow-wrap: anywhere !important; }
+  .pos-receipt-food-band { margin: 2mm 0 1mm !important; padding: 1mm 1.5mm !important; background: #333 !important; color: #fff !important; font-size: 7.5pt !important; font-weight: 900 !important; letter-spacing: .5px !important; }
+  .pos-print-document .pos-receipt-table { width: 100% !important; max-width: 100% !important; border-collapse: collapse !important; table-layout: fixed !important; color: #111 !important; font-size: 6.5pt !important; margin-inline: 0 !important; }
+  .pos-print-document .pos-receipt-table tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+  .pos-print-document .pos-receipt-table th { padding: 1mm .3mm !important; border-bottom: .3mm solid #333 !important; background: #fff !important; color: #111 !important; font-size: 6.4pt !important; font-weight: 800 !important; text-align: left !important; vertical-align: bottom !important; }
+  .pos-print-document .pos-receipt-table td { padding: 1.2mm .3mm !important; border-bottom: .2mm dotted #999 !important; color: #111 !important; font-size: 7pt !important; text-align: right !important; vertical-align: top !important; overflow-wrap: anywhere !important; }
+  .pos-print-document .pos-receipt-table th:first-child,.pos-print-document .pos-receipt-table td:first-child { width: auto !important; text-align: left !important; }
+  .pos-print-document .pos-receipt-table th:nth-child(2),.pos-print-document .pos-receipt-table td:nth-child(2) { width: 7mm !important; }
+  .pos-print-document .pos-receipt-table th:nth-child(3),.pos-print-document .pos-receipt-table td:nth-child(3) { width: 12mm !important; }
+  .pos-print-document .pos-receipt-table th:nth-child(4),.pos-print-document .pos-receipt-table td:nth-child(4) { width: 14mm !important; }
+  .pos-print-document .pos-receipt-table th:nth-child(5),.pos-print-document .pos-receipt-table td:nth-child(5) { width: 13mm !important; }
+  .pos-print-document .pos-receipt-table td:first-child strong { display: block !important; font-size: 7.2pt !important; font-weight: 700 !important; }
+  .pos-print-document .pos-receipt-table td:first-child small { display: block !important; margin-top: .3mm !important; color: #555 !important; font-size: 6.4pt !important; }
+  .pos-receipt-totals { margin-top: 2.5mm !important; }
+  .pos-receipt-totals > div,.pos-receipt-payment { display: flex !important; justify-content: space-between !important; gap: 2mm !important; padding: .8mm .3mm !important; color: #111 !important; font-size: 7.5pt !important; }
+  .pos-receipt-totals > div b,.pos-receipt-payment b { text-align: right !important; font-variant-numeric: tabular-nums !important; white-space: nowrap !important; }
+  .pos-receipt-totals > div.is-discount b { color: #7A3025 !important; }
+  .pos-receipt-totals > div.is-total-discount { margin-top: .8mm !important; padding-top: 1.2mm !important; border-top: .2mm dashed #777 !important; font-weight: 900 !important; }
+  .pos-receipt-totals > div.is-grand { margin-top: 1mm !important; padding-top: 1.8mm !important; border-top: .3mm solid #333 !important; font-size: 9pt !important; font-weight: 900 !important; }
+  .pos-receipt-not-final,.pos-receipt-thanks { margin: 4mm 0 0 !important; padding-top: 2mm !important; border-top: .25mm dashed #777 !important; color: #111 !important; text-align: center !important; font-size: 8pt !important; font-weight: 900 !important; letter-spacing: .3px !important; line-height: 1.35 !important; }
+  .pos-receipt-payments-title { margin: 3mm 0 1mm !important; padding: 1mm 0 !important; border-top: .25mm dashed #777 !important; border-bottom: .25mm dashed #777 !important; color: #111 !important; text-align: center !important; font-size: 7.5pt !important; font-weight: 900 !important; letter-spacing: .5px !important; }
+  .pos-receipt-payment.is-paid { margin-top: 1mm !important; padding-top: 1.5mm !important; border-top: .3mm solid #333 !important; font-size: 8.5pt !important; font-weight: 900 !important; }
+}
+
+/* Keep Cancel / Customer Slip / Settlement in a pinned action dock while payment content scrolls. */
+@media screen {
+  .pos-payment-pane { position: relative !important; }
+  .pos-payment-pane .pos-payment-scroll {
+    padding-bottom: 88px !important;
+    scroll-padding-bottom: 88px !important;
+  }
+  .pos-payment-pane .pos-payment-actions {
+    position: absolute !important;
+    z-index: 90 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    display: grid !important;
+    grid-template-columns: minmax(0,1fr) repeat(3,minmax(112px,136px)) !important;
+    align-items: center !important;
+    flex: none !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    min-height: 68px !important;
+    margin: 0 !important;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom,0px)) !important;
+    border-top: 1px solid #E7DDD1 !important;
+    background: rgba(255,255,255,.98) !important;
+    box-shadow: 0 -5px 16px rgba(54,39,25,.08) !important;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  .pos-payment-pane .pos-payment-actions button {
+    width: auto !important;
+    min-width: 0 !important;
+    min-height: 46px !important;
+    flex: none !important;
+    white-space: nowrap !important;
+  }
+}
+@media screen and (max-width: 767px) {
+  .pos-payment-pane .pos-payment-scroll {
+    padding-bottom: calc(78px + env(safe-area-inset-bottom,0px)) !important;
+    scroll-padding-bottom: calc(78px + env(safe-area-inset-bottom,0px)) !important;
+  }
+  .pos-payment-pane .pos-payment-actions {
+    grid-template-columns: repeat(3,minmax(0,1fr)) !important;
+    gap: 6px !important;
+    min-height: 68px !important;
+    padding: 7px 7px calc(7px + env(safe-area-inset-bottom,0px)) !important;
+  }
+  .pos-payment-pane .pos-payment-settlement-status { display: none !important; }
+  .pos-payment-pane .pos-payment-actions button {
+    min-height: 48px !important;
+    padding: 0 4px !important;
+    gap: 5px !important;
+    font-size: clamp(8px,2.4vw,10px) !important;
+  }
+}
+/* Only pins Cancel / Customer Slip / Settlement. Append to the end of app/(main)/pos/pos-payment.css. */
+@media screen {
+  .pos-payment-pane { position: relative !important; }
+  .pos-payment-pane .pos-payment-scroll {
+    padding-bottom: 88px !important;
+    scroll-padding-bottom: 88px !important;
+  }
+  .pos-payment-pane .pos-payment-actions {
+    position: absolute !important;
+    z-index: 90 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    display: grid !important;
+    grid-template-columns: minmax(0,1fr) repeat(3,minmax(112px,136px)) !important;
+    align-items: center !important;
+    flex: none !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    min-height: 68px !important;
+    margin: 0 !important;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom,0px)) !important;
+    border-top: 1px solid #E7DDD1 !important;
+    background: rgba(255,255,255,.98) !important;
+    box-shadow: 0 -5px 16px rgba(54,39,25,.08) !important;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  .pos-payment-pane .pos-payment-actions button {
+    width: auto !important;
+    min-width: 0 !important;
+    min-height: 46px !important;
+    flex: none !important;
+    white-space: nowrap !important;
+  }
+}
+@media screen and (max-width: 767px) {
+  .pos-payment-pane .pos-payment-scroll {
+    padding-bottom: calc(78px + env(safe-area-inset-bottom,0px)) !important;
+    scroll-padding-bottom: calc(78px + env(safe-area-inset-bottom,0px)) !important;
+  }
+  .pos-payment-pane .pos-payment-actions {
+    grid-template-columns: repeat(3,minmax(0,1fr)) !important;
+    gap: 6px !important;
+    min-height: 68px !important;
+    padding: 7px 7px calc(7px + env(safe-area-inset-bottom,0px)) !important;
+  }
+  .pos-payment-pane .pos-payment-settlement-status { display: none !important; }
+  .pos-payment-pane .pos-payment-actions button {
+    min-height: 48px !important;
+    padding: 0 4px !important;
+    gap: 5px !important;
+    font-size: clamp(8px,2.4vw,10px) !important;
+  }
+}
