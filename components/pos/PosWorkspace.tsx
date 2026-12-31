@@ -796,6 +796,7 @@ export default function PosWorkspace() {
   const [remarkSearch, setRemarkSearch] = useState("");
   const itemRemarkInputRef = useRef<HTMLTextAreaElement | null>(null);
   const remarkPickerPanelRef = useRef<HTMLElement | null>(null);
+  const remarkPickerToggleRef = useRef<HTMLButtonElement | null>(null);
   const [comboSelectionDraft, setComboSelectionDraft] = useState<Record<string, string>>({});
   const [comboRmksDraft, setComboRmksDraft] = useState<Record<number, string>>({});
   const [panelsReversed, setPanelsReversed] = useState(false);
@@ -2306,7 +2307,7 @@ export default function PosWorkspace() {
   const handleRemarkPickerFocusExit = () => {
     window.setTimeout(() => {
       const focusedElement = document.activeElement;
-      if (focusedElement !== itemRemarkInputRef.current && !remarkPickerPanelRef.current?.contains(focusedElement)) {
+      if (focusedElement !== itemRemarkInputRef.current && focusedElement !== remarkPickerToggleRef.current && !remarkPickerPanelRef.current?.contains(focusedElement)) {
         setRemarkPickerOpen(false);
         setRemarkSearch("");
       }
@@ -4316,6 +4317,30 @@ export default function PosWorkspace() {
     setSearch("");
   };
 
+  const renderRemarkPickerToggle = (panelId: string) => (
+    <button
+      ref={remarkPickerToggleRef}
+      className="pos-remark-picker-toggle"
+      type="button"
+      aria-label={remarkPickerOpen ? "Hide item remark presets" : "Show item remark presets"}
+      aria-expanded={remarkPickerOpen}
+      aria-controls={panelId}
+      title={remarkPickerOpen ? "Hide remark presets" : "Show remark presets"}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => {
+        if (remarkPickerOpen) {
+          setRemarkPickerOpen(false);
+          setRemarkSearch("");
+          itemRemarkInputRef.current?.focus({ preventScroll: true });
+        } else {
+          setRemarkPickerOpen(true);
+        }
+      }}
+    >
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h8" /><circle cx="2.5" cy="5" r=".7" /><circle cx="2.5" cy="10" r=".7" /><circle cx="2.5" cy="15" r=".7" /></svg>
+    </button>
+  );
+
   const renderRemarkPickerPanel = (panelId: string) => (
     <aside
       className="pos-remark-picker-panel"
@@ -5012,7 +5037,16 @@ export default function PosWorkspace() {
           )}
 
           {visibleOrderPanelTab === "current" && (
-            <footer className="pos-order-actions">
+            <footer className={`pos-order-actions ${isAddingMoreToExistingOrder ? "has-new-order-action" : ""}`}>
+              {isAddingMoreToExistingOrder && (
+                <button
+                  className="pos-order-new-order"
+                  type="button"
+                  onClick={startNewRegistration}
+                  title="Discard this unsent batch and start a completely new order registration."
+                  aria-label="Get a new order and clear the unsent items"
+                >Get New Order</button>
+              )}
               <button className="pos-order-kot" type="button" onClick={sendKitchenTicket} disabled={!cart.length || kotSending} title={isAddingMoreToExistingOrder ? "Send only the new items in New Order; previously sent items are not resent." : "Send the New Order items as a KOT / BOT batch."} aria-label={isAddingMoreToExistingOrder ? "Send only newly added items as the next KOT / BOT batch" : "Send New Order items as KOT / BOT"}>KOT / BOT</button>
             </footer>
           )}
@@ -5872,20 +5906,22 @@ export default function PosWorkspace() {
               </div>
               <div className="pos-item-remark-editor pos-open-item-remark-editor">
                 <div className="pos-item-remark-toolbar">
-                  <label htmlFor="pos-open-item-remark">Item remarks <small>Click to show presets · text remains editable</small></label>
+                  <label htmlFor="pos-open-item-remark">Item remarks <small>Use the button to show presets · text remains editable</small></label>
                 </div>
-                <textarea
-                  id="pos-open-item-remark"
-                  ref={itemRemarkInputRef}
-                  aria-controls="pos-open-item-remark-picker-panel"
-                  rows={3}
-                  value={itemRemark}
-                  onFocus={() => setRemarkPickerOpen(true)}
-                  onBlur={handleRemarkPickerFocusExit}
-                  onChange={(event) => setItemRemark(event.target.value)}
-                  maxLength={500}
-                  placeholder="Add a preparation note or special request"
-                />
+                <div className="pos-item-remark-input">
+                  <textarea
+                    id="pos-open-item-remark"
+                    ref={itemRemarkInputRef}
+                    aria-controls="pos-open-item-remark-picker-panel"
+                    rows={3}
+                    value={itemRemark}
+                    onBlur={handleRemarkPickerFocusExit}
+                    onChange={(event) => setItemRemark(event.target.value)}
+                    maxLength={500}
+                    placeholder="Add a preparation note or special request"
+                  />
+                  {renderRemarkPickerToggle("pos-open-item-remark-picker-panel")}
+                </div>
               </div>
             </div>
             {renderRemarkPickerPanel("pos-open-item-remark-picker-panel")}
@@ -5983,20 +6019,22 @@ export default function PosWorkspace() {
               </div>
               <div className="pos-item-remark-editor">
                 <div className="pos-item-remark-toolbar">
-                  <label htmlFor="pos-quick-item-remark">Item Remark <small>Tap or focus to show presets · text remains editable</small></label>
+                  <label htmlFor="pos-quick-item-remark">Item Remark <small>Use the button to show presets · text remains editable</small></label>
                 </div>
-                <textarea
-                  id="pos-quick-item-remark"
-                  ref={itemRemarkInputRef}
-                  aria-controls="pos-quantity-remark-picker-panel"
-                  rows={3}
-                  value={itemRemark}
-                  onFocus={() => setRemarkPickerOpen(true)}
-                  onBlur={handleRemarkPickerFocusExit}
-                  onChange={(event) => setItemRemark(event.target.value)}
-                  placeholder="Add a preparation note or special request"
-                  maxLength={500}
-                />
+                <div className="pos-item-remark-input">
+                  <textarea
+                    id="pos-quick-item-remark"
+                    ref={itemRemarkInputRef}
+                    aria-controls="pos-quantity-remark-picker-panel"
+                    rows={3}
+                    value={itemRemark}
+                    onBlur={handleRemarkPickerFocusExit}
+                    onChange={(event) => setItemRemark(event.target.value)}
+                    placeholder="Add a preparation note or special request"
+                    maxLength={500}
+                  />
+                  {renderRemarkPickerToggle("pos-quantity-remark-picker-panel")}
+                </div>
               </div>
               {serviceType === "Dining" && selectedTable ? (
                 <section className="pos-dining-person-picker" aria-label="Assign item to diners">

@@ -2500,3 +2500,4 @@
   }
   .pos-payment-column-grip span { font-size: 15px; font-weight: 900; line-height: 1; }
 }
+.pos-page .pos-payment-entry-actions button.is-primary:disabled { border-color: #806B56; background: #806B56; color: #fff; opacity: 1; }

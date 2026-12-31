@@ -2511,8 +2511,21 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
 .pos-item-remark-toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
 .pos-item-remark-toolbar > label { display: grid; gap: 2px; color: var(--pos-ink); font-size: 10px; font-weight: 750; }
 .pos-item-remark-toolbar > label small { color: var(--pos-muted); font-size: 8px; font-weight: 500; }
-.pos-item-remark-editor > textarea { display: block; width: 100%; min-height: 78px; padding: 8px 9px; border: 1px solid var(--pos-line); border-radius: 8px; background: #FCF9F5; color: var(--pos-ink); font: inherit; font-size: 10px; line-height: 1.45; resize: vertical; }
-.pos-item-remark-editor > textarea:focus { outline: 2px solid rgba(104,72,48,.18); border-color: #B99B76; }
+.pos-item-remark-input { position: relative; min-width: 0; }
+.pos-item-remark-input > textarea { display: block; width: 100%; min-height: 78px; padding: 8px 42px 8px 9px; border: 1px solid var(--pos-line); border-radius: 8px; background: #FCF9F5; color: var(--pos-ink); font: inherit; font-size: 10px; line-height: 1.45; resize: vertical; }
+.pos-item-remark-input > textarea:focus { outline: 2px solid rgba(104,72,48,.18); border-color: #B99B76; }
+.pos-remark-picker-toggle { position: absolute; top: 50%; right: 7px; display: grid; width: 30px; height: 32px; place-items: center; transform: translateY(-50%); border: 1px solid #D9C7B0; border-radius: 7px; background: #FFFEFC; color: #684830; cursor: pointer; box-shadow: 0 1px 3px rgba(69,48,29,.08); }
+.pos-remark-picker-toggle:hover, .pos-remark-picker-toggle[aria-expanded="true"] { border-color: #B99B76; background: #F5EBDD; }
+.pos-remark-picker-toggle:focus-visible { outline: 2px solid rgba(104,72,48,.28); outline-offset: 2px; }
+.pos-remark-picker-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.6; }
+.pos-remark-picker-toggle svg circle { fill: currentColor; stroke: none; }
+.pos-page .pos-button-primary:disabled,
+.pos-modal-item-quantity .pos-modal-actions > .pos-button-primary:disabled,
+.pos-modal-open-item .pos-modal-actions > .pos-button-primary:disabled { border-color: #806B56 !important; background: #806B56 !important; color: #fff !important; -webkit-text-fill-color: #fff !important; opacity: 1 !important; filter: none !important; }
+.pos-modal-item-quantity .pos-modal-actions > .pos-button-primary,
+.pos-modal-open-item .pos-modal-actions > .pos-button-primary { color: #fff !important; -webkit-text-fill-color: #fff !important; }
+.pos-page .pos-order-actions button.pos-order-kot:disabled,
+.pos-page .pos-footer-button.pos-footer-pay:disabled { border-color: #806B56; background: #806B56; color: #fff; opacity: 1; }
 .pos-remark-picker-panel { position: absolute; z-index: 180; top: 60px; left: 12px; display: flex; width: min(300px, calc(100% - 24px)); min-width: 0; max-height: min(55dvh, 460px); flex-direction: column; overflow: hidden; border: 1px solid #DCCDBB; border-radius: 10px; background: #FFFEFC; box-shadow: 0 6px 18px rgba(69,48,29,.16); }
 .pos-remark-picker-panel[hidden] { display: none; }
 .pos-remark-picker-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 10px; border-bottom: 1px solid var(--pos-line-2); background: #FCFAF7; }
@@ -2885,3 +2898,8 @@ body.pos-resizing * { cursor: col-resize !important; }
 .pos-previous-line-details > .pos-previous-tree-branch { position: relative; display: grid; gap: 3px; margin: 1px 0 0 3px; padding: 1px 0 1px 8px; border-left: 1px solid #C7B59E; }
 .pos-previous-tree-branch > small { position: relative; color: #78664F !important; font-size: 7px !important; font-weight: 600 !important; line-height: 1.3; }
 .pos-previous-tree-branch > small::before { position: absolute; top: 0; left: -9px; width: 6px; height: 6px; border-bottom: 1px solid #C7B59E; border-left: 1px solid #C7B59E; border-radius: 0 0 0 4px; content: ""; }
+
+.pos-order-actions.has-new-order-action { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pos-order-actions button.pos-order-new-order { min-width: 0; border-color: #CDB99D; background: #FFFDFB; color: var(--pos-brown); font-weight: 850; }
+.pos-order-actions button.pos-order-new-order:hover:not(:disabled) { border-color: #B99B76; background: #F4EADB; }
+.pos-order-actions button.pos-order-kot { min-width: 0; }
