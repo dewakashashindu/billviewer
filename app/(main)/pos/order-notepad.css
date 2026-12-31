@@ -499,6 +499,7 @@
 .dining-table:hover:not(:disabled) { filter: brightness(.97); }
 .dining-table:disabled { cursor: not-allowed; opacity: .75; }
 .dining-table.is-occupied { border-color: #e7c9c2; background: #fbf0ee; color: #9e493d; }
+.dining-table.is-reserved { border-color: #e4ca8a; background: #fff5db; color: #85621f; }
 .dining-table.is-under { border-color: #e8d1a5; background: #fff8e8; color: #87621f; }
 .dining-table.is-selected { border-color: #2f5a38; box-shadow: 0 0 0 3px rgba(63, 112, 72, .25); }
 .dining-table.is-exact-fit { animation: dining-exact-ripple 1.6s ease-in-out infinite; }

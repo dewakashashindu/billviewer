@@ -15,6 +15,12 @@ export interface PosTableConfigurationRecord {
   /** null means this POS table record has no SeatingCapacity value set. */
   seatingCapacity: number | null;
   listingOrder: number;
+  /** Tbl_Tables.Vaccant: Y = available, N = occupied, R = reserved. */
+  vacantStatus: string;
+  /** Saved top-left coordinates from the floor plan designer, in percent. */
+  bTop: number;
+  bLeft: number;
+  reservationId: string;
 }
 
 export interface PosTableConfigurationGroup {
@@ -55,23 +61,21 @@ export async function getPosTableConfigurationDataAction(): Promise<PosTableConf
     const pool = await getPool();
     const [groupResult, tableResult] = await Promise.all([
       pool.request().query(`
-        SELECT
-          LTRIM(RTRIM(g.GroupID)) AS GroupID,
-          LTRIM(RTRIM(g.GroupName)) AS GroupName,
-          (SELECT COUNT(*)
-             FROM dbo.Tbl_Tables t WITH (NOLOCK)
-            WHERE t.Enable = 1
-              AND (LTRIM(RTRIM(t.TableGroup)) = LTRIM(RTRIM(g.GroupID))
-                   OR LTRIM(RTRIM(t.TableGroup)) = LTRIM(RTRIM(g.GroupName)))) AS TableCount
+        SELECT LTRIM(RTRIM(g.GroupID)) AS GroupID,
+               LTRIM(RTRIM(g.GroupName)) AS GroupName
         FROM [dbo].[Tbl_TableGroup] g WITH (NOLOCK)
         WHERE g.Enable = 1
-        ORDER BY LTRIM(RTRIM(g.GroupName));
+        ORDER BY LTRIM(RTRIM(g.GroupName)), LTRIM(RTRIM(g.GroupID));
       `),
       pool.request().query(`
         SELECT
           LTRIM(RTRIM(t.TableNo)) AS TableNo,
           LTRIM(RTRIM(ISNULL(t.TableGroup, ''))) AS TableGroup,
           t.SeatingCapacity AS SeatingCapacity,
+          LTRIM(RTRIM(ISNULL(t.Vaccant, 'N'))) AS Vaccant,
+          ISNULL(t.BTop, 0) AS BTop,
+          ISNULL(t.BLEFT, 0) AS BLEFT,
+          LTRIM(RTRIM(ISNULL(t.ResID, ''))) AS ResID,
           LTRIM(RTRIM(ISNULL(g.GroupID, ''))) AS GroupID,
           LTRIM(RTRIM(ISNULL(g.GroupName, ''))) AS GroupName,
           ISNULL(t.ListingOrder, 0) AS ListingOrder
@@ -87,7 +91,7 @@ export async function getPosTableConfigurationDataAction(): Promise<PosTableConf
           ORDER BY CASE
             WHEN LTRIM(RTRIM(tg.GroupID)) = LTRIM(RTRIM(ISNULL(t.TableGroup, ''))) THEN 0
             ELSE 1
-          END, LTRIM(RTRIM(tg.GroupName))
+          END, LTRIM(RTRIM(tg.GroupName)), LTRIM(RTRIM(tg.GroupID))
         ) g
         WHERE t.Enable = 1
         ORDER BY
@@ -98,11 +102,20 @@ export async function getPosTableConfigurationDataAction(): Promise<PosTableConf
       `),
     ]);
 
-    const groups: PosTableConfigurationGroup[] = groupResult.recordset.map((row) => ({
-      groupId: String(row.GroupID ?? "").trim(),
-      groupName: String(row.GroupName ?? "").trim(),
-      tableCount: Number(row.TableCount ?? 0),
-    }));
+    const tableCountsByGroup = new Map<string, number>();
+    for (const row of tableResult.recordset) {
+      const groupId = String(row.GroupID ?? "").trim().toLocaleUpperCase();
+      if (groupId) tableCountsByGroup.set(groupId, (tableCountsByGroup.get(groupId) ?? 0) + 1);
+    }
+    const seenGroupKeys = new Set<string>();
+    const groups: PosTableConfigurationGroup[] = groupResult.recordset.flatMap((row) => {
+      const groupId = String(row.GroupID ?? "").trim();
+      const groupName = String(row.GroupName ?? "").trim();
+      const key = (groupId || groupName).toLocaleUpperCase();
+      if (!key || seenGroupKeys.has(key)) return [];
+      seenGroupKeys.add(key);
+      return [{ groupId, groupName, tableCount: tableCountsByGroup.get(key) ?? 0 }];
+    });
 
     const tables: PosTableConfigurationRecord[] = tableResult.recordset.map((row) => {
       const rawCapacity = row.SeatingCapacity;
@@ -116,6 +129,10 @@ export async function getPosTableConfigurationDataAction(): Promise<PosTableConf
           ? numericCapacity
           : null,
         listingOrder: Number(row.ListingOrder ?? 0),
+        vacantStatus: String(row.Vaccant ?? "N").trim().toUpperCase(),
+        bTop: Number(row.BTop ?? 0),
+        bLeft: Number(row.BLEFT ?? 0),
+        reservationId: String(row.ResID ?? "").trim(),
       };
     }).filter((row) => row.tableNo);
 

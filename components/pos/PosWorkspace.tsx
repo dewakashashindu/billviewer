@@ -1,9 +1,9 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { getPosTableConfigurationDataAction, type PosTableConfigurationRecord } from "@/app/actions/posTableConfiguration";
+import { getPosTableConfigurationDataAction, type PosTableConfigurationGroup, type PosTableConfigurationRecord } from "@/app/actions/posTableConfiguration";
 import { getPosPaymentModesAction } from "@/app/actions/posPaymentModes";
 import type { MenuLevelNode, PosComboType, PosMenuItem } from "@/lib/menuTypes";
 import { calculateForwardTotal, type ForwardCalculationConfig, type ForwardCalculationResult } from "@/lib/forwardCalculation";
@@ -152,8 +152,7 @@ type ServiceSwitchSnapshot = {
   capacityOverride: TableCapacityApproval | null;
   paxDraft: PaxDraft;
   diningSetupInProgress: boolean;
-  selectedMapTable: number;
-  tableStatusFilter: "all" | "available" | "occupied";
+  selectedMapTable: string;
   steward: string;
   customer: CustomerDetails;
   customerDraft: CustomerDetails;
@@ -244,42 +243,25 @@ const compareMenuNames = (left: string, right: string) =>
   left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
 
 type TableShape = "round" | "square" | "rect" | "long";
-type TableLayoutPoint = { number: number; x: number; y: number; shape: TableShape; chairs: number };
+type TableLayoutPoint = {
+  tableNo: string;
+  x: number;
+  y: number;
+  shape: TableShape;
+  chairs: number;
+  vacant: boolean;
+  reserved: boolean;
+};
 type DiningArea = {
+  groupId: string;
   name: string;
   count: number;
-  occupied: readonly number[];
-  shape: string;
-  outline: "room" | "l" | "patio";
+  outline: "room";
   fixture: string;
+  autoGrid: boolean;
+  boardHeight: number;
   layout: readonly TableLayoutPoint[];
 };
-
-const TABLE_AREAS: readonly DiningArea[] = [
-  {
-    name: "In House", count: 12, occupied: [2, 5, 9], shape: "Rectangular indoor room", outline: "room", fixture: "Service station",
-    layout: [
-      { number: 1, x: 13, y: 22, shape: "round", chairs: 4 }, { number: 2, x: 38, y: 22, shape: "rect", chairs: 6 }, { number: 3, x: 63, y: 22, shape: "square", chairs: 2 }, { number: 4, x: 87, y: 22, shape: "round", chairs: 4 },
-      { number: 5, x: 13, y: 51, shape: "rect", chairs: 6 }, { number: 6, x: 38, y: 51, shape: "round", chairs: 4 }, { number: 7, x: 63, y: 51, shape: "long", chairs: 8 }, { number: 8, x: 87, y: 51, shape: "square", chairs: 2 },
-      { number: 9, x: 13, y: 80, shape: "round", chairs: 4 }, { number: 10, x: 38, y: 80, shape: "square", chairs: 2 }, { number: 11, x: 63, y: 80, shape: "rect", chairs: 6 }, { number: 12, x: 87, y: 80, shape: "round", chairs: 4 },
-    ],
-  },
-  {
-    name: "Outside", count: 8, occupied: [4], shape: "L-shaped outdoor area", outline: "l", fixture: "Garden edge",
-    layout: [
-      { number: 1, x: 13, y: 22, shape: "round", chairs: 4 }, { number: 2, x: 38, y: 22, shape: "square", chairs: 2 }, { number: 3, x: 63, y: 22, shape: "rect", chairs: 6 }, { number: 4, x: 87, y: 22, shape: "round", chairs: 4 },
-      { number: 5, x: 13, y: 51, shape: "round", chairs: 4 },
-      { number: 6, x: 13, y: 80, shape: "round", chairs: 4 }, { number: 7, x: 38, y: 80, shape: "long", chairs: 8 }, { number: 8, x: 57, y: 80, shape: "square", chairs: 2 },
-    ],
-  },
-  {
-    name: "Outside 2", count: 6, occupied: [1, 6], shape: "Open patio area", outline: "patio", fixture: "Walkway",
-    layout: [
-      { number: 1, x: 20, y: 28, shape: "round", chairs: 4 }, { number: 2, x: 50, y: 28, shape: "rect", chairs: 6 }, { number: 3, x: 80, y: 28, shape: "square", chairs: 2 },
-      { number: 4, x: 20, y: 72, shape: "long", chairs: 8 }, { number: 5, x: 50, y: 72, shape: "round", chairs: 4 }, { number: 6, x: 80, y: 72, shape: "rect", chairs: 6 },
-    ],
-  },
-];
 
 const SAMPLE_HISTORY = [
   { invoice: "INV-1042", amount: 6450, date: "02 Dec 2026", visits: 4 },
@@ -535,7 +517,7 @@ const toggleRemarkSuggestion = (current: string, suggestion: string) => {
 const hasRemarkSuggestion = (current: string, suggestion: string) =>
   current.split(";").some((note) => note.trim().toLocaleLowerCase() === suggestion.toLocaleLowerCase());
 
-const tableLabel = (number: number) => `T-${String(number).padStart(2, "0")}`;
+const tableLabel = (tableNo: string) => tableNo.trim();
 
 const normalizedTableNo = (value: string) => {
   const compact = value.trim().toLocaleUpperCase().replace(/^TABLE\s*/, "").replace(/[^A-Z0-9]/g, "");
@@ -550,12 +532,16 @@ const tableSeatCapacity = (
   records: PosTableConfigurationRecord[],
   layoutFallback: number,
 ) => {
-  const [tableNo = "", groupName = ""] = tableContext.split(" · ");
+  const [tableNo = "", groupLabel = ""] = tableContext.split(" · ");
   const tableKey = normalizedTableNo(tableNo);
   const matches = records.filter((record) => normalizedTableNo(record.tableNo) === tableKey);
+  const groupIdHint = groupLabel.match(/\[([^\]]+)\]\s*$/)?.[1] ?? "";
+  const groupName = groupIdHint ? groupLabel.replace(/\s*\[[^\]]+\]\s*$/, "").trim() : groupLabel;
   const normalizedGroup = normalizedTableGroup(groupName);
-  const record = matches.find((candidate) =>
-    [candidate.groupName, candidate.tableGroup, candidate.groupId]
+  const normalizedGroupId = normalizedTableGroup(groupIdHint);
+  const record = matches.find((candidate) => groupIdHint
+    ? normalizedTableGroup(candidate.groupId) === normalizedGroupId
+    : [candidate.groupName, candidate.tableGroup, candidate.groupId]
       .some((group) => group && normalizedTableGroup(group) === normalizedGroup),
   ) ?? (matches.length === 1 ? matches[0] : undefined);
   const databaseCapacity = record?.seatingCapacity;
@@ -820,14 +806,18 @@ export default function PosWorkspace() {
   const regGripRef = useRef<HTMLDivElement | null>(null);
   const ordersLayoutRef = useRef<HTMLDivElement | null>(null);
   const ordGripRef = useRef<HTMLDivElement | null>(null);
+  const paymentItemsGripRef = useRef<HTMLDivElement | null>(null);
+  const paymentSummaryGripRef = useRef<HTMLDivElement | null>(null);
   const [serviceType, setServiceType] = useState<ServiceType>("Take Away");
   const [pendingServiceType, setPendingServiceType] = useState<ServiceType | null>(null);
   const serviceSwitchSnapshotRef = useRef<ServiceSwitchSnapshot | null>(null);
-  const [areaName, setAreaName] = useState<string>(TABLE_AREAS[0].name);
+  const [areaName, setAreaName] = useState<string>("");
   const [selectedTable, setSelectedTable] = useState("");
+  const [tableGroups, setTableGroups] = useState<PosTableConfigurationGroup[]>([]);
   const [tableRecords, setTableRecords] = useState<PosTableConfigurationRecord[]>([]);
   const [tableConfigurationError, setTableConfigurationError] = useState("");
   const [tableConfigurationLoading, setTableConfigurationLoading] = useState(true);
+  const [tableConfigurationReload, setTableConfigurationReload] = useState(0);
   const [localPaxCount, setLocalPaxCount] = useState(1);
   const [foreignPaxCount, setForeignPaxCount] = useState(0);
   const [paxDraft, setPaxDraft] = useState<PaxDraft>({ local: "1", foreign: "0" });
@@ -848,8 +838,7 @@ export default function PosWorkspace() {
   const [paxPhotoDrafts, setPaxPhotoDrafts] = useState<Record<string, string>>({});
   const [paxPhotos, setPaxPhotos] = useState<Record<string, string>>({});
   const [diningSetupInProgress, setDiningSetupInProgress] = useState(false);
-  const [selectedMapTable, setSelectedMapTable] = useState(1);
-  const [tableStatusFilter, setTableStatusFilter] = useState<"all" | "available" | "occupied">("all");
+  const [selectedMapTable, setSelectedMapTable] = useState("");
   const [stewards, setStewards] = useState<Steward[]>([]);
   const [stewardsLoading, setStewardsLoading] = useState(true);
   const [stewardsError, setStewardsError] = useState("");
@@ -1041,17 +1030,20 @@ export default function PosWorkspace() {
   useEffect(() => {
     let cancelled = false;
     const loadTableCapacity = async () => {
+      setTableConfigurationLoading(true);
       try {
         const result = await getPosTableConfigurationDataAction();
         if (!result.success || !result.data) {
           throw new Error(result.error || "Unable to load live table capacities.");
         }
         if (!cancelled) {
+          setTableGroups(result.data.groups);
           setTableRecords(result.data.tables);
           setTableConfigurationError("");
         }
       } catch (error) {
         if (!cancelled) {
+          setTableGroups([]);
           setTableRecords([]);
           setTableConfigurationError(error instanceof Error ? error.message : "Unable to load live table capacities.");
         }
@@ -1061,7 +1053,17 @@ export default function PosWorkspace() {
     };
     void loadTableCapacity();
     return () => { cancelled = true; };
-  }, []);
+  }, [tableConfigurationReload]);
+
+  useEffect(() => {
+    if (!tableGroups.length) {
+      setAreaName("");
+      return;
+    }
+    setAreaName((current) => tableGroups.some((group) => (group.groupName || group.groupId) === current)
+      ? current
+      : tableGroups[0].groupName || tableGroups[0].groupId);
+  }, [tableGroups]);
 
   useEffect(() => {
     if (!onScreenKeyboardEnabled) return;
@@ -1292,7 +1294,7 @@ export default function PosWorkspace() {
     ? menuItems
       .filter((item) => item.name.trim().toLocaleLowerCase().startsWith(searchTerm))
       .sort((left, right) => compareMenuNames(left.name, right.name) || left.id.localeCompare(right.id, undefined, { numeric: true }))
-      .slice(0, 8)
+      .slice(0, 5)
     : [], [menuItems, searchTerm]);
   const pathItems = useMemo(() => {
     // Search is global and returns item names that start with the typed prefix.
@@ -1404,10 +1406,82 @@ export default function PosWorkspace() {
   const historyTotal = historyMatchesSample
     ? SAMPLE_HISTORY.reduce((sum, row) => sum + row.amount, 0)
     : 0;
-  const currentArea = TABLE_AREAS.find((area) => area.name === areaName) ?? TABLE_AREAS[0];
-  const visibleMapTables = currentArea.layout.filter((table) =>
-    tableStatusFilter === "all" || (currentArea.occupied.includes(table.number) ? "occupied" : "available") === tableStatusFilter,
-  );
+  const tableAreas = useMemo<DiningArea[]>(() => {
+    const groupNameFrequency = new Map<string, number>();
+    for (const group of tableGroups) {
+      const nameKey = normalizedTableGroup(group.groupName);
+      if (nameKey) groupNameFrequency.set(nameKey, (groupNameFrequency.get(nameKey) ?? 0) + 1);
+    }
+    return tableGroups.map((group) => {
+      const groupKey = normalizedTableGroup(group.groupId);
+      const nameKey = normalizedTableGroup(group.groupName);
+      const records = tableRecords.filter((record) => normalizedTableGroup(record.groupId) === groupKey)
+        .sort((a, b) => a.listingOrder - b.listingOrder || a.tableNo.localeCompare(b.tableNo));
+      const fallbackColumns = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(records.length || 1))));
+      const fallbackRows = Math.max(1, Math.ceil(records.length / fallbackColumns));
+      const positionedLayout = records.map((record, index): TableLayoutPoint => {
+        const savedPosition = Number.isFinite(record.bTop) && Number.isFinite(record.bLeft)
+          && (record.bTop !== 0 || record.bLeft !== 0)
+          && record.bTop >= 0 && record.bTop <= 100 && record.bLeft >= 0 && record.bLeft <= 100;
+        const colIndex = index % fallbackColumns;
+        const rowIndex = Math.floor(index / fallbackColumns);
+        const x = savedPosition
+          ? Math.max(5, Math.min(95, record.bLeft + 5.6))
+          : ((colIndex + 0.5) / fallbackColumns) * 100;
+        const y = savedPosition
+          ? Math.max(10, Math.min(90, record.bTop + 10.5))
+          : ((rowIndex + 0.5) / fallbackRows) * 100;
+        const status = record.vacantStatus.toUpperCase();
+        return {
+          tableNo: record.tableNo,
+          x,
+          y,
+          shape: "rect",
+          chairs: Math.max(0, record.seatingCapacity ?? 0),
+          vacant: status === "Y" || status === "1",
+          reserved: status === "R",
+        };
+      });
+      const hasCrowdedSavedPositions = positionedLayout.some((table, index) =>
+        positionedLayout.slice(index + 1).some((other) => Math.abs(table.x - other.x) < 22 && Math.abs(table.y - other.y) < 26),
+      );
+      const autoGrid = records.length > 16 || hasCrowdedSavedPositions;
+      const gridColumns = 5;
+      const gridRows = Math.max(1, Math.ceil(records.length / gridColumns));
+      const layout = autoGrid
+        ? records.map((record, index): TableLayoutPoint => {
+          const colIndex = index % gridColumns;
+          const rowIndex = Math.floor(index / gridColumns);
+          const status = record.vacantStatus.toUpperCase();
+          return {
+            tableNo: record.tableNo,
+            x: ((colIndex + 0.5) / gridColumns) * 100,
+            y: ((rowIndex + 0.5) / gridRows) * 100,
+            shape: "rect",
+            chairs: Math.max(0, record.seatingCapacity ?? 0),
+            vacant: status === "Y" || status === "1",
+            reserved: status === "R",
+          };
+        })
+        : positionedLayout;
+      const baseName = group.groupName || group.groupId;
+      const name = (groupNameFrequency.get(nameKey) ?? 0) > 1 ? `${baseName} [${group.groupId}]` : baseName;
+      return {
+        groupId: group.groupId,
+        name,
+        count: records.length,
+        outline: "room",
+        fixture: "",
+        autoGrid,
+        boardHeight: autoGrid ? Math.max(600, gridRows * 150 + 100) : 455,
+        layout,
+      };
+    });
+  }, [tableGroups, tableRecords]);
+  const currentArea = tableAreas.find((area) => area.name === areaName) ?? tableAreas[0] ?? {
+    groupId: "", name: "", count: 0, outline: "room" as const, fixture: "", autoGrid: false, boardHeight: 455, layout: [] as TableLayoutPoint[],
+  };
+  const visibleMapTables = currentArea.layout;
   const parsedLocalPax = Number(paxDraft.local);
   const parsedForeignPax = Number(paxDraft.foreign);
   const tablePaxLocal = Number.isInteger(parsedLocalPax) ? Math.max(0, parsedLocalPax) : 0;
@@ -1415,19 +1489,18 @@ export default function PosWorkspace() {
   const tablePaxTotal = tablePaxLocal + tablePaxForeign;
   const registrationPaxTotal = localPaxCount + foreignPaxCount;
   const capacityForMapTable = (tableAreaName: string, table: TableLayoutPoint) =>
-    tableSeatCapacity(`${tableLabel(table.number)} · ${tableAreaName}`, tableRecords, table.chairs);
-  const currentAreaTotalSeatingCapacity = currentArea.layout.reduce((sum, table) => sum + capacityForMapTable(areaName, table), 0);
+    tableSeatCapacity(`${table.tableNo} · ${tableAreaName}`, tableRecords, table.chairs);
   const paxEligibleMapTables = tablePaxTotal > 0
-    ? currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number) && capacityForMapTable(areaName, table) >= tablePaxTotal)
+    ? currentArea.layout.filter((table) => table.vacant && !table.reserved && capacityForMapTable(areaName, table) >= tablePaxTotal)
     : [];
   const paxUnderCapacityMapTables = tablePaxTotal > 0
-    ? currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number) && capacityForMapTable(areaName, table) < tablePaxTotal)
+    ? currentArea.layout.filter((table) => table.vacant && !table.reserved && capacityForMapTable(areaName, table) < tablePaxTotal)
     : [];
   const exactPaxTableCount = paxEligibleMapTables.filter((table) => capacityForMapTable(areaName, table) === tablePaxTotal).length;
   const selectedTableParts = selectedTable.split(" · ");
-  const selectedTableNumber = Number(selectedTableParts[0]?.match(/(\d+)/)?.[1]);
-  const selectedTableArea = TABLE_AREAS.find((area) => area.name === selectedTableParts[1]);
-  const selectedTableFallbackCapacity = selectedTableArea?.layout.find((table) => table.number === selectedTableNumber)?.chairs ?? 0;
+  const selectedTableNo = selectedTableParts[0] ?? "";
+  const selectedTableArea = tableAreas.find((area) => area.name === selectedTableParts[1]);
+  const selectedTableFallbackCapacity = selectedTableArea?.layout.find((table) => table.tableNo === selectedTableNo)?.chairs ?? 0;
   const selectedDiningCapacity = serviceType === "Dining" && selectedTable
     ? tableSeatCapacity(selectedTable, tableRecords, selectedTableFallbackCapacity)
     : 0;
@@ -1854,6 +1927,71 @@ export default function PosWorkspace() {
     window.addEventListener("pointerup", onUp);
   };
 
+  const applyPaymentColumnWidths = (container: HTMLElement, firstWidth: number, summaryWidth: number) => {
+    const style = window.getComputedStyle(container);
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const padding = px(style.paddingLeft) + px(style.paddingRight);
+    const gap = px(style.columnGap);
+    const trackSpace = Math.max(0, container.clientWidth - padding - gap * 2);
+    const firstMin = 380;
+    const summaryMin = 300;
+    const tenderMin = 440;
+    const tenderMax = trackSpace * 0.55;
+    const firstMax = Math.max(firstMin, Math.min(trackSpace * 0.52, trackSpace - summaryMin - tenderMin));
+    const boundedFirst = Math.max(firstMin, Math.min(firstMax, firstWidth));
+    const boundedSummaryMin = Math.max(summaryMin, trackSpace - boundedFirst - tenderMax);
+    const summaryMax = Math.max(boundedSummaryMin, Math.min(trackSpace * 0.40, trackSpace - boundedFirst - tenderMin));
+    const boundedSummary = Math.max(boundedSummaryMin, Math.min(summaryMax, summaryWidth));
+    container.style.gridTemplateColumns = `${Math.round(boundedFirst)}px ${Math.round(boundedSummary)}px minmax(${tenderMin}px, 1fr)`;
+  };
+
+  const beginPaymentColumnResize = (event: ReactPointerEvent<HTMLDivElement>, divider: 0 | 1) => {
+    const container = event.currentTarget.parentElement;
+    if (!container || window.innerWidth < 1271) return;
+    const items = container.querySelector<HTMLElement>(".pos-payment-item-card");
+    const summary = container.querySelector<HTMLElement>(".pos-payment-summary-card");
+    if (!items || !summary) return;
+    event.preventDefault();
+    const initialFirst = items.getBoundingClientRect().width;
+    const initialSummary = summary.getBoundingClientRect().width;
+    const style = window.getComputedStyle(container);
+    const gap = Number.parseFloat(style.columnGap) || 0;
+    const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+    const rect = container.getBoundingClientRect();
+    const apply = (clientX: number) => {
+      const first = divider === 0
+        ? clientX - rect.left - paddingLeft - gap / 2
+        : initialFirst;
+      const second = divider === 0
+        ? initialSummary
+        : clientX - rect.left - paddingLeft - initialFirst - gap * 1.5;
+      applyPaymentColumnWidths(container, first, second);
+    };
+    const onMove = (moveEvent: PointerEvent) => apply(moveEvent.clientX);
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("pos-resizing");
+    };
+    document.body.classList.add("pos-resizing");
+    apply(event.clientX);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const onPaymentColumnGripKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, divider: 0 | 1) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const container = event.currentTarget.parentElement;
+    const items = container?.querySelector<HTMLElement>(".pos-payment-item-card");
+    const summary = container?.querySelector<HTMLElement>(".pos-payment-summary-card");
+    if (!container || !items || !summary) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 20 : -20;
+    const first = items.getBoundingClientRect().width;
+    const second = summary.getBoundingClientRect().width;
+    applyPaymentColumnWidths(container, divider === 0 ? first + delta : first, divider === 1 ? second + delta : second);
+  };
+
   // Keep the registration grip pinned to the menu/order boundary. This only
   // adjusts POSITION — visibility is CSS-controlled so the grip can never get
   // stuck hidden by a stale measurement. A ResizeObserver re-runs it after any
@@ -1930,6 +2068,42 @@ export default function PosWorkspace() {
     // re-run on return so the observer binds to the fresh elements.
   }, [selectedPaymentOrder?.id, paymentPanelsReversed, activeSection]);
 
+  useEffect(() => {
+    const container = ordersLayoutRef.current?.querySelector<HTMLElement>(".pos-payment-scroll");
+    const firstGrip = paymentItemsGripRef.current;
+    const secondGrip = paymentSummaryGripRef.current;
+    if (!container || !firstGrip || !secondGrip) return;
+    let frame = 0;
+    const place = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const containerRect = container.getBoundingClientRect();
+        const items = container.querySelector<HTMLElement>(".pos-payment-item-card");
+        const summary = container.querySelector<HTMLElement>(".pos-payment-summary-card");
+        const entry = container.querySelector<HTMLElement>(".pos-payment-entry-card");
+        if (!items || !summary || !entry || !containerRect.width) return;
+        const gap = Number.parseFloat(window.getComputedStyle(container).columnGap) || 0;
+        firstGrip.style.left = `${Math.round(items.getBoundingClientRect().right - containerRect.left + gap / 2)}px`;
+        secondGrip.style.left = `${Math.round(summary.getBoundingClientRect().right - containerRect.left + gap / 2)}px`;
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(container);
+    const items = container.querySelector<HTMLElement>(".pos-payment-item-card");
+    const summary = container.querySelector<HTMLElement>(".pos-payment-summary-card");
+    const entry = container.querySelector<HTMLElement>(".pos-payment-entry-card");
+    if (items) observer.observe(items);
+    if (summary) observer.observe(summary);
+    if (entry) observer.observe(entry);
+    window.addEventListener("resize", place);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [selectedPaymentOrder?.id, paymentFullscreen, activeSection]);
+
   const toggleOrderCardFullscreen = () => {
     // Drop drag-set column sizes AND grip position so the CSS class rules win;
     // the ResizeObserver re-pins the grip when the split comes back.
@@ -1939,8 +2113,13 @@ export default function PosWorkspace() {
   };
 
   const togglePaymentFullscreen = () => {
-    if (ordersLayoutRef.current) ordersLayoutRef.current.style.gridTemplateColumns = "";
+    if (ordersLayoutRef.current) {
+      ordersLayoutRef.current.style.gridTemplateColumns = "";
+      ordersLayoutRef.current.querySelector<HTMLElement>(".pos-payment-scroll")?.style.removeProperty("grid-template-columns");
+    }
     ordGripRef.current?.style.removeProperty("left");
+    paymentItemsGripRef.current?.style.removeProperty("left");
+    paymentSummaryGripRef.current?.style.removeProperty("left");
     setPaymentFullscreen((current) => !current);
   };
 
@@ -1958,7 +2137,6 @@ export default function PosWorkspace() {
       setCapacityOverride(snapshot.capacityOverride ? { ...snapshot.capacityOverride } : null);
       setPaxDraft({ ...snapshot.paxDraft });
       setSelectedMapTable(snapshot.selectedMapTable);
-      setTableStatusFilter(snapshot.tableStatusFilter);
       setSteward(snapshot.steward);
       setCustomer({ ...snapshot.customer });
       setCustomerDraft({ ...snapshot.customerDraft });
@@ -2418,36 +2596,26 @@ export default function PosWorkspace() {
   };
 
   const openTablePicker = (targetAreaName = areaName, continueDiningSetup = false, resetPaxCounts = false) => {
-    const area = TABLE_AREAS.find((entry) => entry.name === targetAreaName) ?? TABLE_AREAS[0];
-    const [selectedTableLabel, selectedTableArea] = selectedTable.split(" · ");
-    const selectedTableNumber = Number(selectedTableLabel?.match(/^T-(\d+)$/)?.[1]);
-    const retainedTable = selectedTableArea === area.name
-      ? area.layout.find((table) => table.number === selectedTableNumber && !area.occupied.includes(table.number))
+    const area = tableAreas.find((entry) => entry.name === targetAreaName) ?? tableAreas[0];
+    const [selectedTableNo, selectedTableArea] = selectedTable.split(" · ");
+    const retainedTable = area && selectedTableArea === area.name
+      ? area.layout.find((table) => table.tableNo === selectedTableNo && table.vacant && !table.reserved)
       : undefined;
-    const firstAvailable = area.layout.find((table) => !area.occupied.includes(table.number)) ?? area.layout[0];
-    setAreaName(area.name);
-    setTableStatusFilter("all");
-    setSelectedMapTable((retainedTable ?? firstAvailable)?.number ?? 0);
+    const firstAvailable = area?.layout.find((table) => table.vacant && !table.reserved);
+    setAreaName(area?.name ?? targetAreaName);
+    setSelectedMapTable((retainedTable ?? firstAvailable)?.tableNo ?? "");
     setPaxDraft(resetPaxCounts
       ? { local: "0", foreign: "0" }
       : { local: String(localPaxCount), foreign: String(foreignPaxCount) });
     setDiningSetupInProgress(continueDiningSetup);
+    setTableConfigurationReload((current) => current + 1);
     setModal("tables");
   };
 
   const selectTableMapArea = (area: DiningArea) => {
-    const firstAvailable = area.layout.find((table) => !area.occupied.includes(table.number)) ?? area.layout[0];
+    const firstAvailable = area.layout.find((table) => table.vacant && !table.reserved);
     setAreaName(area.name);
-    setTableStatusFilter("all");
-    setSelectedMapTable(firstAvailable?.number ?? 0);
-  };
-
-  const filterTableMap = (filter: "all" | "available" | "occupied") => {
-    const nextTables = currentArea.layout.filter((table) =>
-      filter === "all" || (currentArea.occupied.includes(table.number) ? "occupied" : "available") === filter,
-    );
-    setTableStatusFilter(filter);
-    setSelectedMapTable(nextTables[0]?.number ?? 0);
+    setSelectedMapTable(firstAvailable?.tableNo ?? "");
   };
 
   const adjustPaxDraft = (key: "local" | "foreign", delta: number) => {
@@ -2601,9 +2769,9 @@ export default function PosWorkspace() {
   };
 
   const applyTableSelection = (table: TableLayoutPoint, approval: TableCapacityApproval | null) => {
-    const label = tableLabel(table.number);
+    const label = tableLabel(table.tableNo);
     const nextTableContext = `${label} · ${areaName}`;
-    setSelectedMapTable(table.number);
+    setSelectedMapTable(table.tableNo);
     setSelectedTable(nextTableContext);
     setLocalPaxCount(tablePaxLocal);
     setForeignPaxCount(tablePaxForeign);
@@ -2622,9 +2790,9 @@ export default function PosWorkspace() {
   const confirmUndersizedTable = () => {
     const pending = pendingUndersizedTable;
     if (!pending) return;
-    const area = TABLE_AREAS.find((entry) => entry.name === pending.areaName);
-    const table = area?.layout.find((entry) => entry.number === pending.table.number);
-    if (!area || !table || area.occupied.includes(table.number)) {
+    const area = tableAreas.find((entry) => entry.name === pending.areaName);
+    const table = area?.layout.find((entry) => entry.tableNo === pending.table.tableNo);
+    if (!area || !table || !table.vacant || table.reserved) {
       setPendingUndersizedTable(null);
       notify("That table is no longer available. Choose another table.");
       return;
@@ -2635,7 +2803,7 @@ export default function PosWorkspace() {
       return;
     }
     const seatCapacity = capacityForMapTable(pending.areaName, table);
-    const tableContext = `${tableLabel(table.number)} · ${pending.areaName}`;
+    const tableContext = `${tableLabel(table.tableNo)} · ${pending.areaName}`;
     if (seatCapacity >= tablePaxTotal) {
       applyTableSelection(table, null);
       return;
@@ -2644,17 +2812,21 @@ export default function PosWorkspace() {
   };
 
   const confirmTableSelection = (table: TableLayoutPoint) => {
-    setSelectedMapTable(table.number);
+    setSelectedMapTable(table.tableNo);
+    if (tableConfigurationLoading) {
+      notify("Refreshing live table availability. Please wait a moment.");
+      return;
+    }
     if (tablePaxTotal < 1) {
       notify("Add at least one local or foreign pax before choosing a table.");
       return;
     }
-    if (currentArea.occupied.includes(table.number)) {
-      notify("Choose an available table.");
+    if (!table.vacant || table.reserved) {
+      notify(table.reserved ? "That table is reserved." : "Choose an available table.");
       return;
     }
     const seatCapacity = capacityForMapTable(areaName, table);
-    const tableContext = `${tableLabel(table.number)} · ${areaName}`;
+    const tableContext = `${tableLabel(table.tableNo)} · ${areaName}`;
     if (seatCapacity < tablePaxTotal) {
       const alreadyApproved = capacityOverride
         && capacityOverride.tableContext === tableContext
@@ -2695,7 +2867,7 @@ export default function PosWorkspace() {
     setDiningPersonDraft([]);
     setServiceType(type);
     setSelectedTable(type === "Dining" ? details.table ?? "" : "");
-    setAreaName(details.area ?? TABLE_AREAS[0].name);
+    setAreaName(details.area ?? tableAreas[0]?.name ?? "");
     setLocalPaxCount(localPax);
     setForeignPaxCount(foreignPax);
     setPaxNames({});
@@ -2743,7 +2915,6 @@ export default function PosWorkspace() {
       paxDraft: { ...paxDraft },
       diningSetupInProgress,
       selectedMapTable,
-      tableStatusFilter,
       steward,
       customer: { ...customer },
       customerDraft: { ...customerDraft },
@@ -2762,7 +2933,7 @@ export default function PosWorkspace() {
     setActiveSection("registration");
     setDiningSetupInProgress(false);
     if (type === "Dining") {
-      openTablePicker(TABLE_AREAS[0].name, true, true);
+      openTablePicker(tableAreas[0]?.name ?? "", true, true);
       return;
     }
     if (type === "Pick Up" || type === "Delivery") {
@@ -3171,7 +3342,7 @@ export default function PosWorkspace() {
     setDiningSetupInProgress(false);
     if (order.tableContext) {
       const area = order.tableContext.split(" · ")[1];
-      if (area && TABLE_AREAS.some((entry) => entry.name === area)) setAreaName(area);
+      if (area && tableAreas.some((entry) => entry.name === area)) setAreaName(area);
     }
     setCustomer({ ...order.customer });
     setCustomerDraft({ ...order.customer });
@@ -4191,8 +4362,8 @@ export default function PosWorkspace() {
     ? Array.from({ length: Math.min(99, registrationPaxTotal) }, (_, index) => `P${index + 1}`)
     : [];
 
-  const capacityForNotepadTable = (tableAreaName: string, tableNumber: number, fallbackChairs: number) =>
-    tableSeatCapacity(`${tableLabel(tableNumber)} · ${tableAreaName}`, tableRecords, fallbackChairs);
+  const capacityForNotepadTable = (tableAreaName: string, tableNo: string | number, fallbackChairs: number) =>
+    tableSeatCapacity(`${typeof tableNo === "number" ? tableLabel(String(tableNo)) : tableLabel(tableNo)} · ${tableAreaName}`, tableRecords, fallbackChairs);
 
   const notepadProductFor = (row: NotepadRow): Product | undefined => {
     const key = row.productId?.trim().toLocaleUpperCase();
@@ -4300,7 +4471,7 @@ export default function PosWorkspace() {
               initialTableContext={serviceType === "Dining" ? selectedTable : ""}
               initialCapacityOverride={serviceType === "Dining" ? capacityOverride : null}
               initialStewardId={steward}
-              areas={TABLE_AREAS}
+              areas={tableAreas}
               capacityForTable={capacityForNotepadTable}
               stewards={stewards}
               stewardsLoading={stewardsLoading}
@@ -4416,7 +4587,7 @@ export default function PosWorkspace() {
       <section className="pos-registration-view" id="pos-registration-panel" role="tabpanel" aria-labelledby="pos-registration-tab">
       <div ref={workspaceRef} className={`pos-workspace ${panelsReversed ? "is-reversed" : ""} ${orderCardFullscreen ? "is-order-fullscreen" : ""}`}>
         <section className="pos-menu-panel" aria-label="Menu items">
-          <div className="pos-menu-top">
+          <div className={`pos-menu-top ${searchSuggestions.length ? "has-menu-suggestions" : ""}`}>
             <div className="pos-menu-title-row">
               <div>
                 <div className="pos-menu-title">Menu Items</div>
@@ -5034,14 +5205,14 @@ export default function PosWorkspace() {
                     <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><div className="pos-payment-item-heading-actions"><b>{selectedPaymentOrder.items} items</b><button type="button" className="pos-payment-items-open" onClick={() => setPaymentItemsModalOpen(true)} aria-haspopup="dialog" aria-label="Open all item details in a popup" title="View all item details">▢ <span>View all</span></button></div></div>
                     <div className="pos-payment-item-table-wrap">
                       <table className="pos-payment-item-table">
-                        <thead><tr><th>ItemCode</th><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th><th>Item discount</th></tr></thead>
+                        <thead><tr><th>Description</th><th>Qty</th><th>UnitPrice</th><th>Amount</th><th>Item discount</th></tr></thead>
                         <tbody>
                           {selectedPaymentOrder.lines.map((line) => {
                             const itemDiscount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
-                            return <tr key={line.id}><td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">{itemDiscount.percentage}% <span>Edit</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
+                            return <tr key={line.id}><td>{cartLineName(line)}</td><td>{line.qty}</td><td>{money(itemDiscount?.unitPrice ?? line.unitPrice)}</td><td>{money(itemDiscount?.gross ?? cartLineAmount(line))}</td><td className={itemDiscount?.discountedItem ? "pos-payment-item-discount" : "pos-payment-item-discount is-none"}>{itemDiscount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)} title="Change this item's discount percentage">{itemDiscount.percentage}% <span>Edit</span></button><small>−{money(itemDiscount.amount)}</small></> : <span>—</span>}</td></tr>;
                           })}
                         </tbody>
-                        <tfoot><tr><td colSpan={5}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={5}>Item discount total</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
+                        <tfoot><tr><td colSpan={4}>Gross</td><td>{money(selectedPaymentGross)}</td></tr><tr className="pos-payment-item-discount-total"><td colSpan={4}>Item discount total</td><td>−{money(selectedItemDiscount)}</td></tr></tfoot>
                       </table>
                     </div>
                   </section>
@@ -5161,6 +5332,28 @@ export default function PosWorkspace() {
 
                     </section>
                   </div>
+                  <div
+                    ref={paymentItemsGripRef}
+                    className="pos-payment-column-grip"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize Item Details and Bill Summary"
+                    title="Drag to resize Item Details and Bill Summary"
+                    tabIndex={0}
+                    onPointerDown={(event) => beginPaymentColumnResize(event, 0)}
+                    onKeyDown={(event) => onPaymentColumnGripKeyDown(event, 0)}
+                  ><span aria-hidden="true">↔</span></div>
+                  <div
+                    ref={paymentSummaryGripRef}
+                    className="pos-payment-column-grip"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize Bill Summary and Payment Tender"
+                    title="Drag to resize Bill Summary and Payment Tender"
+                    tabIndex={0}
+                    onPointerDown={(event) => beginPaymentColumnResize(event, 1)}
+                    onKeyDown={(event) => onPaymentColumnGripKeyDown(event, 1)}
+                  ><span aria-hidden="true">↔</span></div>
                 </div>
                 <div className="pos-payment-actions">
                   <span className="pos-payment-settlement-status">{selectedPaymentOrder.serviceType === "Dining" ? `Table ${selectedPaymentOrder.tableContext.split(" · ")[0] || selectedPaymentOrder.reference}` : `Order ${selectedPaymentOrder.reference}`} · {paymentCalculationReady ? "Ready for settlement" : "Calculating total…"}</span>
@@ -5396,13 +5589,13 @@ export default function PosWorkspace() {
             </header>
             <div className="pos-payment-items-modal-scroll">
               <table className="pos-payment-items-modal-table">
-                <thead><tr><th>Item Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th><th>Item Discount</th>{paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <th key={rule.code}>{rule.name}</th>) : <><th>Other VAT</th><th>Service Charge</th></>}<th>Line Total</th></tr></thead>
+                <thead><tr><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th><th>Item Discount</th>{paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <th key={rule.code}>{rule.name}</th>) : <><th>Other VAT</th><th>Service Charge</th></>}<th>Line Total</th></tr></thead>
                 <tbody>
                   {selectedPaymentOrder.lines.map((line, index) => {
                     const discount = paymentLineDiscounts.find((entry) => entry.lineId === line.id);
                     const lineCalculation = paymentCalculation?.lines?.[index];
                     return <tr key={line.id}>
-                      <td>{line.product.id || "—"}</td><td>{cartLineName(line)}</td><td>{line.qty}</td>
+                      <td>{cartLineName(line)}</td><td>{line.qty}</td>
                       <td>{money(discount?.unitPrice ?? line.unitPrice)}</td><td>{money(discount?.gross ?? cartLineAmount(line))}</td>
                       <td className={discount?.discountedItem ? "is-discounted" : "is-none"}>{discount?.discountedItem ? <><button type="button" className="pos-payment-item-discount-edit" onClick={() => openPaymentItemDiscountEdit(line.id)}>{discount.percentage}% · Edit</button><small>−{money(discount.amount)}</small></> : "—"}</td>
                       {paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <td key={rule.code}>{lineCalculation ? money(lineCalculation.dynamicValues?.[rule.code] ?? 0) : "—"}</td>) : <><td>{lineCalculation ? money(lineCalculation.otherVat) : "—"}</td><td>{lineCalculation ? money(lineCalculation.serviceCharge) : "—"}</td></>}
@@ -5410,7 +5603,7 @@ export default function PosWorkspace() {
                     </tr>;
                   })}
                 </tbody>
-                <tfoot><tr><td colSpan={4}>Order totals</td><td>{money(selectedPaymentGross)}</td><td>−{money(selectedItemDiscount)}</td>{paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <td key={rule.code}>{money(rule.amount)}</td>) : <><td>{money(paymentCalculation?.otherVat ?? 0)}</td><td>{money(paymentCalculation?.serviceCharge ?? 0)}</td></>}<td className="is-line-total">{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</td></tr></tfoot>
+                <tfoot><tr><td colSpan={3}>Order totals</td><td>{money(selectedPaymentGross)}</td><td>−{money(selectedItemDiscount)}</td>{paymentCalculation?.dynamicBreakdown ? paymentCalculation.dynamicBreakdown.map((rule) => <td key={rule.code}>{money(rule.amount)}</td>) : <><td>{money(paymentCalculation?.otherVat ?? 0)}</td><td>{money(paymentCalculation?.serviceCharge ?? 0)}</td></>}<td className="is-line-total">{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</td></tr></tfoot>
               </table>
             </div>
           </section>
@@ -5894,80 +6087,69 @@ export default function PosWorkspace() {
         >
           <div className="pos-floorplan-toolbar">
             <div className="pos-area-tabs" role="tablist" aria-label="Dining areas">
-              {TABLE_AREAS.map((area) => <button key={area.name} className={area.name === areaName ? "is-active" : ""} type="button" role="tab" aria-selected={area.name === areaName} onClick={() => selectTableMapArea(area)}>{area.name}<small className="pos-area-table-count">{area.count}</small></button>)}
+              {tableAreas.map((area, index) => <button key={`${area.groupId}-${area.name}-${index}`} className={area.name === areaName ? "is-active" : ""} type="button" role="tab" aria-selected={area.name === areaName} onClick={() => selectTableMapArea(area)}>{area.name}<small className="pos-area-table-count">{area.count}</small></button>)}
+              {!tableAreas.length && <span className="pos-table-data-message">{tableConfigurationLoading ? "Loading table groups…" : tableConfigurationError || "No enabled table groups found."}</span>}
             </div>
-            <div className="pos-floorplan-filters" role="group" aria-label="Filter tables by status">
-              {(["all", "available", "occupied"] as const).map((filter) => {
-                const count = filter === "all"
-                  ? currentArea.layout.length
-                  : currentArea.layout.filter((table) => currentArea.occupied.includes(table.number) === (filter === "occupied")).length;
-                const label = filter === "all" ? "All" : filter === "available" ? "Available" : "Occupied";
-                return <button key={filter} className={tableStatusFilter === filter ? "is-active" : ""} type="button" aria-pressed={tableStatusFilter === filter} onClick={() => filterTableMap(filter)}>{label}<b>{count}</b></button>;
-              })}
-            </div>
-          </div>
-
-          <div className="pos-floorplan-summary">
-            <span><b>{currentArea.count}</b> tables</span>
-            <span><i className="pos-floorplan-status-dot is-available" />{currentArea.layout.filter((table) => !currentArea.occupied.includes(table.number)).length} available</span>
-            <span><i className="pos-floorplan-status-dot is-occupied" />{currentArea.occupied.length} occupied</span>
-            <span>{currentAreaTotalSeatingCapacity} seats</span>
-            <strong>{currentArea.shape}</strong>
-          </div>
-
-          <div className="pos-floorplan-pax-toolbar" aria-label="Dining guest counts">
-            <div className="pos-floorplan-pax-copy">
-              <strong>Guest count before table selection</strong>
-              <small>Counts start at zero. Keep +/−, or tap a displayed count for direct numpad entry.</small>
-            </div>
-            <div className="pos-floorplan-pax-controls">
-              <div className="pos-floorplan-pax-control">
-                <span>Local Pax</span>
-                <button type="button" aria-label="Decrease Local Pax" disabled={tablePaxLocal <= 0} onClick={() => adjustPaxDraft("local", -1)}>−</button>
-                <button className="pos-floorplan-pax-value" type="button" aria-label={`Enter Local Pax directly; currently ${tablePaxLocal}`} onClick={() => openFloorPaxKeypad("local")}>{tablePaxLocal}</button>
-                <button type="button" aria-label="Increase Local Pax" disabled={tablePaxLocal >= 99} onClick={() => adjustPaxDraft("local", 1)}>+</button>
+            <div className="pos-floorplan-pax-toolbar" aria-label="Dining guest counts">
+              <div className="pos-floorplan-pax-copy">
+                <strong>Guest count before table selection</strong>
+                <small>Tap a count for direct number entry.</small>
               </div>
-              <div className="pos-floorplan-pax-control">
-                <span>Foreign Pax</span>
-                <button type="button" aria-label="Decrease Foreign Pax" disabled={tablePaxForeign <= 0} onClick={() => adjustPaxDraft("foreign", -1)}>−</button>
-                <button className="pos-floorplan-pax-value" type="button" aria-label={`Enter Foreign Pax directly; currently ${tablePaxForeign}`} onClick={() => openFloorPaxKeypad("foreign")}>{tablePaxForeign}</button>
-                <button type="button" aria-label="Increase Foreign Pax" disabled={tablePaxForeign >= 99} onClick={() => adjustPaxDraft("foreign", 1)}>+</button>
+              <div className="pos-floorplan-pax-controls">
+                <div className="pos-floorplan-pax-control">
+                  <span>Local Pax</span>
+                  <button type="button" aria-label="Decrease Local Pax" disabled={tablePaxLocal <= 0} onClick={() => adjustPaxDraft("local", -1)}>−</button>
+                  <button className="pos-floorplan-pax-value" type="button" aria-label={`Enter Local Pax directly; currently ${tablePaxLocal}`} onClick={() => openFloorPaxKeypad("local")}>{tablePaxLocal}</button>
+                  <button type="button" aria-label="Increase Local Pax" disabled={tablePaxLocal >= 99} onClick={() => adjustPaxDraft("local", 1)}>+</button>
+                </div>
+                <div className="pos-floorplan-pax-control">
+                  <span>Foreign Pax</span>
+                  <button type="button" aria-label="Decrease Foreign Pax" disabled={tablePaxForeign <= 0} onClick={() => adjustPaxDraft("foreign", -1)}>−</button>
+                  <button className="pos-floorplan-pax-value" type="button" aria-label={`Enter Foreign Pax directly; currently ${tablePaxForeign}`} onClick={() => openFloorPaxKeypad("foreign")}>{tablePaxForeign}</button>
+                  <button type="button" aria-label="Increase Foreign Pax" disabled={tablePaxForeign >= 99} onClick={() => adjustPaxDraft("foreign", 1)}>+</button>
+                </div>
+                <div className="pos-floorplan-pax-total"><strong>{tablePaxTotal}</strong><span>Total Pax</span></div>
               </div>
-              <div className="pos-floorplan-pax-total"><strong>{tablePaxTotal}</strong><span>Total Pax</span></div>
             </div>
           </div>
           <div className="pos-floorplan-pax-hint" role="status" aria-live="polite">
-            {tablePaxTotal < 1
+            {tableConfigurationLoading ? "Refreshing live table availability…" : tablePaxTotal < 1
               ? "Add at least one Local or Foreign Pax. Table selection is locked until pax is entered."
               : <><strong>{paxEligibleMapTables.length} available table{paxEligibleMapTables.length === 1 ? "" : "s"} meet or exceed {tablePaxTotal} pax.</strong> {exactPaxTableCount} exact-fit table{exactPaxTableCount === 1 ? " gets" : "s get"} a ripple highlight; larger tables proceed directly.{paxUnderCapacityMapTables.length ? ` ${paxUnderCapacityMapTables.length} smaller available table${paxUnderCapacityMapTables.length === 1 ? " requires" : "s require"} confirmation.` : ""}</>}
           </div>
 
           <div className="pos-floorplan-layout">
             <section className="pos-floorplan-map-panel" aria-label={`${areaName} table map`}>
-              <div className="pos-floorplan-board" data-outline={currentArea.outline}>
+              <div className="pos-floorplan-board" data-outline={currentArea.outline} data-density={currentArea.autoGrid ? "compact-grid" : "saved-layout"} style={{ height: `${currentArea.boardHeight}px` }}>
                 <div className="pos-floorplan-boundary" aria-hidden="true" />
                 <span className="pos-floorplan-area-label">{areaName}</span>
                 <span className="pos-floorplan-fixture">{currentArea.fixture}</span>
                 <span className="pos-floorplan-entry">Entrance</span>
                 {visibleMapTables.map((table) => {
-                  const occupied = currentArea.occupied.includes(table.number);
+                  const occupied = !table.vacant && !table.reserved;
+                  const reserved = table.reserved;
+                  const unavailable = occupied || reserved;
                   const seatCapacity = capacityForMapTable(areaName, table);
-                  const isAvailableAfterPax = tablePaxTotal > 0 && !occupied;
+                  const isAvailableAfterPax = tablePaxTotal > 0 && table.vacant && !reserved;
                   const isEligible = isAvailableAfterPax && seatCapacity >= tablePaxTotal;
                   const isExactFit = isAvailableAfterPax && seatCapacity === tablePaxTotal;
                   const isUndersized = isAvailableAfterPax && seatCapacity < tablePaxTotal;
-                  const tableFitClass = occupied
-                    ? "is-occupied"
-                    : tablePaxTotal < 1
+                  const tableFitClass = reserved
+                    ? "is-reserved"
+                    : occupied
+                      ? "is-occupied"
+                      : tablePaxTotal < 1
                       ? "is-pax-unset"
                       : isExactFit
                         ? "is-exact-fit"
                         : isUndersized
                           ? "is-pax-under-capacity"
                           : "is-pax-fit";
-                  const tableStatusDescription = occupied
-                    ? "occupied"
-                    : tablePaxTotal < 1
+                  const tableStatusDescription = reserved
+                    ? "reserved"
+                    : occupied
+                      ? "occupied"
+                      : tablePaxTotal < 1
                       ? "add pax before selecting"
                       : isExactFit
                         ? "available, exact capacity; select directly"
@@ -5975,8 +6157,8 @@ export default function PosWorkspace() {
                           ? "available and larger than the party; select directly"
                           : "available but below the pax count; confirmation required";
                   return (
-                    <div key={`${areaName}-${table.number}`} className={`pos-floor-table ${tableFitClass}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
-                      {Array.from({ length: seatCapacity }, (_, seatIndex) => {
+                    <div key={`${currentArea.groupId}-${table.tableNo}`} className={`pos-floor-table ${tableFitClass}`} data-shape={table.shape} style={{ left: `${table.x}%`, top: `${table.y}%` }}>
+                      {(!currentArea.autoGrid || selectedMapTable === table.tableNo) && Array.from({ length: seatCapacity }, (_, seatIndex) => {
                         const angle = -90 + (360 / Math.max(1, seatCapacity)) * seatIndex;
                         const radians = angle * Math.PI / 180;
                         const left = 50 + Math.cos(radians) * 42;
@@ -5986,23 +6168,24 @@ export default function PosWorkspace() {
                       <button
                         className="pos-floor-table-button"
                         type="button"
-                        data-status={occupied ? "occupied" : "available"}
-                        disabled={occupied || tablePaxTotal < 1}
-                        aria-disabled={occupied || tablePaxTotal < 1}
-                        aria-label={`${tableLabel(table.number)}, seating capacity ${seatCapacity}, ${tableStatusDescription}`}
-                        title={`${tableLabel(table.number)} · ${seatCapacity} seats · ${tableStatusDescription}`}
+                        data-status={reserved ? "reserved" : occupied ? "occupied" : "available"}
+                        disabled={unavailable || tablePaxTotal < 1 || tableConfigurationLoading}
+                        aria-disabled={unavailable || tablePaxTotal < 1 || tableConfigurationLoading}
+                        aria-label={`${tableLabel(table.tableNo)}, seating capacity ${seatCapacity}, ${tableStatusDescription}`}
+                        title={`${tableLabel(table.tableNo)} · ${seatCapacity} seats · ${tableStatusDescription}`}
                         onClick={() => confirmTableSelection(table)}
                       >
-                        <strong>{tableLabel(table.number)}</strong><small>{seatCapacity} seats</small>
+                        <strong>{tableLabel(table.tableNo)}</strong><small>{seatCapacity} seats</small>
                       </button>
                     </div>
                   );
                 })}
-                {!visibleMapTables.length && <div className="pos-floorplan-empty">No tables in this filter.</div>}
+                {!visibleMapTables.length && <div className="pos-floorplan-empty">{tableConfigurationLoading ? "Loading tables…" : tableConfigurationError || "No enabled tables in this group."}</div>}
               </div>
               <div className="pos-floorplan-legend">
                 <span><i className="pos-floorplan-status-dot is-available" />Available</span>
                 <span><i className="pos-floorplan-status-dot is-occupied" />Occupied</span>
+                <span><i className="pos-floorplan-status-dot is-reserved" />Reserved</span>
                 <span><i className="pos-floorplan-chair-key" />Chair position</span>
               </div>
             </section>
@@ -6029,7 +6212,7 @@ export default function PosWorkspace() {
               <section className="pos-floorplan-capacity-confirm" role="alertdialog" aria-modal="true" aria-labelledby="pos-floor-capacity-confirm-title" aria-describedby="pos-floor-capacity-confirm-message" onMouseDown={(event) => event.stopPropagation()}>
                 <span className="pos-floorplan-capacity-confirm-icon" aria-hidden="true">!</span>
                 <h3 id="pos-floor-capacity-confirm-title">Confirm smaller-capacity table</h3>
-                <p id="pos-floor-capacity-confirm-message"><strong>{tableLabel(pendingUndersizedTable.table.number)}</strong> seats {pendingUndersizedTable.capacity}, but the pax count is {pendingUndersizedTable.paxCount}. Continue with this table?</p>
+                <p id="pos-floor-capacity-confirm-message"><strong>{tableLabel(pendingUndersizedTable.table.tableNo)}</strong> seats {pendingUndersizedTable.capacity}, but the pax count is {pendingUndersizedTable.paxCount}. Continue with this table?</p>
                 <div className="pos-modal-actions"><button className="pos-button" type="button" onClick={() => setPendingUndersizedTable(null)}>Cancel</button><button className="pos-button pos-button-primary" type="button" onClick={confirmUndersizedTable}>OK</button></div>
               </section>
             </div>

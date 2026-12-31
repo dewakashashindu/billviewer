@@ -12,10 +12,11 @@ import type { DiningSetupDraft } from "./types";
 // Local draft state: Back discards changes, Start/Complete applies them.
 
 export type DiningAreaOption = {
+  groupId?: string;
   name: string;
   count: number;
-  occupied: readonly number[];
-  layout: readonly { number: number; chairs: number }[];
+  occupied?: readonly number[];
+  layout: readonly { tableNo?: string; number?: number; chairs: number; vacant?: boolean; reserved?: boolean }[];
 };
 
 export type StewardOption = {
@@ -34,7 +35,7 @@ type DiningSetupScreenProps = {
   initialCapacityOverride: { tableContext: string; paxCount: number; capacity: number } | null;
   initialStewardId: string;
   areas: readonly DiningAreaOption[];
-  capacityForTable: (areaName: string, tableNumber: number, fallbackChairs: number) => number;
+  capacityForTable: (areaName: string, tableNo: string | number, fallbackChairs: number) => number;
   stewards: StewardOption[];
   stewardsLoading: boolean;
   stewardsError: string;
@@ -43,7 +44,7 @@ type DiningSetupScreenProps = {
   onBack: () => void;
 };
 
-const tableLabel = (number: number) => `T-${String(number).padStart(2, "0")}`;
+const tableLabel = (tableNo: string) => tableNo.trim();
 
 export default function DiningSetupScreen({
   isEditMode,
@@ -73,7 +74,7 @@ export default function DiningSetupScreen({
   const [paxNumpadTarget, setPaxNumpadTarget] = useState<"local" | "foreign" | null>(null);
   const [paxNumpadValue, setPaxNumpadValue] = useState("");
   const [pendingUndersized, setPendingUndersized] = useState<{
-    tableNumber: number;
+    tableNumber: string;
     capacity: number;
     paxCount: number;
     context: string;
@@ -81,6 +82,9 @@ export default function DiningSetupScreen({
 
   const paxTotal = localPax + foreignPax;
   const currentArea = areas.find((area) => area.name === areaName) ?? areas[0];
+  const tableNoFor = (table: DiningAreaOption["layout"][number]) => table.tableNo ?? tableLabel(String(table.number ?? ""));
+  const tableIsVacant = (area: DiningAreaOption, table: DiningAreaOption["layout"][number]) =>
+    table.vacant ?? !area.occupied?.includes(table.number ?? -1);
 
   const filteredStewards = useMemo(() => {
     const term = stewardSearch.trim().toLocaleLowerCase();
@@ -120,12 +124,13 @@ export default function DiningSetupScreen({
     setPaxNumpadValue("");
   };
 
-  const selectTable = (tableNumber: number, fallbackChairs: number) => {
+  const selectTable = (tableNo: string, fallbackChairs: number) => {
     if (!currentArea) return;
     if (paxTotal < 1) return;
-    if (currentArea.occupied.includes(tableNumber)) return;
-    const capacity = capacityForTable(areaName, tableNumber, fallbackChairs);
-    const context = `${tableLabel(tableNumber)} · ${areaName}`;
+    const selected = currentArea.layout.find((table) => tableNoFor(table) === tableNo);
+    if (!selected || !tableIsVacant(currentArea, selected) || selected.reserved) return;
+    const capacity = capacityForTable(areaName, tableNo, fallbackChairs);
+    const context = `${tableLabel(tableNo)} · ${areaName}`;
     if (capacity < paxTotal) {
       const alreadyApproved =
         capacityOverride &&
@@ -137,7 +142,7 @@ export default function DiningSetupScreen({
         setPendingUndersized(null);
         return;
       }
-      setPendingUndersized({ tableNumber, capacity, paxCount: paxTotal, context });
+      setPendingUndersized({ tableNumber: tableNo, capacity, paxCount: paxTotal, context });
       return;
     }
     setTableContext(context);
@@ -147,6 +152,11 @@ export default function DiningSetupScreen({
 
   const confirmUndersized = () => {
     if (!pendingUndersized) return;
+    const pendingTable = currentArea?.layout.find((table) => tableNoFor(table) === pendingUndersized.tableNumber);
+    if (!currentArea || !pendingTable || !tableIsVacant(currentArea, pendingTable) || pendingTable.reserved) {
+      setPendingUndersized(null);
+      return;
+    }
     if (pendingUndersized.paxCount !== paxTotal) {
       setPendingUndersized(null);
       return;
@@ -234,7 +244,7 @@ export default function DiningSetupScreen({
           <section className="dining-setup-section" aria-label="Tables">
             <div className="dining-setup-section-head">
               <strong>Tables</strong>
-              <span>Green = available · Red = occupied · Ripple = exact fit</span>
+              <span>Green = available · Red = occupied · Amber = reserved · Ripple = exact fit</span>
             </div>
             <div className="dining-area-tabs" role="tablist" aria-label="Dining areas">
               {areas.map((area) => (
@@ -252,25 +262,29 @@ export default function DiningSetupScreen({
             </div>
             <div className="dining-table-grid">
               {currentArea.layout.map((table) => {
-                const occupied = currentArea.occupied.includes(table.number);
-                const capacity = capacityForTable(areaName, table.number, table.chairs);
-                const isExactFit = !occupied && paxTotal > 0 && capacity === paxTotal;
-                const isUnder = !occupied && paxTotal > 0 && capacity < paxTotal;
-                const isSelected = tableContext === `${tableLabel(table.number)} · ${areaName}`;
-                const locked = occupied || paxTotal < 1;
+                const tableNo = tableNoFor(table);
+                const vacant = tableIsVacant(currentArea, table);
+                const reserved = Boolean(table.reserved);
+                const occupied = !vacant && !reserved;
+                const unavailable = occupied || reserved;
+                const capacity = capacityForTable(areaName, table.tableNo ?? table.number ?? tableNo, table.chairs);
+                const isExactFit = !unavailable && paxTotal > 0 && capacity === paxTotal;
+                const isUnder = !unavailable && paxTotal > 0 && capacity < paxTotal;
+                const isSelected = tableContext === `${tableLabel(tableNo)} · ${areaName}`;
+                const locked = unavailable || paxTotal < 1;
                 return (
                   <button
-                    key={`${areaName}-${table.number}`}
-                    className={`dining-table ${occupied ? "is-occupied" : ""} ${isExactFit ? "is-exact-fit" : ""} ${isUnder ? "is-under" : ""} ${isSelected ? "is-selected" : ""}`}
+                    key={`${areaName}-${tableNo}`}
+                    className={`dining-table ${occupied ? "is-occupied" : ""} ${reserved ? "is-reserved" : ""} ${isExactFit ? "is-exact-fit" : ""} ${isUnder ? "is-under" : ""} ${isSelected ? "is-selected" : ""}`}
                     type="button"
                     disabled={locked}
                     aria-disabled={locked}
-                    aria-label={`${tableLabel(table.number)}, ${capacity} seats, ${occupied ? "occupied" : paxTotal < 1 ? "add pax first" : isExactFit ? "exact fit" : isUnder ? "smaller than pax, confirmation required" : "available"}`}
-                    onClick={() => selectTable(table.number, table.chairs)}
+                    aria-label={`${tableLabel(tableNo)}, ${capacity} seats, ${reserved ? "reserved" : occupied ? "occupied" : paxTotal < 1 ? "add pax first" : isExactFit ? "exact fit" : isUnder ? "smaller than pax, confirmation required" : "available"}`}
+                    onClick={() => selectTable(tableNo, table.chairs)}
                   >
-                    <strong>{tableLabel(table.number)}</strong>
+                    <strong>{tableLabel(tableNo)}</strong>
                     <small>{capacity} seats</small>
-                    <span>{occupied ? "Occupied" : paxTotal < 1 ? "Add pax" : isExactFit ? "Exact fit" : isUnder ? "Small" : "Available"}</span>
+                    <span>{reserved ? "Reserved" : occupied ? "Occupied" : paxTotal < 1 ? "Add pax" : isExactFit ? "Exact fit" : isUnder ? "Small" : "Available"}</span>
                   </button>
                 );
               })}

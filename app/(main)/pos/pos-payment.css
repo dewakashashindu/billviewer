@@ -98,11 +98,11 @@
 .pos-payment-item-table { width: 100%; border-collapse: collapse; table-layout: fixed; color: #493521; font-size: 7px; }
 .pos-payment-item-table th, .pos-payment-item-table td { padding: 6px 5px; border-bottom: 1px solid #F0EAE2; text-align: right; vertical-align: top; }
 .pos-payment-item-table th { position: sticky; top: 0; z-index: 1; background: #F8F4EE; color: #775F48; font-size: 6.5px; font-weight: 900; white-space: nowrap; }
-.pos-payment-item-table th:first-child, .pos-payment-item-table td:first-child { width: 17%; text-align: left; }
-.pos-payment-item-table th:nth-child(2), .pos-payment-item-table td:nth-child(2) { width: 33%; overflow-wrap: anywhere; text-align: left; }
-.pos-payment-item-table th:nth-child(3), .pos-payment-item-table td:nth-child(3) { width: 8%; text-align: center; }
-.pos-payment-item-table th:nth-child(4), .pos-payment-item-table td:nth-child(4) { width: 21%; white-space: nowrap; }
-.pos-payment-item-table th:nth-child(5), .pos-payment-item-table td:nth-child(5) { width: 21%; white-space: nowrap; }
+.pos-payment-item-table th:first-child, .pos-payment-item-table td:first-child { width: 42%; overflow-wrap: anywhere; text-align: left; }
+.pos-payment-item-table th:nth-child(2), .pos-payment-item-table td:nth-child(2) { width: 8%; text-align: center; }
+.pos-payment-item-table th:nth-child(3), .pos-payment-item-table td:nth-child(3) { width: 18%; white-space: nowrap; }
+.pos-payment-item-table th:nth-child(4), .pos-payment-item-table td:nth-child(4) { width: 20%; white-space: nowrap; }
+.pos-payment-item-table th:nth-child(5), .pos-payment-item-table td:nth-child(5) { width: 12%; white-space: nowrap; }
 .pos-payment-item-table tfoot td { border-bottom: 0; background: #FCF8F2; color: #4D3522; font-weight: 900; }
 .pos-payment-main-grid { display: grid; min-width: 0; grid-template-columns: minmax(0,1.12fr) minmax(205px,.88fr); align-items: start; gap: 8px; }
 .pos-payment-entry-card, .pos-payment-summary-card { overflow: hidden; }
@@ -309,11 +309,11 @@
   .pos-page .pos-product-grid { grid-template-columns: repeat(auto-fill,minmax(112px,1fr)); grid-auto-rows: minmax(105px,max-content); align-content: start; }
   .pos-payment-item-table-wrap { max-height: 180px; }
   .pos-payment-item-table th, .pos-payment-item-table td { padding: 9px 7px; font-size: 10px; }
-  .pos-payment-item-table thead th:first-child, .pos-payment-item-table tbody td:first-child,
-  .pos-payment-item-table thead th:nth-child(4), .pos-payment-item-table tbody td:nth-child(4) { display: none; }
-  .pos-payment-item-table th:nth-child(2), .pos-payment-item-table td:nth-child(2) { width: 60%; overflow-wrap: anywhere; font-size: 11px; text-align: left; }
-  .pos-payment-item-table th:nth-child(3), .pos-payment-item-table td:nth-child(3) { width: 12%; font-size: 10px; text-align: center; }
-  .pos-payment-item-table th:nth-child(5), .pos-payment-item-table td:nth-child(5) { width: 28%; font-size: 10px; text-align: right; white-space: nowrap; }
+  .pos-payment-item-table thead th:nth-child(3), .pos-payment-item-table tbody td:nth-child(3) { display: none; }
+  .pos-payment-item-table th:first-child, .pos-payment-item-table td:first-child { width: 55%; overflow-wrap: anywhere; font-size: 11px; text-align: left; }
+  .pos-payment-item-table th:nth-child(2), .pos-payment-item-table td:nth-child(2) { width: 10%; font-size: 10px; text-align: center; }
+  .pos-payment-item-table th:nth-child(4), .pos-payment-item-table td:nth-child(4) { width: 24%; font-size: 10px; text-align: right; white-space: nowrap; }
+  .pos-payment-item-table th:nth-child(5), .pos-payment-item-table td:nth-child(5) { width: 11%; font-size: 9px; text-align: right; white-space: nowrap; }
   .pos-payment-item-table tfoot tr { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
   .pos-payment-item-table tfoot td { display: block; width: auto; padding: 9px 7px; font-size: 10px; }
   .pos-payment-item-table tfoot td:first-child { grid-column: 1; text-align: left; }
@@ -1411,8 +1411,8 @@
 .pos-payment-items-modal-table { width: 100%; min-width: 940px; border-collapse: collapse; color: #493521; font-size: 11px; }
 .pos-payment-items-modal-table th { position: sticky; top: 0; z-index: 1; padding: 10px 9px; border-bottom: 1px solid #E8DED3; background: #F6F1E9; color: #735A40; font-size: 9px; font-weight: 900; text-align: left; white-space: nowrap; }
 .pos-payment-items-modal-table td { padding: 11px 9px; border-bottom: 1px solid #F0EAE2; vertical-align: top; }
-.pos-payment-items-modal-table th:nth-child(n+3),.pos-payment-items-modal-table td:nth-child(n+3) { text-align: right; white-space: nowrap; }
-.pos-payment-items-modal-table td:nth-child(2) { min-width: 180px; white-space: normal; }
+.pos-payment-items-modal-table th:nth-child(n+2),.pos-payment-items-modal-table td:nth-child(n+2) { text-align: right; white-space: nowrap; }
+.pos-payment-items-modal-table td:first-child { min-width: 220px; text-align: left; white-space: normal; }
 .pos-payment-items-modal-table td.is-discounted { color: #704B27; font-weight: 850; }
 .pos-payment-items-modal-table td.is-discounted small { display: block; color: #8D6A43; font-size: 9px; }
 .pos-payment-items-modal-table td.is-none { color: #A49A8F; }
@@ -1433,10 +1433,10 @@
 /* Full-screen Pay view: preview-inspired three-column workspace.
    This is presentation only; the existing order, pricing, tax, and settlement
    handlers remain attached to the same controls. */
-@media (min-width: 1081px) {
+@media (min-width: 1271px) {
   .pos-orders-payment-layout.is-payment-fullscreen .pos-payment-pane .pos-payment-scroll {
     display: grid;
-    grid-template-columns: minmax(0,1.02fr) minmax(270px,.92fr) minmax(0,1.12fr);
+    grid-template-columns: minmax(380px,1.02fr) minmax(300px,.92fr) minmax(440px,1.12fr);
     grid-template-rows: minmax(0,1fr);
     grid-template-areas: "items summary entry";
     align-content: stretch;
@@ -1488,7 +1488,7 @@
     box-shadow: 0 5px 16px rgba(65,43,23,.07);
   }
 }
-@media (min-width: 768px) and (max-width: 1080px) {
+@media (min-width: 768px) and (max-width: 1270px) {
   .pos-orders-payment-layout.is-payment-fullscreen .pos-payment-pane .pos-payment-scroll {
     display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr));
@@ -2466,4 +2466,37 @@
     min-width: 78px;
     min-height: 42px;
   }
+}
+
+/* Drag handles for the three-column full-screen settlement view. */
+.pos-payment-column-grip { display: none; }
+@media (min-width: 1271px) {
+  .pos-orders-payment-layout.is-payment-fullscreen .pos-payment-pane .pos-payment-scroll { position: relative; }
+  .pos-orders-payment-layout.is-payment-fullscreen .pos-payment-pane .pos-payment-column-grip {
+    position: absolute;
+    top: 50%;
+    z-index: 15;
+    display: grid;
+    width: 26px;
+    height: 46px;
+    place-items: center;
+    padding: 0;
+    transform: translate(-50%, -50%);
+    border: 1px solid #D9C5AA;
+    border-radius: 10px;
+    background: #FFFEFC;
+    box-shadow: 0 2px 8px rgba(69,48,29,.15);
+    color: #765638;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+  }
+  .pos-orders-payment-layout.is-payment-fullscreen .pos-payment-pane .pos-payment-column-grip:hover,
+  .pos-orders-payment-layout.is-payment-fullscreen .pos-payment-pane .pos-payment-column-grip:focus-visible {
+    border-color: #A9845B;
+    background: #F7EFE4;
+    outline: 2px solid rgba(169,132,91,.25);
+    outline-offset: 1px;
+  }
+  .pos-payment-column-grip span { font-size: 15px; font-weight: 900; line-height: 1; }
 }
