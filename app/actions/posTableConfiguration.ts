@@ -59,11 +59,11 @@ export async function getPosTableConfigurationDataAction(): Promise<PosTableConf
           LTRIM(RTRIM(g.GroupID)) AS GroupID,
           LTRIM(RTRIM(g.GroupName)) AS GroupName,
           (SELECT COUNT(*)
-             FROM [MMRESTAURANTNEW].[dbo].[Tbl_Tables] t WITH (NOLOCK)
+             FROM dbo.Tbl_Tables t WITH (NOLOCK)
             WHERE t.Enable = 1
               AND (LTRIM(RTRIM(t.TableGroup)) = LTRIM(RTRIM(g.GroupID))
                    OR LTRIM(RTRIM(t.TableGroup)) = LTRIM(RTRIM(g.GroupName)))) AS TableCount
-        FROM [MMRESTAURANT].[dbo].[Tbl_TableGroup] g WITH (NOLOCK)
+        FROM [dbo].[Tbl_TableGroup] g WITH (NOLOCK)
         WHERE g.Enable = 1
         ORDER BY LTRIM(RTRIM(g.GroupName));
       `),
@@ -75,12 +75,12 @@ export async function getPosTableConfigurationDataAction(): Promise<PosTableConf
           LTRIM(RTRIM(ISNULL(g.GroupID, ''))) AS GroupID,
           LTRIM(RTRIM(ISNULL(g.GroupName, ''))) AS GroupName,
           ISNULL(t.ListingOrder, 0) AS ListingOrder
-        FROM [MMRESTAURANTNEW].[dbo].[Tbl_Tables] t WITH (NOLOCK)
+        FROM dbo.Tbl_Tables t WITH (NOLOCK)
         OUTER APPLY (
           SELECT TOP (1)
             LTRIM(RTRIM(tg.GroupID)) AS GroupID,
             LTRIM(RTRIM(tg.GroupName)) AS GroupName
-          FROM [MMRESTAURANT].[dbo].[Tbl_TableGroup] tg WITH (NOLOCK)
+          FROM [dbo].[Tbl_TableGroup] tg WITH (NOLOCK)
           WHERE tg.Enable = 1
             AND (LTRIM(RTRIM(tg.GroupID)) = LTRIM(RTRIM(ISNULL(t.TableGroup, '')))
                  OR LTRIM(RTRIM(tg.GroupName)) = LTRIM(RTRIM(ISNULL(t.TableGroup, ''))))

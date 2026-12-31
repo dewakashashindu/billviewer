@@ -53,7 +53,7 @@ async function loadOrderDescriptionSuggestions(comboOnly: boolean | null): Promi
   const result = await request.query(`
     SELECT TOP (100)
       LTRIM(RTRIM(CONVERT(nvarchar(500), [DESCRIPTIONS]))) AS Description
-    FROM [MMRESTAURANTNEW].[dbo].[Tbl_OrderDescriptions] WITH (NOLOCK)
+    FROM dbo.Tbl_OrderDescriptions WITH (NOLOCK)
     WHERE ${ENABLED_SQL}
       ${comboFilter}
       AND NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(500), [DESCRIPTIONS]))), '') IS NOT NULL

@@ -9,6 +9,9 @@ export interface PosPaymentModeOption {
   label: string;
   isCash: boolean;
   defLoad: boolean;
+  oneOff: boolean;
+  complimentary: boolean;
+  remarksNeed: boolean;
 }
 
 export interface PosPaymentModesActionResult {
@@ -17,7 +20,7 @@ export interface PosPaymentModesActionResult {
   error?: string;
 }
 
-/** Read enabled payment modes and their DefLoad flag for POS settlement. */
+/** Read enabled payment modes and settlement behavior flags for POS. */
 export async function getPosPaymentModesAction(): Promise<PosPaymentModesActionResult> {
   try {
     const session = await requireSession();
@@ -36,19 +39,25 @@ export async function getPosPaymentModesAction(): Promise<PosPaymentModesActionR
           WHEN UPPER(LTRIM(RTRIM(ISNULL(Cash, '0')))) IN ('1', 'Y', 'T') THEN CAST(1 AS bit)
           ELSE CAST(0 AS bit)
         END AS IsCash,
-        CASE WHEN ISNULL([DefLoad], 0) = 1 THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS DefLoad
+        CASE WHEN ISNULL([DefLoad], 0) = 1 THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS DefLoad,
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([OneOff], '0')))) IN ('1', 'Y', 'T') THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS OneOff,
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([COMPLEMENTRY], '0')))) IN ('1', 'Y', 'T') THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS Complimentary,
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([RmksNeed], '0')))) IN ('1', 'Y', 'T') THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS RemarksNeed
       FROM dbo.Tbl_PaymentModes WITH (NOLOCK)
       WHERE ISNULL(Enable, 0) = 1
         AND UPPER(LTRIM(RTRIM(ISNULL(DoNotShowInSales, '0')))) NOT IN ('1', 'Y', 'T')
       ORDER BY PayCode;
     `);
 
-    const data = (result.recordset as Array<{ PayCode?: unknown; PayDes?: unknown; IsCash?: unknown; DefLoad?: unknown }>)
+    const data = (result.recordset as Array<{ PayCode?: unknown; PayDes?: unknown; IsCash?: unknown; DefLoad?: unknown; OneOff?: unknown; Complimentary?: unknown; RemarksNeed?: unknown }>)
       .map((row) => ({
         code: String(row.PayCode ?? "").trim(),
         label: String(row.PayDes ?? "").trim(),
         isCash: Boolean(row.IsCash),
         defLoad: Boolean(row.DefLoad),
+        oneOff: Boolean(row.OneOff),
+        complimentary: Boolean(row.Complimentary),
+        remarksNeed: Boolean(row.RemarksNeed),
       }))
       .filter((mode) => mode.code && mode.label);
 

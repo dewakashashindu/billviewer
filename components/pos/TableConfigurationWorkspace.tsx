@@ -786,7 +786,7 @@ export default function TableConfigurationWorkspace() {
 
       <div className="tc-data-note">
         <span className="tc-note-icon" aria-hidden="true">i</span>
-        <span><strong>Existing tables only.</strong> Choose a group to add its POS tables to this floor in one step. No table records are created; seat capacity is fixed from POS. Table records come from <b>MMRESTAURANTNEW.dbo.Tbl_Tables</b> and group names from <b>MMRESTAURANT.dbo.Tbl_TableGroup</b>. Saving stores floor positions and shapes in this browser only—not in POS.</span>
+        <span><strong>Existing tables only.</strong> Choose a group to add its POS tables to this floor in one step. No table records are created; seat capacity is fixed from POS. Table records and table-group names are read from the database configured for this server. Saving stores floor positions and shapes in this browser only—not in POS.</span>
       </div>
 
       <main className="tc-layout">

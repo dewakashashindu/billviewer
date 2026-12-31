@@ -22,7 +22,7 @@ import {
 type ServiceType = "Take Away" | "Dining" | "Pick Up" | "Delivery";
 const serviceModeCode: Record<ServiceType, string> = { Dining: "DI", "Take Away": "TA", Delivery: "DL", "Pick Up": "PU" };
 type PaymentMethod = string;
-type PaymentModeOption = { code: PaymentMethod; label: string; isCash: boolean; defLoad: boolean };
+type PaymentModeOption = { code: PaymentMethod; label: string; isCash: boolean; defLoad: boolean; oneOff: boolean; complimentary: boolean; remarksNeed: boolean };
 type PaymentAmounts = Record<PaymentMethod, number>;
 type PaymentBillType = "Standard" | "Cost" | "Complimentary";
 type PaymentGuestType = "Standard Guest" | "VAT Free";
@@ -291,7 +291,7 @@ const EMPTY_PAYMENT_AMOUNTS: PaymentAmounts = {};
 
 const getPaymentModeDisplay = (code: PaymentMethod, modes: readonly PaymentModeOption[]) =>
   modes.find((mode) => mode.code === code)
-  ?? { code, label: code || "Payment mode", isCash: false, defLoad: false };
+  ?? { code, label: code || "Payment mode", isCash: false, defLoad: false, oneOff: false, complimentary: false, remarksNeed: false };
 
 const paymentModeGlyph = (mode: PaymentModeOption) => {
   if (mode.isCash) return "¤";
@@ -1188,7 +1188,7 @@ export default function PosWorkspace() {
           }];
         });
         setStewards(nextStewards);
-        setSteward((current) => current && nextStewards.some((person) => person.id === current) ? current : nextStewards[0]?.id ?? "");
+        setSteward((current) => current && nextStewards.some((person) => person.id === current) ? current : "");
         setStewardsError(nextStewards.length ? "" : "No enabled GroupID 002 users were found for this location.");
       } catch (error) {
         if (!cancelled) {
@@ -1509,12 +1509,21 @@ export default function PosWorkspace() {
   const splitBillPaxCount = splitBillOrder ? Math.max(0, splitBillOrder.localPax + splitBillOrder.foreignPax, maxAssignedPersonNumber(splitBillOrder.lines)) : 0;
   const splitBillPaxIds = Array.from({ length: Math.min(30, splitBillPaxCount) }, (_, index) => `P${index + 1}`);
   const paymentModeCatalog = paymentModeOptions;
+  const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
+  const defaultPaymentModes = paymentModeCatalog.filter((mode) => mode.defLoad && !mode.complimentary);
+  const defaultOneOffMode = defaultPaymentModes.find((mode) => mode.oneOff);
+  const defaultPaymentMethodIds = defaultOneOffMode ? [defaultOneOffMode.code] : defaultPaymentModes.map((mode) => mode.code);
   const selectedPaymentMethodIds = selectedPaymentOrder
-    ? Array.from(new Set(paymentMethodRowsByOrder[selectedPaymentOrder.id]
-      ?? paymentModeCatalog.filter((mode) => mode.defLoad).map((mode) => mode.code)))
+    ? Array.from(new Set(paymentMethodRowsByOrder[selectedPaymentOrder.id] ?? defaultPaymentMethodIds))
     : [];
   const selectedPaymentModes = selectedPaymentMethodIds.map((method) => getPaymentModeDisplay(method, paymentModeCatalog));
-  const availablePaymentModes = paymentModeCatalog.filter((mode) => !selectedPaymentMethodIds.includes(mode.code));
+  const hasSelectedOneOffMode = selectedPaymentModes.some((mode) => mode.oneOff);
+  const availablePaymentModes = paymentModeCatalog.filter((mode) => {
+    if (selectedPaymentMethodIds.includes(mode.code)) return false;
+    if (selectedPaymentBillType === "Complimentary") return false;
+    if (mode.complimentary) return false;
+    return !hasSelectedOneOffMode || mode.oneOff;
+  });
   const effectiveActivePaymentMethod = selectedPaymentMethodIds.includes(activePaymentMethod)
     ? activePaymentMethod
     : selectedPaymentMethodIds[0] ?? "";
@@ -1525,7 +1534,6 @@ export default function PosWorkspace() {
   const selectedPaymentRemarks = selectedPaymentOrder
     ? paymentRemarks[selectedPaymentOrder.id] ?? {}
     : {};
-  const selectedPaymentBillType = selectedPaymentOrder ? paymentBillTypes[selectedPaymentOrder.id] ?? "Standard" : "Standard";
   const selectedPaymentCustomerMode: PaymentCustomerMode = selectedPaymentOrder ? paymentCustomerModes[selectedPaymentOrder.id] ?? "non-credit" : "non-credit";
   const selectedPaymentCreditCustomer = selectedPaymentOrder ? paymentCreditCustomers[selectedPaymentOrder.id] ?? null : null;
   const selectedPaymentIsCredit = selectedPaymentCustomerMode === "credit" && Boolean(selectedPaymentCreditCustomer);
@@ -1628,8 +1636,25 @@ export default function PosWorkspace() {
       return null;
     }
   }, [calculationConfigReady, forwardConfig, forwardConfigMode, selectedPaymentOrder, selectedPaymentGross, selectedPaymentDiscount, selectedPaymentDeliveryCharge, paymentCalculationLines]);
-  const selectedPaymentNet = selectedPaymentBillType === "Complimentary" ? 0 : paymentCalculation?.netTotal ?? 0;
-  const paymentCalculationReady = selectedPaymentBillType === "Complimentary" || Boolean(paymentCalculation);
+  const selectedPaymentNet = paymentCalculation?.netTotal ?? 0;
+  const paymentCalculationReady = Boolean(paymentCalculation);
+
+  useEffect(() => {
+    if (!selectedPaymentOrder || selectedPaymentBillType !== "Complimentary") return;
+    const complimentaryMode = paymentModeCatalog.find((mode) => mode.complimentary);
+    if (!complimentaryMode) return;
+    const orderId = selectedPaymentOrder.id;
+    setPaymentMethodRowsByOrder((current) => current[orderId]?.length === 1 && current[orderId][0] === complimentaryMode.code
+      ? current
+      : { ...current, [orderId]: [complimentaryMode.code] });
+    setPaymentDrafts((current) => {
+      const existing = current[orderId] ?? EMPTY_PAYMENT_AMOUNTS;
+      return existing[complimentaryMode.code] === selectedPaymentNet
+        ? current
+        : { ...current, [orderId]: { ...EMPTY_PAYMENT_AMOUNTS, [complimentaryMode.code]: selectedPaymentNet } };
+    });
+  }, [selectedPaymentOrder?.id, selectedPaymentBillType, selectedPaymentNet, paymentModeCatalog]);
+
   const selectedPaymentPaid = selectedPaymentMethodIds.reduce((sum, method) => sum + Math.max(0, selectedPaymentAmounts[method] || 0), 0);
   const selectedPaymentBalance = Math.max(0, selectedPaymentNet - selectedPaymentPaid);
   const selectedPaymentChange = Math.max(0, selectedPaymentPaid - selectedPaymentNet);
@@ -2954,7 +2979,7 @@ export default function PosWorkspace() {
     serviceSwitchSnapshotRef.current = null;
     setCustomer(EMPTY_CUSTOMER);
     setCustomerDraft(EMPTY_CUSTOMER);
-    setSteward(stewards[0]?.id ?? "");
+    setSteward("");
     setEditingOrderId(null);
     setEditingReference("");
     setIsAddingMoreToExistingOrder(false);
@@ -3578,8 +3603,7 @@ export default function PosWorkspace() {
     ordGripRef.current?.style.removeProperty("left");
     setPaymentFullscreen(true);
     setPaymentOrderId(order.id);
-    const initialRows = paymentMethodRowsByOrder[order.id]
-      ?? paymentModeCatalog.filter((mode) => mode.defLoad).map((mode) => mode.code);
+    const initialRows = paymentMethodRowsByOrder[order.id] ?? defaultPaymentMethodIds;
     setActivePaymentMethod(initialRows[0] ?? "");
     setPaymentKeypadTarget(null);
     setMobilePaymentView("payment");
@@ -3611,18 +3635,61 @@ export default function PosWorkspace() {
     setPaymentKeypadTarget(target);
   };
 
+  const setSelectedPaymentBillType = (type: PaymentBillType) => {
+    if (!selectedPaymentOrder) return;
+    const orderId = selectedPaymentOrder.id;
+    if (type === "Complimentary") {
+      const complimentaryMode = paymentModeCatalog.find((mode) => mode.complimentary);
+      if (!complimentaryMode) {
+        notify("No enabled Complimentary payment mode is available. Check Tbl_PaymentModes.COMPLEMENTRY, Enable and DoNotShowInSales.");
+        return;
+      }
+      setPaymentBillTypes((current) => ({ ...current, [orderId]: type }));
+      setPaymentMethodRowsByOrder((current) => ({ ...current, [orderId]: [complimentaryMode.code] }));
+      setPaymentDrafts((current) => ({ ...current, [orderId]: { ...EMPTY_PAYMENT_AMOUNTS, [complimentaryMode.code]: selectedPaymentNet } }));
+      setActivePaymentMethod(complimentaryMode.code);
+      return;
+    }
+    setPaymentBillTypes((current) => ({ ...current, [orderId]: type }));
+    const regularModes = paymentModeCatalog.filter((mode) => mode.defLoad && !mode.complimentary);
+    const oneOffMode = regularModes.find((mode) => mode.oneOff);
+    const regularIds = oneOffMode ? [oneOffMode.code] : regularModes.map((mode) => mode.code);
+    setPaymentMethodRowsByOrder((current) => ({ ...current, [orderId]: regularIds }));
+    setPaymentDrafts((current) => ({ ...current, [orderId]: { ...EMPTY_PAYMENT_AMOUNTS } }));
+    setActivePaymentMethod(regularIds[0] ?? "");
+  };
+
   const addPaymentModeRow = (mode: PaymentModeOption) => {
     if (!selectedPaymentOrder) return;
-    const rows = selectedPaymentMethodIds.includes(mode.code)
+    if (selectedPaymentBillType === "Complimentary" || mode.complimentary) {
+      notify("Complimentary bill type can only be settled with its Complimentary payment mode.");
+      return;
+    }
+    const alreadySelected = selectedPaymentMethodIds.includes(mode.code);
+    if (!alreadySelected && hasSelectedOneOffMode && !mode.oneOff) {
+      notify("A OneOff payment mode must be used by itself. Remove it before adding another mode.");
+      return;
+    }
+    const replacesRows = !alreadySelected && mode.oneOff && selectedPaymentMethodIds.length > 0;
+    const rows = alreadySelected
       ? selectedPaymentMethodIds
-      : [...selectedPaymentMethodIds, mode.code];
+      : mode.oneOff ? [mode.code] : [...selectedPaymentMethodIds, mode.code];
     setPaymentMethodRowsByOrder((current) => ({ ...current, [selectedPaymentOrder.id]: rows }));
+    if (replacesRows) {
+      setPaymentDrafts((current) => ({ ...current, [selectedPaymentOrder.id]: { ...EMPTY_PAYMENT_AMOUNTS } }));
+      setPaymentRemarks((current) => ({ ...current, [selectedPaymentOrder.id]: {} }));
+      notify("OneOff can only be used by itself; the previous payment rows were cleared.");
+    }
     setActivePaymentMethod(mode.code);
     openPaymentKeypad({ kind: "payment", method: mode.code });
   };
 
   const removePaymentModeRow = (method: PaymentMethod) => {
     if (!selectedPaymentOrder) return;
+    if (selectedPaymentBillType === "Complimentary") {
+      notify("Switch to Standard or Cost before removing the Complimentary payment mode.");
+      return;
+    }
     const orderId = selectedPaymentOrder.id;
     const rows = selectedPaymentMethodIds.filter((code) => code !== method);
     setPaymentMethodRowsByOrder((current) => ({ ...current, [orderId]: rows }));
@@ -3781,6 +3848,26 @@ export default function PosWorkspace() {
       notify(calculationUnavailableReason || "Current tax settings are not ready. Settlement is paused.");
       return;
     }
+    if (selectedPaymentBillType === "Complimentary") {
+      const complimentaryMode = paymentModeCatalog.find((mode) => mode.complimentary);
+      if (!complimentaryMode || selectedPaymentMethodIds.length !== 1 || selectedPaymentMethodIds[0] !== complimentaryMode.code
+        || Math.abs((selectedPaymentAmounts[complimentaryMode.code] ?? 0) - selectedPaymentNet) > 0.02) {
+        notify("Complimentary bills must use only the enabled Complimentary payment mode for the full net total.");
+        return;
+      }
+    }
+    const positiveTenderModes = selectedPaymentModes.filter((mode) => (selectedPaymentAmounts[mode.code] ?? 0) > 0);
+    if (positiveTenderModes.some((mode) => mode.oneOff) && positiveTenderModes.length !== 1) {
+      notify("A OneOff payment mode cannot be combined with another payment mode.");
+      return;
+    }
+    const missingRemark = selectedPaymentModes.find((mode) => mode.remarksNeed
+      && ((selectedPaymentAmounts[mode.code] ?? 0) > 0 || (selectedPaymentBillType === "Complimentary" && mode.complimentary))
+      && !selectedPaymentRemarks[mode.code]?.trim());
+    if (missingRemark) {
+      notify(`A remark is required for ${missingRemark.label}.`);
+      return;
+    }
     if (selectedPaymentBalance > 0.005) {
       notify(`Amount due: ${money(selectedPaymentBalance)}. Add payment before settling.`);
       return;
@@ -3826,7 +3913,7 @@ export default function PosWorkspace() {
             openItemName: line.openItemDes ?? "",
             setMenu: Boolean(line.isSetMenu),
           })),
-          payments: selectedPaymentBillType === "Complimentary" ? [] : selectedPaymentMethodIds.map((payCode) => ({
+          payments: selectedPaymentMethodIds.map((payCode) => ({
             payCode,
             tendered: Math.max(0, selectedPaymentAmounts[payCode] || 0),
             remarks: selectedPaymentRemarks[payCode] ?? "",
@@ -4968,12 +5055,12 @@ export default function PosWorkspace() {
                           <strong>{paymentCalculationReady ? money(selectedPaymentChange > 0 ? selectedPaymentChange : selectedPaymentBalance) : "—"}</strong>
                         </div>
                         <div className="pos-payment-balance-side">
-                          <div><span>Net total</span><b>{selectedPaymentBillType === "Complimentary" ? money(0) : paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</b></div>
+                          <div><span>Net total</span><b>{paymentCalculation ? money(paymentCalculation.netTotal) : "—"}</b></div>
                           <div><span>Paid</span><b>{money(selectedPaymentPaid)}</b></div>
                         </div>
                       </div>
                       <div className="pos-payment-tender-label"><span>Active tenders</span><small>{selectedPaymentModes.length} payment method{selectedPaymentModes.length === 1 ? "" : "s"}</small></div>
-                      <div className="pos-payment-method-grid pos-payment-table-head"><span>PayDes</span><span>Amount</span><span>Remarks</span><span aria-label="Remove payment row">×</span></div>
+                      <div className="pos-payment-method-grid pos-payment-table-head"><span>Payment Mode</span><span>Amount</span><span>Remark</span><span aria-label="Remove payment row">×</span></div>
                       <div className="pos-payment-method-list">
                         {selectedPaymentModes.map((mode) => {
                           const method = mode.code;
@@ -4982,8 +5069,8 @@ export default function PosWorkspace() {
                             <div className={`pos-payment-method-row ${effectiveActivePaymentMethod === method ? "is-active" : ""}`} key={method}>
                               <button className="pos-payment-method-name" type="button" onClick={() => setActivePaymentMethod(method)} aria-pressed={effectiveActivePaymentMethod === method}><span>{paymentModeGlyph(mode)}</span>{label}</button>
                               <div className="pos-payment-amount-field"><span>Rs.</span><input className="pos-payment-amount-input is-keypad-input" type="text" inputMode="none" readOnly value={selectedPaymentAmounts[method] ?? 0} onClick={() => openPaymentKeypad({ kind: "payment", method })} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPaymentKeypad({ kind: "payment", method }); } }} aria-haspopup="dialog" aria-label={`${label} payment amount · open touch keypad`} title="Tap to enter amount with the touch keypad" /></div>
-                              <input className="pos-payment-remark-input" type="text" maxLength={50} value={selectedPaymentRemarks[method] ?? ""} onFocus={() => setActivePaymentMethod(method)} onChange={(event) => updatePaymentRemark(method, event.target.value)} placeholder="Optional" aria-label={`${label} payment remark`} />
-                              <button className="pos-payment-method-remove" type="button" onClick={() => removePaymentModeRow(method)} aria-label={`Remove ${label} payment row`} title={`Remove ${label} and return it to the available modes`}>×</button>
+                              <input className="pos-payment-remark-input" type="text" maxLength={50} value={selectedPaymentRemarks[method] ?? ""} onFocus={() => setActivePaymentMethod(method)} onChange={(event) => updatePaymentRemark(method, event.target.value)} placeholder={mode.remarksNeed ? "Remark required" : "Remark"} aria-required={mode.remarksNeed} aria-label={`${label} payment remark${mode.remarksNeed ? " required" : ""}`} />
+                              <button className="pos-payment-method-remove" type="button" onClick={() => removePaymentModeRow(method)} disabled={selectedPaymentBillType === "Complimentary"} aria-label={`Remove ${label} payment row`} title={`Remove ${label} and return it to the available modes`}>×</button>
                             </div>
                           );
                         })}
@@ -5008,7 +5095,7 @@ export default function PosWorkspace() {
                     <section className="pos-payment-summary-card" aria-label="Bill totals and settlement options">
                       <div className="pos-payment-section-heading"><div><strong>Bill Summary</strong><small>{selectedPaymentOrder.reference}</small></div></div>
                       <div className="pos-payment-billtypes" role="group" aria-label="Bill type">
-                        {(["Standard", "Cost", "Complimentary"] as const).map((type) => <button type="button" key={type} className={selectedPaymentBillType === type ? "is-active" : ""} aria-pressed={selectedPaymentBillType === type} onClick={() => setPaymentBillTypes((current) => ({ ...current, [selectedPaymentOrder.id]: type }))}><span aria-hidden="true">{type === "Standard" ? "⌂" : type === "Cost" ? "▤" : "◇"}</span>{type}</button>)}
+                        {(["Standard", "Cost", "Complimentary"] as const).map((type) => <button type="button" key={type} className={selectedPaymentBillType === type ? "is-active" : ""} aria-pressed={selectedPaymentBillType === type} onClick={() => setSelectedPaymentBillType(type)}><span aria-hidden="true">{type === "Standard" ? "⌂" : type === "Cost" ? "▤" : "◇"}</span>{type}</button>)}
                       </div>
                       <div className="pos-payment-credit-toggle" role="group" aria-label="Customer credit type">
                         <button type="button" className={selectedPaymentIsCredit ? "is-active" : ""} aria-pressed={selectedPaymentIsCredit} onClick={openCreditCustomerPicker}>Credit Cus{selectedPaymentCreditCustomer ? ` · ${selectedPaymentCreditCustomer.cusName}` : ""}</button>
@@ -5047,7 +5134,7 @@ export default function PosWorkspace() {
                           {selectedPaymentOrder.serviceType === "Delivery" && (
                             <label className="pos-payment-discount"><span>Delivery Charge</span><span>Rs. <input type="number" min="0" step="0.01" inputMode="decimal" value={selectedPaymentDeliveryCharge} onChange={(event) => updatePaymentDeliveryCharge(Number(event.target.value))} aria-label="Delivery charge amount" /></span></label>
                           )}
-                          {calculationUnavailableReason && selectedPaymentBillType !== "Complimentary" && (
+                          {calculationUnavailableReason && (
                             <div className="pos-forward-calculation-message" role="alert">
                               <span>{calculationUnavailableReason}</span>
                               {!forwardConfigLoading && (!calculationConfigReady || forwardConfigError) && <button type="button" className="pos-forward-retry" onClick={() => setForwardConfigReload((value) => value + 1)}>Retry</button>}

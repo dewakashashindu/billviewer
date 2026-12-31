@@ -218,7 +218,7 @@ export async function POST(request: NextRequest) {
     const config = await getCalculationConfig(pool, mode, locCode);
     const calculationLines = lines.map((line) => ({ itemCode: line.itemCode, gross: line.gross, discount: line.discount }));
     const calculation = calculateForwardTotal({ gross, discount, deliveryCharge, lines: calculationLines }, config);
-    const netTotal = billKind === "Complimentary" ? 0 : calculation.netTotal;
+    const netTotal = calculation.netTotal;
     const expectedNet = number(body.expectedNetTotal);
     if (!Number.isFinite(expectedNet) || Math.abs(expectedNet - netTotal) > 0.02) {
       return NextResponse.json({ ok: false, error: "The bill total changed or does not match the current tax settings. Reopen settlement and try again." }, { status: 409 });
@@ -226,13 +226,21 @@ export async function POST(request: NextRequest) {
 
     const paymentModesResult = await pool.request().query(`
       SELECT LTRIM(RTRIM(PayCode)) AS PayCode,
-        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(Cash, '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS IsCash
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL(Cash, '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS IsCash,
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([OneOff], '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS OneOff,
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([COMPLEMENTRY], '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS Complimentary,
+        CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([RmksNeed], '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS RemarksNeed
       FROM dbo.Tbl_PaymentModes
       WHERE ISNULL(Enable, 0) = 1
         AND UPPER(LTRIM(RTRIM(ISNULL(DoNotShowInSales, '0')))) NOT IN ('1','Y','T');
     `);
-    const paymentModeByCode = new Map<string, boolean>();
-    for (const row of paymentModesResult.recordset) paymentModeByCode.set(cleanCode(row.PayCode), Boolean(row.IsCash));
+    const paymentModeByCode = new Map<string, { isCash: boolean; oneOff: boolean; complimentary: boolean; remarksNeed: boolean }>();
+    for (const row of paymentModesResult.recordset) paymentModeByCode.set(cleanCode(row.PayCode), {
+      isCash: Boolean(row.IsCash),
+      oneOff: Boolean(row.OneOff),
+      complimentary: Boolean(row.Complimentary),
+      remarksNeed: Boolean(row.RemarksNeed),
+    });
     const payments: SettlementPayment[] = [];
     const seenPayCodes = new Set<string>();
     for (const [index, raw] of (body.payments as Array<Record<string, unknown>>).entries()) {
@@ -241,11 +249,27 @@ export async function POST(request: NextRequest) {
       if (!payCode || !Number.isFinite(tendered) || tendered < 0 || tendered > 100_000_000 || seenPayCodes.has(cleanCode(payCode))) {
         return NextResponse.json({ ok: false, error: `Invalid payment on row ${index + 1}.` }, { status: 400 });
       }
-      if (tendered <= 0) continue;
-      const isCash = paymentModeByCode.get(cleanCode(payCode));
-      if (isCash === undefined) return NextResponse.json({ ok: false, error: `Payment method ${payCode} is not enabled.` }, { status: 400 });
+      const paymentMode = paymentModeByCode.get(cleanCode(payCode));
+      if (!paymentMode) return NextResponse.json({ ok: false, error: `Payment method ${payCode} is not enabled.` }, { status: 400 });
+      if (tendered <= 0 && !(billKind === "Complimentary" && paymentMode.complimentary && number(body.expectedNetTotal) === 0)) continue;
+      const paymentRemark = text(raw?.remarks, 200);
+      if ((tendered > 0 || (billKind === "Complimentary" && paymentMode.complimentary)) && paymentMode.remarksNeed && !paymentRemark) {
+        return NextResponse.json({ ok: false, error: `A remark is required for payment method ${payCode}.` }, { status: 400 });
+      }
       seenPayCodes.add(cleanCode(payCode));
-      payments.push({ payCode, tendered: money(tendered), remarks: text(raw?.remarks, 200) || " ", isCash });
+      payments.push({ payCode, tendered: money(tendered), remarks: paymentRemark || " ", isCash: paymentMode.isCash });
+    }
+    const positivePaymentModes = payments.filter((payment) => payment.tendered > 0).map((payment) => paymentModeByCode.get(cleanCode(payment.payCode))!);
+    if (billKind === "Complimentary") {
+      const compPayment = payments.length === 1 ? paymentModeByCode.get(cleanCode(payments[0].payCode)) : undefined;
+      if (!compPayment?.complimentary || Math.abs(payments[0].tendered - netTotal) > 0.02) {
+        return NextResponse.json({ ok: false, error: "Complimentary bills must use only the enabled Complimentary payment mode for the full net total." }, { status: 400 });
+      }
+    } else if (payments.some((payment) => paymentModeByCode.get(cleanCode(payment.payCode))?.complimentary && payment.tendered > 0)) {
+      return NextResponse.json({ ok: false, error: "The Complimentary payment mode can only be used with Complimentary bill type." }, { status: 400 });
+    }
+    if (positivePaymentModes.some((paymentMode) => paymentMode.oneOff) && positivePaymentModes.length !== 1) {
+      return NextResponse.json({ ok: false, error: "A OneOff payment mode cannot be combined with another payment mode." }, { status: 400 });
     }
     const tenderedTotal = money(payments.reduce((sum, payment) => sum + payment.tendered, 0));
     if (tenderedTotal + 0.005 < netTotal) return NextResponse.json({ ok: false, error: `Payment is short by Rs. ${money(netTotal - tenderedTotal).toFixed(2)}.` }, { status: 400 });

@@ -33,6 +33,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: "You do not have access to order-description suggestions." }, { status: 403, headers });
     }
     console.error("Order-description suggestion read failed:", error);
-    return NextResponse.json({ ok: false, error: "Could not read item remark presets from MMRESTAURANTNEW. Verify database access and table columns." }, { status: 503, headers });
+    return NextResponse.json({ ok: false, error: "Could not read item remark presets from the configured POS database. Verify database access and table columns." }, { status: 503, headers });
   }
 }

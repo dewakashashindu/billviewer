@@ -130,7 +130,7 @@ export async function POST(request: NextRequest) {
     const pool = await getPool();
     const config = await getCalculationConfig(pool, mode, locCode);
     const calculation = calculateForwardTotal({ gross, discount, deliveryCharge, lines: lines.map((line) => ({ itemCode: line.itemCode, gross: line.gross, discount: line.discount, exclSerChg: line.exclSerChg })) }, config);
-    const netTotal = billTypeText === "Complimentary" ? 0 : calculation.netTotal;
+    const netTotal = calculation.netTotal;
     const expectedNet = num(body.expectedNetTotal);
     if (!Number.isFinite(expectedNet) || Math.abs(expectedNet - netTotal) > 0.02) return NextResponse.json({ ok: false, error: "The customer slip total no longer matches current tax settings. Reopen settlement and retry." }, { status: 409 });
 

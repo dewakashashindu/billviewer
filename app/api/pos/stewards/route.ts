@@ -60,7 +60,7 @@ export async function GET(request: NextRequest) {
           LTRIM(RTRIM(UserId)) AS UserId,
           LTRIM(RTRIM(UserName)) AS UserName,
           CONVERT(varbinary(max), Picture) AS Picture
-        FROM MMRESTAURANT.dbo.Tbl_UserDetails WITH (NOLOCK)
+        FROM dbo.Tbl_UserDetails WITH (NOLOCK)
         WHERE LTRIM(RTRIM(LOCCODE)) = LTRIM(RTRIM(@loc))
           AND ISNULL(Enable, 0) = 1
           AND LTRIM(RTRIM(ISNULL(GroupId, ''))) = '002'
