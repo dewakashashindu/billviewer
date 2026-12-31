@@ -2887,7 +2887,7 @@ export default function PosWorkspace() {
     setPendingUndersizedTable(null);
     setPaxDraft({ local: String(localPax), foreign: String(foreignPax) });
     setDiningSetupInProgress(false);
-    setSteward(details.stewardId ?? steward);
+    setSteward(type === "Dining" ? details.stewardId ?? steward : "");
     setCustomer(nextCustomer);
     setCustomerDraft({ ...nextCustomer });
     setEditingOrderId(null);
@@ -3204,13 +3204,11 @@ export default function PosWorkspace() {
       notify("Add the customer details before sending KOT / BOT.");
       return;
     }
-    if (!currentSteward) {
+    if (serviceType === "Dining" && !currentSteward) {
       if (stewardsLoading) notify("The steward list is still loading.");
       else if (stewards.length) {
-        if (serviceType === "Dining") {
-          setDiningSetupInProgress(true);
-          setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
-        }
+        setDiningSetupInProgress(true);
+        setPaxDraft({ local: String(localPaxCount), foreign: String(foreignPaxCount) });
         openStewardPicker();
         notify("Select a steward before sending KOT / BOT.");
       } else notify(stewardsError || "No enabled stewards were found for this location.");
@@ -3219,7 +3217,7 @@ export default function PosWorkspace() {
 
     const existingOrder = editingOrderId ? orders.find((order) => order.id === editingOrderId) : undefined;
     const orderId = editingOrderId ?? `pos-${orderIdSequence}`;
-    const reference = existingOrder?.reference || currentReference;
+    let reference = existingOrder?.reference || currentReference;
     // Only this unsent cart batch belongs to the new KOT/BOT. Merge it into the
     // in-session order summary separately so previously sent lines are not resent.
     const currentTicketLines = cart.map(cloneCartLine);
@@ -3250,7 +3248,11 @@ export default function PosWorkspace() {
           serviceType,
           // Dining → table number; every other mode → the order's own
           // reference (TA00023 / PU00001 / DL00001), which is its TableNo.
-          tableNo: serviceType === "Dining" ? (selectedTable.split(" · ")[0] ?? "") : reference,
+          tableNo: serviceType === "Dining"
+            ? (selectedTable.split(" · ")[0] ?? "")
+            : serviceType === "Take Away" && !existingOrder
+              ? ""
+              : reference,
           stewardId: currentSteward?.id ?? steward,
           localPax: localPaxCount,
           foreignPax: foreignPaxCount,
@@ -3265,7 +3267,8 @@ export default function PosWorkspace() {
         notify(failure?.error || "KOT write failed — nothing was sent. Please try again.");
         return;
       }
-      const savedPayload = await holdUpRes.json().catch(() => null) as { sourceGroups?: HoldUpsSourceGroup[] } | null;
+      const savedPayload = await holdUpRes.json().catch(() => null) as { sourceGroups?: HoldUpsSourceGroup[]; tableNo?: string } | null;
+      if (serviceType === "Take Away" && !existingOrder && savedPayload?.tableNo) reference = savedPayload.tableNo;
       const returnedSources = Array.isArray(savedPayload?.sourceGroups) ? savedPayload.sourceGroups : [];
       savedHoldUpSources = [...new Map([...savedHoldUpSources, ...returnedSources].map((source) => {
         const key = `${source.tableNo}::${source.orderDay}`;
@@ -3290,7 +3293,7 @@ export default function PosWorkspace() {
       reference,
       serviceType,
       time: now,
-      steward: currentSteward,
+      steward: currentSteward ?? (steward ? { id: steward, name: stewards.find((person) => person.id === steward)?.name ?? "", picture: stewards.find((person) => person.id === steward)?.picture ?? null } : { id: "", name: "", picture: null }),
       lines: updatedOrderLines,
       total: ticketTotal,
       items: ticketItemCount,
@@ -4886,10 +4889,10 @@ export default function PosWorkspace() {
           <div className="pos-order-scroll" id="pos-order-panel-content" role="tabpanel" aria-labelledby="pos-current-order-tab">
             <div className="pos-meta-grid">
               <div className="pos-steward-field">
-                <span className="pos-steward-field-label">Steward</span>
+                <span className="pos-steward-field-label">Steward{serviceType === "Dining" ? " · Required" : " · Optional"}</span>
                 <button className="pos-steward-trigger" type="button" onClick={openStewardPicker} aria-haspopup="dialog" aria-controls="pos-modal-title">
                   <StewardAvatar person={currentSteward} />
-                  <span className="pos-steward-trigger-copy"><strong>{currentSteward?.name ?? (stewardsLoading ? "Loading stewards…" : "Select steward")}</strong><small>{currentSteward ? `User ID: ${currentSteward.id}` : stewardsError || "No steward selected"}</small></span>
+                  <span className="pos-steward-trigger-copy"><strong>{currentSteward?.name ?? (stewardsLoading ? "Loading stewards…" : "Select steward")}</strong><small>{currentSteward ? `User ID: ${currentSteward.id}` : serviceType === "Dining" ? stewardsError || "Steward required for Dining" : "Optional for this order"}</small></span>
                   <span className="pos-steward-chevron" aria-hidden="true">⌄</span>
                 </button>
               </div>

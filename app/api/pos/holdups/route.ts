@@ -19,6 +19,7 @@ import { AccessDeniedError, requireWebPermission } from "@/lib/webAuthorization"
 import { SESSION_COOKIE, verifySessionValue } from "@/lib/auth";
 import { calculateForwardTotal, type ForwardCalculationConfig } from "@/lib/forwardCalculation";
 import { loadPosDynamicCalculationSettings } from "@/lib/posDynamicCalculationSettings";
+import { generateTakeawayNo } from "@/lib/menuService";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -325,8 +326,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: `Too many rows (max ${MAX_ROWS}).` }, { status: 400 });
     }
 
-    const tableNo = str(body.tableNo, 10).trim();
+    let tableNo = str(body.tableNo, 10).trim();
     const stewardId = str(body.stewardId, 10).trim();
+    if (orderMode === "DI" && (!tableNo || !stewardId)) {
+      return NextResponse.json({ ok: false, error: "Dining orders require a selected table and steward." }, { status: 400 });
+    }
+    if (orderMode !== "DI" && orderMode !== "TA" && !tableNo) {
+      return NextResponse.json({ ok: false, error: "An order reference is required." }, { status: 400 });
+    }
     const localPax = Math.max(0, Math.floor(num(body.localPax, 1)));
     const foreignPax = Math.max(0, Math.floor(num(body.foreignPax, 0)));
     const nopax = String(localPax + foreignPax);
@@ -432,6 +439,11 @@ export async function POST(req: NextRequest) {
     const tx = await pool.transaction();
     await tx.begin();
     try {
+      if (orderMode === "TA" && !tableNo) {
+        tableNo = await generateTakeawayNo(tx, 10, locCode);
+      }
+      if (!tableNo) throw new Error("ORDER_REFERENCE");
+
       // A newly sent KOT/BOT changes the customer-facing slip. Invalidate any
       // saved slip for this open table/order before the new lines are inserted.
       const priorSlipRows = await tx.request()
@@ -461,6 +473,15 @@ export async function POST(req: NextRequest) {
             AND ISNULL(CANCEL,0)=0
             AND TxnDate>=CONVERT(date,@savedAt)
             AND TxnDate<DATEADD(day,1,CONVERT(date,@savedAt));`);
+
+      if (orderMode === "DI") {
+        const tableStatus = await tx.request()
+          .input("tableNo", sql.VarChar(10), tableNo)
+          .query(`UPDATE dbo.Tbl_Tables
+            SET Vaccant='N'
+            WHERE LTRIM(RTRIM(TableNo))=LTRIM(RTRIM(@tableNo)) AND Enable=1;`);
+        if (tableStatus.rowsAffected[0] < 1) throw new Error("TABLE_STATUS");
+      }
 
       for (const row of rows) {
         const info = menuInfo.get(row.itemCode.toUpperCase());
@@ -514,9 +535,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       inserted: rows.length,
+      tableNo,
       sourceGroups: sourceCutoff ? [{ tableNo, orderDay: sourceCutoff.slice(0, 10), cutoff: sourceCutoff }] : [],
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "TABLE_STATUS") {
+      return NextResponse.json({ ok: false, error: "The selected dining table could not be found or updated. No KOT was saved." }, { status: 409 });
+    }
+    if (error instanceof Error && error.message === "ORDER_REFERENCE") {
+      return NextResponse.json({ ok: false, error: "Could not allocate an order number. No KOT was saved." }, { status: 409 });
+    }
     console.error("HoldUps KOT write failed:", error);
     return NextResponse.json(
       { ok: false, error: "KOT write failed — nothing was sent. Please try again." },

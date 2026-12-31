@@ -865,7 +865,7 @@ async function generateInvoiceNo(
   return candidates.find((c) => c.length <= maxLen) ?? candidates[candidates.length - 1];
 }
 
-async function generateTakeawayNo(
+export async function generateTakeawayNo(
   tx: sql.Transaction,
   maxLen: number = 10,
   locCode: string = ""

@@ -174,8 +174,11 @@ export async function POST(request: NextRequest) {
 
     const locCode = text(access.defaultLocation, 10);
     if (!locCode) return NextResponse.json({ ok: false, error: "A default POS location is required." }, { status: 403 });
-    const tableNo = text(body.order.tableNo, 10) || " ";
-    const stewardId = text(body.order.stewardId, 10) || " ";
+    const tableNo = text(body.order.tableNo, 10);
+    const stewardId = text(body.order.stewardId, 10);
+    if (serviceType === "Dining" && (!tableNo || !stewardId)) {
+      return NextResponse.json({ ok: false, error: "Dining settlement requires the table and steward details." }, { status: 400 });
+    }
     const localPax = Math.max(0, Math.floor(number(body.order.localPax ?? 0)) || 0);
     const foreignPax = Math.max(0, Math.floor(number(body.order.foreignPax ?? 0)) || 0);
     const customerId = text(body.order.customerId, 10) || " ";
@@ -387,9 +390,9 @@ export async function POST(request: NextRequest) {
       .input("DelChg", sql.Float, deliveryCharge)
       .input("NetTotal", sql.Float, netTotal)
       .input("CasherID", sql.Char(10), text(session.userId, 10) || " ")
-      .input("StewID", sql.Char(10), stewardId)
+      .input("StewID", sql.Char(10), stewardId || " ")
       .input("NOPax", sql.Float, localPax + foreignPax)
-      .input("TableNo", sql.Char(10), tableNo)
+      .input("TableNo", sql.Char(10), tableNo || " ")
       .input("RefNo", sql.Float, slipRefNo)
       .input("BillType", sql.Char(2), billType)
       .input("OrderMode", sql.Char(2), mode)
@@ -529,6 +532,28 @@ export async function POST(request: NextRequest) {
             AND TxnDate<DATEADD(day, 1, CONVERT(datetime, @orderDay, 120))
             AND TxnDate<=CONVERT(datetime, @cutoff, 121);`);
       if (!removed.rowsAffected[0]) throw new Error("HOLDUPS_CHANGED");
+    }
+
+    if (serviceType === "Dining") {
+      const diningTableNos = [...new Set([tableNo, ...sourceGroups.map((source) => source.tableNo)].filter(Boolean))];
+      for (const diningTableNo of diningTableNos) {
+        await tx.request()
+          .input("loc", sql.Char(10), locCode)
+          .input("tableNo", sql.VarChar(10), diningTableNo)
+          .input("settledAt", sql.DateTime, new Date())
+          .query(`UPDATE dbo.Tbl_Tables
+            SET Vaccant='Y'
+            WHERE LTRIM(RTRIM(TableNo))=LTRIM(RTRIM(@tableNo))
+              AND Enable=1
+              AND NOT EXISTS (
+                SELECT 1 FROM dbo.Tbl_HoldUps h WITH (UPDLOCK, HOLDLOCK)
+                WHERE LTRIM(RTRIM(h.LocCode))=LTRIM(RTRIM(@loc))
+                  AND LTRIM(RTRIM(h.TableNo))=LTRIM(RTRIM(@tableNo))
+                  AND ISNULL(h.CANCEL,0)=0
+                  AND h.TxnDate>=CONVERT(date,@settledAt)
+                  AND h.TxnDate<DATEADD(day,1,CONVERT(date,@settledAt))
+              );`);
+      }
     }
 
     const counterUpdate = await tx.request()
