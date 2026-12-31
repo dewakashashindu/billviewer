@@ -1,6 +1,7 @@
 "use client";
 import {useFeedbackState} from "@/components/FeedbackPopup";
 import {displayMessage} from "@/lib/displayMessage";
+import AuthSplitLayout from "./AuthSplitLayout";
 
 // ============================================================
 // LOCATION: app/login/LoginForm.tsx
@@ -91,124 +92,14 @@ export default function LoginForm() {
   };
 
   return (
-    <div
-      style={{
-        position: "relative",
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        overflow: "hidden",
-        padding: 20,
-        fontFamily: "Inter, sans-serif",
-        background: "#1b1109",
-      }}
-    >
+    <>
       <style>{AUTH_CSS}</style>
-
-      {/* Full-bleed background photo + warm coastal vignette */}
-      <div
-        aria-hidden
-        style={{
-          position: "fixed",
-          inset: 0,
-          overflow: "hidden",
-          zIndex: 0,
-          pointerEvents: "none",
-        }}
-      >
-        <div
-          className="auth-bg-photo"
-          style={{
-            position: "absolute",
-            inset: "-4%",
-            backgroundImage: "url('/auth-bg.jpg')",
-            backgroundSize: "cover",
-            backgroundPosition: "center",
-            backgroundRepeat: "no-repeat",
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            background:
-              "linear-gradient(160deg, rgba(24, 14, 7, 0.62) 0%, rgba(48, 30, 16, 0.44) 48%, rgba(20, 12, 6, 0.72) 100%)",
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            background:
-              "radial-gradient(circle at 50% 42%, rgba(235, 175, 105, 0.14) 0%, rgba(0, 0, 0, 0.35) 75%)",
-          }}
-        />
-      </div>
-
-      {/* Frosted Sign-In Card */}
-      <div
-        className="auth-card"
-        style={{
-          position: "relative",
-          zIndex: 1,
-          width: "100%",
-          maxWidth: 410,
-          background: "rgba(255, 252, 248, 0.94)",
-          backdropFilter: "blur(16px)",
-          WebkitBackdropFilter: "blur(16px)",
-          border: "1px solid rgba(228, 214, 191, 0.85)",
-          borderRadius: 20,
-          boxShadow: "0 28px 80px rgba(12, 7, 3, 0.55)",
-          padding: "34px 32px 28px",
-        }}
-      >
-        {/* Logo + Title */}
-        <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <div
-            style={{
-              width: 88,
-              height: 88,
-              margin: "0 auto 12px",
-              borderRadius: "50%",
-              padding: 4,
-              background: "linear-gradient(135deg, #E8D5B7 0%, #B8956A 100%)",
-              boxShadow: "0 8px 22px rgba(69, 48, 29, 0.18)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/millamirissa.png"
-              alt="Mila Mirissa"
-              style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "50%",
-                objectFit: "cover",
-                background: "#FCF7F3",
-                display: "block",
-              }}
-            />
-          </div>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 20,
-              fontWeight: 800,
-              color: "#45301D",
-              letterSpacing: -0.3,
-            }}
-          >
-            Welcome Back
-          </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#6B543E" }}>
-            Sign in to Reports &amp; Back Office
-          </p>
-        </div>
-
+      <AuthSplitLayout>
+        <div className="auth-form-content">
+          <header className="auth-form-heading">
+            <h1>Welcome Back</h1>
+            <p>Sign in to Reports &amp; Back Office</p>
+          </header>
         {err && (
           <div
             style={{
@@ -358,17 +249,9 @@ export default function LoginForm() {
           </button>
         </form>
 
-        <p
-          style={{
-            margin: "18px 0 0",
-            textAlign: "center",
-            fontSize: 11,
-            color: "#8A725A",
-          }}
-        >
-          Customer e-bill links open directly — no sign-in needed.
-        </p>
-      </div>
-    </div>
+       
+        </div>
+      </AuthSplitLayout>
+    </>
   );
 }

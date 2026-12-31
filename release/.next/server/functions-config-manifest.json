@@ -32,6 +32,8 @@
     "/api/ai-export": {},
     "/api/ai-export/excel": {},
     "/api/ai-templates": {},
+    "/api/billing-control/menu-items": {},
+    "/api/billing-control/tax-charge-discount": {},
     "/api/billing-control/void-approval": {},
     "/api/inventory/damage-confirm": {},
     "/api/inventory/finished-recipe": {},
@@ -48,9 +50,15 @@
     "/api/login-activity/reauth": {},
     "/api/menu/image/[code]": {},
     "/api/pos/combo-types": {},
+    "/api/pos/credit-customers": {},
+    "/api/pos/forward-calculation": {},
+    "/api/pos/holdups": {},
     "/api/pos/menu": {},
     "/api/pos/order-descriptions": {},
     "/api/pos/qr-orders": {},
-    "/api/pos/stewards": {}
+    "/api/pos/settlement": {},
+    "/api/pos/slip-print": {},
+    "/api/pos/stewards": {},
+    "/api/pos/table-transfer": {}
   }
 }

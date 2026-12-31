@@ -37,6 +37,18 @@ function exitPointOfSaleBrowserFullscreen() {
   request.catch(() => {});
 }
 
+function PoweredByEChef({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={`sh-powered-by${compact ? " is-compact" : ""}`} aria-label="Powered by EChef">
+      <Image src="/echef-powered-by-v2.png" alt="" aria-hidden="true" width={74} height={42} />
+      <span className="sh-powered-by-copy">
+        <span>POWERED BY</span>
+        <span>EChef.</span>
+      </span>
+    </div>
+  );
+}
+
 /* ── Icons ── */
 function IGrid() {
   return (
@@ -640,6 +652,18 @@ const SHELL_CSS = `
   .sh-children { overflow:hidden; transition:max-height 0.28s cubic-bezier(.4,0,.2,1), opacity 0.22s ease; }
 
   .sh-desktop { display:flex; flex-direction:column; }
+  .sh-powered-by {
+    display:flex; min-width:0; min-height:58px; align-items:center; justify-content:center; gap:8px;
+    margin: auto 10px 12px; padding:0; background:transparent;
+  }
+  .sh-powered-by > img { display:block; width:66px; height:40px; flex:0 0 auto; object-fit:contain; }
+  .sh-powered-by-copy { display:inline-flex; min-width:0; align-items:baseline; gap:5px; color:#000; white-space:nowrap; }
+  .sh-powered-by-copy > span { color:#000; font-size:11px; font-weight:400; }
+  .sh-powered-by-copy > span + span { font-size:16px; }
+  .sh-powered-by.is-compact { width:48px; min-height:48px; margin: auto auto 10px; padding:0; }
+  .sh-powered-by.is-compact > img { width:38px; height:28px; }
+  .sh-powered-by.is-compact .sh-powered-by-copy { display:none; }
+  .sh-mob-drawer .sh-powered-by { margin: auto 14px 14px; min-height:58px; }
 
   /* Mobile Top 3-Bars Hamburger Button (hidden on desktop) */
   .sh-mob-hamburger {
@@ -744,7 +768,7 @@ function UserBar({
             <line x1="3" y1="18" x2="21" y2="18" />
           </svg>
         </button>
-        {showPosTitle && <div className="sh-pos-page-title" role="heading" aria-level={1}><img src="/echef-logo.png" alt="EChef Software Solutions" /><span><small>MILA MIRISSA · COUNTER</small><strong>Point of Sale</strong></span></div>}
+        {showPosTitle && <div className="sh-pos-page-title" role="heading" aria-level={1}><span><small>MILA MIRISSA · COUNTER</small><strong>Point of Sale</strong></span></div>}
       </div>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 10, minWidth: 0 }}>
@@ -1317,6 +1341,7 @@ export default function AppShell({
       </div>
 
       {renderNavTree(desktopExpanded)}
+      <PoweredByEChef compact={!desktopExpanded} />
 
       {/* Grip is hidden on POS to keep the desktop rail icon-only there. */}
       {pathname !== "/pos" && (
@@ -1379,6 +1404,7 @@ export default function AppShell({
         </div>
 
         {renderNavTree(true)}
+        <PoweredByEChef />
       </aside>
     </>
   );

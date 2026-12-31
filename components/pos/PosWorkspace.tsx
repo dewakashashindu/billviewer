@@ -6009,7 +6009,6 @@ export default function PosWorkspace() {
       >
         <aside className="pos-options-rail">
           <div className="pos-options-brand">
-            <img className="pos-options-echeflogo" src="/echef-logo.png" alt="EChef Software Solutions" />
             <span>EChef<small>Mila Mirissa · Point of Sale</small></span>
           </div>
           <div className="pos-options-rail-heading">
@@ -6135,7 +6134,6 @@ export default function PosWorkspace() {
               ))}
             </div>
             <div className="pos-success-content">
-              <div className="pos-success-brand"><img src="/echef-logo.png" alt="EChef Software Solutions" /></div>
               <div className="pos-success-seal" aria-hidden="true">
                 <span className="pos-success-halo" />
                 <svg viewBox="0 0 48 48"><path d="m10 25 9 9L38 14" /></svg>

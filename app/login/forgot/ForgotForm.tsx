@@ -1,6 +1,7 @@
 "use client";
 import {useFeedbackState} from "@/components/FeedbackPopup";
 import {displayMessage} from "@/lib/displayMessage";
+import AuthSplitLayout from "../AuthSplitLayout";
 
 // ============================================================
 // LOCATION: app/login/forgot/ForgotForm.tsx
@@ -48,20 +49,6 @@ export default function ForgotForm() {
   const [err, setErr] = useFeedbackState<string | null>(null,'error');
   const [busy, setBusy] = useState(false);
 
-  const card: React.CSSProperties = {
-    position: "relative",
-    zIndex: 1,
-    width: "100%",
-    maxWidth: 410,
-    background: "rgba(255, 252, 248, 0.94)",
-    backdropFilter: "blur(16px)",
-    WebkitBackdropFilter: "blur(16px)",
-    border: "1px solid rgba(228, 214, 191, 0.85)",
-    borderRadius: 20,
-    boxShadow: "0 28px 80px rgba(12, 7, 3, 0.55)",
-    padding: "34px 32px 28px",
-    fontFamily: "Inter, sans-serif",
-  };
   const input: React.CSSProperties = {
     width: "100%",
     boxSizing: "border-box",
@@ -159,107 +146,18 @@ export default function ForgotForm() {
   };
 
   return (
-    <div
-      style={{
-        position: "relative",
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        overflow: "hidden",
-        padding: 20,
-        background: "#1b1109",
-      }}
-    >
+    <>
       <style>{AUTH_FORGOT_CSS}</style>
-
-      {/* Full-bleed background photo + warm coastal vignette */}
-      <div
-        aria-hidden
-        style={{
-          position: "fixed",
-          inset: 0,
-          overflow: "hidden",
-          zIndex: 0,
-          pointerEvents: "none",
-        }}
-      >
-        <div
-          className="auth-bg-photo"
-          style={{
-            position: "absolute",
-            inset: "-4%",
-            backgroundImage: "url('/auth-bg.jpg')",
-            backgroundSize: "cover",
-            backgroundPosition: "center",
-            backgroundRepeat: "no-repeat",
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            background:
-              "linear-gradient(160deg, rgba(24, 14, 7, 0.62) 0%, rgba(48, 30, 16, 0.44) 48%, rgba(20, 12, 6, 0.72) 100%)",
-          }}
-        />
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            background:
-              "radial-gradient(circle at 50% 42%, rgba(235, 175, 105, 0.14) 0%, rgba(0, 0, 0, 0.35) 75%)",
-          }}
-        />
-      </div>
-
-      <div className="auth-card" style={card}>
-        <div style={{ textAlign: "center", marginBottom: 22 }}>
-          <div
-            style={{
-              width: 84,
-              height: 84,
-              margin: "0 auto 12px",
-              borderRadius: "50%",
-              padding: 4,
-              background: "linear-gradient(135deg, #E8D5B7 0%, #B8956A 100%)",
-              boxShadow: "0 8px 22px rgba(69, 48, 29, 0.18)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/millamirissa.png"
-              alt="Mila Mirissa"
-              style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "50%",
-                objectFit: "cover",
-                background: "#FCF7F3",
-                display: "block",
-              }}
-            />
-          </div>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 20,
-              fontWeight: 800,
-              color: "#45301D",
-            }}
-          >
-            Reset Password
-          </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#6B543E" }}>
+      <AuthSplitLayout>
+        <div className="auth-form-content">
+        <header className="auth-form-heading">
+          <h1>Reset Password</h1>
+          <p>
             {step === 1 && "We'll text a verification code to your phone"}
-            {step === 2 &&
-              `Code sent via SMS${maskedPhone ? ` to ${maskedPhone}` : ""}`}
+            {step === 2 && `Code sent via SMS${maskedPhone ? ` to ${maskedPhone}` : ""}`}
             {step === 3 && "Choose a new password"}
           </p>
-        </div>
+        </header>
 
         {errBox}
 
@@ -285,6 +183,7 @@ export default function ForgotForm() {
               style={{ ...input, marginBottom: 16 }}
             />
             <button
+              className="auth-submit-btn"
               type="submit"
               disabled={busy || !loginName}
               style={{ ...btn, opacity: busy || !loginName ? 0.6 : 1 }}
@@ -342,6 +241,7 @@ export default function ForgotForm() {
               }}
             />
             <button
+              className="auth-submit-btn"
               onClick={() => {
                 if (!smsSent) return;
                 setStep(3);
@@ -414,6 +314,7 @@ export default function ForgotForm() {
               style={{ ...input, marginBottom: 16 }}
             />
             <button
+              className="auth-submit-btn"
               type="submit"
               disabled={busy || password.length < 8 || !confirm}
               style={{
@@ -439,7 +340,8 @@ export default function ForgotForm() {
             ← Back to sign in
           </a>
         </p>
-      </div>
-    </div>
+        </div>
+      </AuthSplitLayout>
+    </>
   );
 }

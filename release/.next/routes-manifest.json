@@ -212,6 +212,18 @@
       "namedRegex": "^/api/bill(?:/)?$"
     },
     {
+      "page": "/api/billing-control/menu-items",
+      "regex": "^/api/billing\\-control/menu\\-items(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/billing\\-control/menu\\-items(?:/)?$"
+    },
+    {
+      "page": "/api/billing-control/tax-charge-discount",
+      "regex": "^/api/billing\\-control/tax\\-charge\\-discount(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/billing\\-control/tax\\-charge\\-discount(?:/)?$"
+    },
+    {
       "page": "/api/billing-control/void-approval",
       "regex": "^/api/billing\\-control/void\\-approval(?:/)?$",
       "routeKeys": {},
@@ -416,6 +428,24 @@
       "namedRegex": "^/api/pos/combo\\-types(?:/)?$"
     },
     {
+      "page": "/api/pos/credit-customers",
+      "regex": "^/api/pos/credit\\-customers(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pos/credit\\-customers(?:/)?$"
+    },
+    {
+      "page": "/api/pos/forward-calculation",
+      "regex": "^/api/pos/forward\\-calculation(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pos/forward\\-calculation(?:/)?$"
+    },
+    {
+      "page": "/api/pos/holdups",
+      "regex": "^/api/pos/holdups(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pos/holdups(?:/)?$"
+    },
+    {
       "page": "/api/pos/menu",
       "regex": "^/api/pos/menu(?:/)?$",
       "routeKeys": {},
@@ -434,10 +464,28 @@
       "namedRegex": "^/api/pos/qr\\-orders(?:/)?$"
     },
     {
+      "page": "/api/pos/settlement",
+      "regex": "^/api/pos/settlement(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pos/settlement(?:/)?$"
+    },
+    {
+      "page": "/api/pos/slip-print",
+      "regex": "^/api/pos/slip\\-print(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pos/slip\\-print(?:/)?$"
+    },
+    {
       "page": "/api/pos/stewards",
       "regex": "^/api/pos/stewards(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/api/pos/stewards(?:/)?$"
+    },
+    {
+      "page": "/api/pos/table-transfer",
+      "regex": "^/api/pos/table\\-transfer(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/pos/table\\-transfer(?:/)?$"
     },
     {
       "page": "/apple-icon.png",
@@ -450,6 +498,18 @@
       "regex": "^/bill(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/bill(?:/)?$"
+    },
+    {
+      "page": "/billing-control/menu-item-setup",
+      "regex": "^/billing\\-control/menu\\-item\\-setup(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/billing\\-control/menu\\-item\\-setup(?:/)?$"
+    },
+    {
+      "page": "/billing-control/tax-charge-discount",
+      "regex": "^/billing\\-control/tax\\-charge\\-discount(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/billing\\-control/tax\\-charge\\-discount(?:/)?$"
     },
     {
       "page": "/billing-control/void-approval",
