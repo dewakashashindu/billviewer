@@ -467,10 +467,20 @@ const NAV: NavItem[] = [
     key: "system-settings",
     label: "System Settings",
     icon: <IUserPlus />,
-    children: [{ key: "system-user-settings", label: "User Settings", children: [
-      { key: "settings-access-profiles", label: "Access Profile Creation", path: "/settings/access-profiles" },
-      { key: "settings-assign-profiles", label: "Assign Profiles", path: "/settings/assign-profiles" },
-    ] }],
+    children: [
+      { key: "system-user-settings", label: "User Settings", children: [
+        { key: "settings-access-profiles", label: "Access Profile Creation", path: "/settings/access-profiles" },
+        { key: "settings-assign-profiles", label: "Assign Profiles", path: "/settings/assign-profiles" },
+      ] },
+      { key: "system-design-settings", label: "Design Settings", children: [
+        { key: "design-theme-colors", label: "◈ Theme & colors", path: "/settings/design-settings/theme-colors" },
+        { key: "design-fonts-text", label: "Aa Fonts & text", path: "/settings/design-settings/fonts-text" },
+        { key: "design-dining-colors", label: "▦ Dining table colors", path: "/settings/design-settings/dining-table-colors" },
+        { key: "design-pos-header", label: "▤ POS header", path: "/settings/design-settings/pos-header" },
+        { key: "design-receipt-print", label: "▧ Receipt & KOT print", path: "/settings/design-settings/receipt-kot-print" },
+        { key: "design-other-documents", label: "◉ Other documents", path: "/settings/design-settings/other-documents" },
+      ] },
+    ],
   },
   {
     // Last sidebar item — Table QR generator page
@@ -964,6 +974,9 @@ export default function AppShell({
           ? { "billing-reference": true }
           : { "billing-actions": true }),
       }));
+    }
+    if (pathname.startsWith("/settings/design-settings")) {
+      setExpanded((current) => ({ ...current, "system-settings": true, "system-design-settings": true }));
     }
   }, [pathname]);
 

@@ -88,6 +88,14 @@
         "nxtPreportId": "nxtPreportId"
       },
       "namedRegex": "^/reports/(?<nxtPreportId>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/settings/design-settings/[section]",
+      "regex": "^/settings/design\\-settings/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsection": "nxtPsection"
+      },
+      "namedRegex": "^/settings/design\\-settings/(?<nxtPsection>[^/]+?)(?:/)?$"
     }
   ],
   "staticRoutes": [
@@ -630,6 +638,12 @@
       "regex": "^/settings/assign\\-profiles(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/settings/assign\\-profiles(?:/)?$"
+    },
+    {
+      "page": "/settings/design-settings",
+      "regex": "^/settings/design\\-settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings/design\\-settings(?:/)?$"
     },
     {
       "page": "/settings/user-groups",
