@@ -2903,3 +2903,222 @@ body.pos-resizing * { cursor: col-resize !important; }
 .pos-order-actions button.pos-order-new-order { min-width: 0; border-color: #CDB99D; background: #FFFDFB; color: var(--pos-brown); font-weight: 850; }
 .pos-order-actions button.pos-order-new-order:hover:not(:disabled) { border-color: #B99B76; background: #F4EADB; }
 .pos-order-actions button.pos-order-kot { min-width: 0; }
+
+/* Targeted implementation of the approved Registration + Options screen preview.
+   All selectors are scoped to Registration or the Options overlay only. */
+@media screen and (min-width: 768px) {
+  .pos-registration-view .pos-workspace {
+    grid-template-columns: minmax(0,1.05fr) minmax(400px,.95fr) !important;
+    grid-template-areas: "menu order" !important;
+    gap: 10px !important;
+  }
+  .pos-registration-view .pos-workspace.is-reversed {
+    grid-template-columns: minmax(400px,.95fr) minmax(0,1.05fr) !important;
+    grid-template-areas: "order menu" !important;
+  }
+  .pos-registration-view .pos-menu-panel,
+  .pos-registration-view .pos-order-panel {
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+  }
+  .pos-registration-view .pos-order-panel { position: relative !important; top: auto !important; }
+  .pos-registration-view .pos-category-tile {
+    min-height: 104px;
+    border-left: 4px solid #B89161;
+    border-radius: 11px;
+    background: linear-gradient(145deg,#FBF0DF,#F3E8D8);
+  }
+}
+
+@media screen and (max-width: 767px) {
+  .pos-registration-view { min-height: 0 !important; }
+  .pos-registration-view .pos-workspace,
+  .pos-registration-view .pos-workspace.is-reversed {
+    display: flex !important;
+    position: relative !important;
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    grid-template-columns: none !important;
+    grid-template-areas: none !important;
+  }
+  .pos-registration-view .pos-menu-panel {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    border-radius: 13px !important;
+  }
+  .pos-registration-view .pos-menu-top { flex: 0 0 auto; padding: 10px 10px 8px; }
+  .pos-registration-view .pos-menu-title-row { align-items: flex-start; gap: 7px; }
+  .pos-registration-view .pos-menu-hint { max-width: 280px; font-size: 9px; line-height: 1.35; }
+  .pos-registration-view .pos-filter-split { gap: 7px; }
+  .pos-registration-view .pos-filter-half { min-width: 0; border-radius: 10px; }
+  .pos-registration-view .pos-product-grid {
+    grid-template-columns: repeat(2,minmax(0,1fr)) !important;
+    gap: 8px !important;
+    min-height: 0 !important;
+    padding: 8px 9px calc(78px + env(safe-area-inset-bottom,0px)) !important;
+    overflow: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pos-registration-view .pos-category-tile {
+    min-height: 98px !important;
+    gap: 5px;
+    padding: 9px 30px 9px 9px;
+    border-left: 4px solid #B89161;
+    border-radius: 11px;
+    background: linear-gradient(145deg,#FBF0DF,#F3E8D8);
+  }
+  .pos-registration-view .pos-category-tile .pos-product-name { font-size: 9px; line-height: 1.22; }
+  .pos-registration-view .pos-category-count { font-size: 7px; }
+  .pos-registration-view .pos-mobile-orderbar {
+    position: fixed !important;
+    z-index: 120 !important;
+    right: 12px !important;
+    bottom: calc(10px + env(safe-area-inset-bottom,0px)) !important;
+    left: 12px !important;
+    display: flex !important;
+    height: 48px !important;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 13px;
+    border: 1px solid #5B3B25;
+    border-radius: 11px;
+    background: #67472D;
+    color: #fff !important;
+    box-shadow: 0 6px 17px rgba(57,38,22,.25);
+  }
+  .pos-registration-view .pos-order-panel {
+    position: fixed !important;
+    z-index: 130 !important;
+    top: auto !important;
+    right: 8px !important;
+    bottom: 8px !important;
+    left: 8px !important;
+    width: auto !important;
+    height: min(84dvh,calc(100dvh - 58px)) !important;
+    min-height: 0 !important;
+    max-height: calc(100dvh - 58px) !important;
+    transform: translateY(105%);
+    border-radius: 16px 16px 12px 12px;
+  }
+  .pos-registration-view .pos-order-panel.is-open { transform: translateY(0); }
+}
+
+/* Mobile-only Options overlay: one clean scroll column, with the keyboard setting
+   in its own row and option cards below it (no overlap with the action grid). */
+@media screen and (max-width: 700px) {
+  .pos-options-screen {
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    padding-bottom: env(safe-area-inset-bottom,0px);
+    background: #F8F4EE;
+  }
+  .pos-options-rail {
+    display: flex !important;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 13px 14px 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    background: #FFFEFC !important;
+  }
+  .pos-options-brand { margin-bottom: 8px; }
+  .pos-options-rail-heading { margin: 4px 0 0 !important; }
+  .pos-options-rail-heading h2 { margin: 0 0 4px !important; font-size: 27px !important; }
+  .pos-options-rail-heading p { max-width: none !important; font-size: 9px !important; }
+  .pos-options-rail .pos-options-keyboard-setting {
+    flex: 0 0 auto;
+    width: 100%;
+    margin: 10px 0 0 !important;
+    padding: 9px 10px !important;
+    border: 1px solid #E7DAC8;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: none;
+  }
+  .pos-options-rail .pos-options-keyboard-copy { gap: 8px; }
+  .pos-options-rail .pos-options-keyboard-icon { width: 30px; height: 30px; flex-basis: 30px; font-size: 14px; }
+  .pos-options-rail .pos-options-keyboard-copy strong { font-size: 8.5px; }
+  .pos-options-rail .pos-options-keyboard-copy small { max-width: none; font-size: 7px; }
+  .pos-options-rail .pos-options-switch { min-height: 34px; padding: 3px 7px; }
+  .pos-options-navigation { display: none !important; }
+  .pos-options-main {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    flex-direction: column !important;
+    min-height: 0 !important;
+    padding: 9px 14px 12px !important;
+    overflow: hidden !important;
+  }
+  .pos-options-main-head {
+    flex: 0 0 auto;
+    margin: 0 0 8px !important;
+    padding: 0 0 7px !important;
+    border-bottom: 1px solid #E7DAC8 !important;
+  }
+  .pos-options-main-head p { font-size: 8px !important; }
+  .pos-options-total { padding: 4px 7px; font-size: 7px; }
+  .pos-options-close { width: 30px; height: 30px; flex-basis: 30px; }
+  .pos-options-groups {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 12px !important;
+    margin: 0 !important;
+    padding: 0 0 10px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pos-options-group-head { margin-bottom: 6px !important; }
+  .pos-options-group-head h3 { font-size: 9px !important; }
+  .pos-options-group-head > span { font-size: 7px !important; }
+  .pos-options-action-grid { grid-template-columns: repeat(2,minmax(0,1fr)) !important; gap: 6px !important; }
+  .pos-options-action {
+    min-height: 58px !important;
+    gap: 7px !important;
+    padding: 7px 6px 7px 9px !important;
+    border-radius: 9px !important;
+  }
+  .pos-options-action::before { top: 9px; bottom: 9px; }
+  .pos-options-action-icon { width: 29px !important; height: 29px !important; flex-basis: 29px !important; border-radius: 7px !important; font-size: 12px !important; }
+  .pos-options-action-label { gap: 2px !important; }
+  .pos-options-action-label strong { font-size: 7.5px !important; line-height: 1.2 !important; }
+  .pos-options-action-label small { font-size: 6.5px !important; line-height: 1.2 !important; }
+  .pos-options-action-arrow { font-size: 13px !important; }
+}
+
+/* Desktop registration preview: balanced Menu Items and New Order columns only. */
+@media screen and (min-width: 701px) {
+  .pos-registration-view .pos-workspace {
+    grid-template-columns: minmax(0,1.06fr) minmax(380px,.94fr) !important;
+    grid-template-areas: "menu order" !important;
+    gap: 10px !important;
+  }
+  .pos-registration-view .pos-workspace.is-reversed {
+    grid-template-columns: minmax(380px,.94fr) minmax(0,1.06fr) !important;
+    grid-template-areas: "order menu" !important;
+  }
+  .pos-registration-view .pos-menu-panel,
+  .pos-registration-view .pos-order-panel {
+    min-height: 0 !important;
+    max-height: none !important;
+  }
+  .pos-registration-view .pos-order-panel { position: relative !important; top: auto !important; }
+  .pos-registration-view .pos-menu-panel { border-radius: 13px; }
+  .pos-registration-view .pos-category-tile {
+    border-left: 4px solid #B89161;
+    background: linear-gradient(145deg,#FBF0DF,#F3E8D8);
+  }
+}
+
+/* Keep the Set Menu confirmation label readable against its primary button. */
+.pos-page .pos-modal-set-menu .pos-modal-actions > .pos-button-primary {
+  color: #fff !important;
+  -webkit-text-fill-color: #fff !important;
+}
