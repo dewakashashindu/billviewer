@@ -240,8 +240,7 @@ export async function POST(request: NextRequest) {
         CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([COMPLEMENTRY], '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS Complimentary,
         CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([RmksNeed], '0')))) IN ('1','Y','T') THEN 1 ELSE 0 END AS RemarksNeed
       FROM dbo.Tbl_PaymentModes
-      WHERE ISNULL(Enable, 0) = 1
-        AND UPPER(LTRIM(RTRIM(ISNULL(DoNotShowInSales, '0')))) NOT IN ('1','Y','T');
+      WHERE ISNULL(Enable, 0) = 1;
     `);
     const paymentModeByCode = new Map<string, { isCash: boolean; oneOff: boolean; complimentary: boolean; remarksNeed: boolean }>();
     for (const row of paymentModesResult.recordset) paymentModeByCode.set(cleanCode(row.PayCode), {

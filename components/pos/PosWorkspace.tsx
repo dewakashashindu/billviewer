@@ -942,7 +942,6 @@ export default function PosWorkspace() {
   const [paymentDiscounts, setPaymentDiscounts] = useState<Record<string, number>>({});
   const [paymentBreakdownExpanded, setPaymentBreakdownExpanded] = useState(false);
   const [paymentItemsModalOpen, setPaymentItemsModalOpen] = useState(false);
-  const [paymentTab, setPaymentTab] = useState<"items" | "bill" | "pay">("pay");
   const [paymentDeliveryCharges, setPaymentDeliveryCharges] = useState<Record<string, number>>({});
   const [forwardConfig, setForwardConfig] = useState<ForwardCalculationConfig | null>(null);
   const [forwardConfigMode, setForwardConfigMode] = useState<string>("");
@@ -2495,7 +2494,7 @@ export default function PosWorkspace() {
     setOpenCartActionsLineId(null);
     setOrderStatus("New");
     if (editingOrderId) setIsAddingMoreToExistingOrder(true);
-    setOrderPanelTab("current");
+    // Keep the Previous Order tab open so staff can add multiple items in sequence.
     notify(`${cartLineName(sourceLine)} added to New Order · Qty +1.`);
   };
 
@@ -3856,7 +3855,7 @@ export default function PosWorkspace() {
     if (type === "Complimentary") {
       const complimentaryMode = paymentModeCatalog.find((mode) => mode.complimentary);
       if (!complimentaryMode) {
-        notify("No enabled Complimentary payment mode is available. Check Tbl_PaymentModes.COMPLEMENTRY, Enable and DoNotShowInSales.");
+        notify("No enabled Complimentary payment mode is available. Check Tbl_PaymentModes.COMPLEMENTRY and Enable.");
         return;
       }
       setPaymentBillTypes((current) => ({ ...current, [orderId]: type }));
@@ -5327,10 +5326,7 @@ export default function PosWorkspace() {
                     <button className="pos-payment-close" type="button" onClick={cancelSelectedPayment} aria-label="Close payment details"><Icon name="close" size={16} /></button>
                   </div>
                 </header>
-                <div className="pos-payment-tabs" role="tablist" aria-label="Payment sections">
-                  {([["items", "Items"], ["bill", "Bill"], ["pay", "Payment"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={paymentTab === key} className={paymentTab === key ? "is-active" : ""} onClick={() => setPaymentTab(key)}>{label}</button>)}
-                </div>
-                <div className="pos-payment-scroll" data-tab={paymentTab}>
+                <div className="pos-payment-scroll">
                   <section className="pos-payment-item-card" aria-label="Item details for selected order">
                     <div className="pos-payment-section-heading"><div><strong>Item Details</strong><small>Order contents loaded from {selectedPaymentOrder.reference}</small></div><div className="pos-payment-item-heading-actions"><b>{selectedPaymentOrder.items} items</b><button type="button" className="pos-payment-items-open" onClick={() => setPaymentItemsModalOpen(true)} aria-haspopup="dialog" aria-label="Open all item details in a popup" title="View all item details">▢ <span>View all</span></button></div></div>
                     {missingPaymentCostLines.length > 0 && <p className="pos-payment-cost-warning" role="alert">Cost price is missing for {missingPaymentCostLines.length} item{missingPaymentCostLines.length === 1 ? "" : "s"}. Add each item's cost price before choosing Cost or Complimentary.</p>}
@@ -5351,7 +5347,7 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Select a method, then enter the amount</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Tap a method to pay the balance</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
                       <div className={`pos-payment-balance-hero ${selectedPaymentChange > 0 ? "is-change" : paymentCalculationReady && selectedPaymentBalance <= 0 ? "is-paid" : ""}`} aria-label="Payment balance" aria-live="polite">
                         <div className="pos-payment-balance-main">
                           <span>{!paymentCalculationReady ? "Calculating total" : selectedPaymentChange > 0 ? "Change due" : selectedPaymentBalance > 0 ? "Balance due" : "Fully paid"}</span>

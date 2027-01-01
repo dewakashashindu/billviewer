@@ -45,7 +45,6 @@ export async function getPosPaymentModesAction(): Promise<PosPaymentModesActionR
         CASE WHEN UPPER(LTRIM(RTRIM(ISNULL([RmksNeed], '0')))) IN ('1', 'Y', 'T') THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS RemarksNeed
       FROM dbo.Tbl_PaymentModes WITH (NOLOCK)
       WHERE ISNULL(Enable, 0) = 1
-        AND UPPER(LTRIM(RTRIM(ISNULL(DoNotShowInSales, '0')))) NOT IN ('1', 'Y', 'T')
       ORDER BY PayCode;
     `);
 
