@@ -150,6 +150,9 @@
 .fpd-size-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
 .fpd-size-pair .fpd-field { margin-inline: 0; }
 .fpd-size-pair input { height: 30px; }
+.fpd-floor-size-fields { margin: 7px 0 3px; }
+.fpd-floor-size-apply { margin: 2px 0 0; }
+.fpd-floor-size-note { margin-top: 6px; }
 .fpd-wide { width: 100%; margin: 4px 0; }
 .fpd-note { margin-top: 8px; padding: 8px; border: 1px solid #E7D9C8; border-radius: 8px; background: #F8F3EC; color: #7C674F; font-size: 7.5px; line-height: 1.5; }
 .fpd-stat-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin-top: 11px; }

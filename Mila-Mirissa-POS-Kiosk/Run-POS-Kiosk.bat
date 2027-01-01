@@ -2,7 +2,7 @@
 setlocal
 
 rem Change this URL if your POS is hosted somewhere other than this computer.
-set "POS_URL=http://localhost:3000/pos"
+set "POS_URL=http://192.168.8.100:3000/pos"
 set "KIOSK_PROFILE=%LOCALAPPDATA%\MilaMirissaPOS\KioskProfile"
 set "BROWSER_EXE="
 

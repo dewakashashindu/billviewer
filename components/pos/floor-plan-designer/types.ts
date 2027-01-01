@@ -44,11 +44,15 @@ export type PlacedTable = StyledObject & {
   chairAngles: number[];
 };
 
+export type FloorSizeMeters = { width: number; depth: number };
+
 export type FloorPlanLayout = {
   groupKey: string;
   groupId: string;
   groupName: string;
   floorName: string;
+  /** Physical floor dimensions; geometry is proportionally scaled when these change. */
+  floorSizeMeters: FloorSizeMeters;
   viewport: Viewport;
   boundary: Point[];
   boundaryStyle: StyledObject & { strokeWidth: number };
@@ -107,6 +111,7 @@ export type FloorPlanPayload = {
     tableGroup: string;
     tableGroupName: string;
     floorName: string;
+    floorSizeMeters: FloorSizeMeters;
     viewport: Viewport;
     boundary: FloorPlanLayout["boundary"];
     boundaryStyle: FloorPlanLayout["boundaryStyle"];
@@ -165,6 +170,7 @@ export function makeDefaultLayout(group: FloorGroupOption): FloorPlanLayout {
     groupId: group.groupId,
     groupName: group.name,
     floorName: group.name,
+    floorSizeMeters: { width: 28, depth: 20 },
     viewport: { x: 0, y: 0, scale: 1 },
     boundary: [],
     boundaryStyle: { label: "", fill: "#E8DDCF", stroke: "#8B5E3C", opacity: 0.56, locked: false, strokeWidth: 3 },

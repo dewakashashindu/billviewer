@@ -228,6 +228,7 @@ function normalizeLayout(raw: unknown, group: FloorGroupOption, records: PosTabl
   }).slice(0, 2000);
   const viewportRaw = isRecord(source.viewport) ? source.viewport : null;
   const boundaryStyle = isRecord(source.boundaryStyle) ? source.boundaryStyle : {};
+  const floorSizeRaw = isRecord(source.floorSizeMeters) ? source.floorSizeMeters : {};
   const recordsByKey = new Map(records.map((record) => [tableRecordKey(record), record]));
   const tables = (Array.isArray(source.tables) ? source.tables : []).flatMap((rawTable) => {
     if (!isRecord(rawTable)) return [];
@@ -245,8 +246,8 @@ function normalizeLayout(raw: unknown, group: FloorGroupOption, records: PosTabl
       groupId: record.groupId,
       x: finite(rawTable.x, 500),
       y: finite(rawTable.y, 325),
-      width: clamp(finite(rawTable.width, size.width), 48, 600),
-      height: clamp(finite(rawTable.height, size.height), 48, 600),
+      width: clamp(finite(rawTable.width, size.width), 48, 1000),
+      height: clamp(finite(rawTable.height, size.height), 48, 1000),
       shape,
       rotation: finite(rawTable.rotation, 0),
       chairAngles: makeChairAngles(record.seatingCapacity ?? 0),
@@ -265,6 +266,10 @@ function normalizeLayout(raw: unknown, group: FloorGroupOption, records: PosTabl
     groupId: group.groupId,
     groupName: group.name,
     floorName: typeof source.floorName === "string" && source.floorName.trim() ? source.floorName.slice(0, 80) : group.name,
+    floorSizeMeters: {
+      width: clamp(finite(floorSizeRaw.width, base.floorSizeMeters.width), 1, 100),
+      depth: clamp(finite(floorSizeRaw.depth, base.floorSizeMeters.depth), 1, 100),
+    },
     viewport: viewportRaw ? { x: finite(viewportRaw.x, 0), y: finite(viewportRaw.y, 0), scale: clamp(finite(viewportRaw.scale, 1), .12, 4.5) } : { ...base.viewport },
     boundary,
     boundaryStyle: {
@@ -348,11 +353,16 @@ export default function RestaurantFloorPlanDesigner() {
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saveMessage, setSaveMessage] = useState("Not saved");
+  const [floorSizeDraft, setFloorSizeDraft] = useState({ width: "28", depth: "20" });
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef<number | null>(null);
 
   const selectedGroup = floorOptions.find((group) => group.key === selectedGroupKey) ?? null;
   const activeLayout = selectedGroup ? layouts[selectedGroup.key] ?? makeDefaultLayout(selectedGroup) : null;
+  useEffect(() => {
+    if (!activeLayout) return;
+    setFloorSizeDraft({ width: String(activeLayout.floorSizeMeters.width), depth: String(activeLayout.floorSizeMeters.depth) });
+  }, [selectedGroupKey, activeLayout?.floorSizeMeters.width, activeLayout?.floorSizeMeters.depth]);
   const floorRecords = useMemo(() => tableData && selectedGroup
     ? tableData.tables.filter((record) => groupKeyForRecord(record) === selectedGroup.key)
     : [], [selectedGroup, tableData]);
@@ -508,6 +518,58 @@ export default function RestaurantFloorPlanDesigner() {
       ? points
       : [...(activeLayout.elements.flatMap((element) => [{ x: element.x, y: element.y }, { x: element.x + element.width, y: element.y + element.height }])), ...activeLayout.tables.map((table) => ({ x: table.x, y: table.y }))];
     updateViewport(fittedViewport(extentPoints, canvasSize.width, canvasSize.height));
+  };
+
+  const applyFloorSize = () => {
+    if (!activeLayout || !selectedGroup) return;
+    const width = Number(floorSizeDraft.width);
+    const depth = Number(floorSizeDraft.depth);
+    if (!Number.isFinite(width) || !Number.isFinite(depth) || width < 1 || depth < 1 || width > 100 || depth > 100) {
+      notify("Enter floor dimensions from 1 to 100 metres.");
+      return;
+    }
+    const oldSize = activeLayout.floorSizeMeters;
+    const scaleX = width / oldSize.width;
+    const scaleY = depth / oldSize.depth;
+    if (activeLayout.boundary.length < 3) {
+      updateLayout((layout) => ({ ...layout, floorSizeMeters: { width, depth } }));
+      notify(`Floor dimensions set to ${width} × ${depth} m. Draw the boundary to continue.`);
+      return;
+    }
+    if (activeLayout.boundaryStyle.locked) {
+      notify("Unlock the floor boundary before resizing it.");
+      return;
+    }
+    const bounds = boundsOf(activeLayout.boundary);
+    const scalePoint = (point: Point): Point => ({
+      x: bounds.left + (point.x - bounds.left) * scaleX,
+      y: bounds.top + (point.y - bounds.top) * scaleY,
+    });
+    const boundary = activeLayout.boundary.map(scalePoint);
+    const viewport = canvasSize.width > 0 && canvasSize.height > 0
+      ? fittedViewport(boundary, canvasSize.width, canvasSize.height)
+      : activeLayout.viewport;
+    updateLayout((layout) => ({
+      ...layout,
+      floorSizeMeters: { width, depth },
+      boundary,
+      elements: layout.elements.map((element) => ({
+        ...element,
+        ...scalePoint({ x: element.x, y: element.y }),
+        width: element.width * scaleX,
+        height: element.height * scaleY,
+        points: element.points?.map((value, index) => value * (index % 2 === 0 ? scaleX : scaleY)),
+      })),
+      tables: layout.tables.map((table) => ({
+        ...table,
+        ...scalePoint({ x: table.x, y: table.y }),
+        width: table.width * scaleX,
+        height: table.height * scaleY,
+      })),
+      viewport,
+    }));
+    setFloorSizeDraft({ width: String(width), depth: String(depth) });
+    notify(`Floor and placed objects resized proportionally to ${width} × ${depth} m.`);
   };
 
   const selectGroup = (groupKey: string) => {
@@ -774,6 +836,7 @@ export default function RestaurantFloorPlanDesigner() {
         tableGroup: layout.groupId || layout.groupName,
         tableGroupName: layout.groupName,
         floorName: layout.floorName,
+        floorSizeMeters: layout.floorSizeMeters,
         viewport: layout.viewport,
         boundary: layout.boundary,
         boundaryStyle: layout.boundaryStyle,
@@ -859,6 +922,12 @@ export default function RestaurantFloorPlanDesigner() {
           <label className="fpd-field"><span>Floor label</span><input value={activeLayout?.floorName ?? ""} maxLength={80} disabled={!selectedGroup} onChange={(event) => updateFloorName(event.target.value)} placeholder="Choose a database floor" /></label>
           <section className="fpd-tool-section"><div className="fpd-section-title"><strong>Quick floor boundary</strong><small>{activeLayout?.boundary.length ?? 0} points</small></div>
             <div className="fpd-preset-grid">{FLOOR_PRESETS.map((preset) => <button key={preset.value} type="button" onClick={() => choosePreset(preset.value)} disabled={!selectedGroup || Boolean(activeLayout?.boundaryStyle.locked)}><span>{preset.icon}</span>{preset.label}</button>)}</div>
+            <div className="fpd-size-pair fpd-floor-size-fields">
+              <label className="fpd-field"><span>Floor length · m</span><input type="number" min={1} max={100} step={0.5} value={floorSizeDraft.width} onChange={(event) => setFloorSizeDraft((current) => ({ ...current, width: event.target.value }))} disabled={!selectedGroup} /></label>
+              <label className="fpd-field"><span>Floor width · m</span><input type="number" min={1} max={100} step={0.5} value={floorSizeDraft.depth} onChange={(event) => setFloorSizeDraft((current) => ({ ...current, depth: event.target.value }))} disabled={!selectedGroup} /></label>
+            </div>
+            <button className="fpd-button fpd-button-primary fpd-wide fpd-floor-size-apply" type="button" onClick={applyFloorSize} disabled={!selectedGroup || Boolean(activeLayout?.boundaryStyle.locked && activeLayout.boundary.length >= 3)}>Apply floor size</button>
+            <div className="fpd-note fpd-floor-size-note">Applies to the floor boundary; placed tables and drawn objects scale proportionally. Current size: {activeLayout?.floorSizeMeters.width ?? 28} × {activeLayout?.floorSizeMeters.depth ?? 20} m.</div>
             <div className="fpd-tool-grid fpd-boundary-tools">
               <button type="button" className={tool === "boundary-edit" ? "is-active" : ""} aria-pressed={tool === "boundary-edit"} onClick={() => setTool(tool === "boundary-edit" ? "select" : "boundary-edit")} disabled={!activeLayout?.boundary.length || Boolean(activeLayout?.boundaryStyle.locked)}>Edit points</button>
               <button type="button" className={tool === "boundary-add" ? "is-active" : ""} aria-pressed={tool === "boundary-add"} onClick={() => setTool(tool === "boundary-add" ? "select" : "boundary-add")} disabled={!activeLayout?.boundary.length || Boolean(activeLayout?.boundaryStyle.locked)}>＋ Add point</button>
@@ -876,7 +945,7 @@ export default function RestaurantFloorPlanDesigner() {
 
         <section className="fpd-canvas-panel" aria-label="Infinite floor plan canvas">
           <div className="fpd-canvas-toolbar">
-            <div className="fpd-canvas-title"><span className="fpd-live-dot" /><strong>{activeLayout?.floorName || selectedGroup?.name || "Choose a database floor"}</strong><small>{tablesLoaded ? `${visibleTables.length} placed · ${unassignedRecords.length} unassigned` : "Tables hidden · draw layout first"}</small></div>
+            <div className="fpd-canvas-title"><span className="fpd-live-dot" /><strong>{activeLayout?.floorName || selectedGroup?.name || "Choose a database floor"}</strong><small>{activeLayout ? `${activeLayout.floorSizeMeters.width} × ${activeLayout.floorSizeMeters.depth} m · ` : ""}{tablesLoaded ? `${visibleTables.length} placed · ${unassignedRecords.length} unassigned` : "Tables hidden · draw layout first"}</small></div>
             <span className="fpd-mode-pill">{defaultCanvasStageName(pendingTableKey ? "select" : tool)}{pendingTableKey ? " · Tap to place table" : ""}</span>
           </div>
           <div className="fpd-canvas-frame" ref={canvasFrameRef} onDragOver={(event) => { if (tablesLoaded) event.preventDefault(); }} onDrop={handleCanvasDrop}>
@@ -927,8 +996,8 @@ export default function RestaurantFloorPlanDesigner() {
               <label className="fpd-field"><span>Seating capacity · locked to database</span><input readOnly value={selectedTable.seatingCapacity === null ? "Not recorded" : `${selectedTable.seatingCapacity} seats`} /><small>No chair count control is available here.</small></label>
               <label className="fpd-field"><span>Custom tag / label</span><input ref={labelInputRef} maxLength={80} value={selectedTable.label} onChange={(event) => setObjectStyle("label", event.target.value)} placeholder={`Default: ${selectedTable.tableNo}`} /></label>
               <div className="fpd-control-card"><div className="fpd-section-title"><strong>Table shape</strong><small>Visual only</small></div><div className="fpd-shape-picker">{SHAPES.map((shape) => <button key={shape.value} className={selectedTable.shape === shape.value ? "is-active" : ""} type="button" aria-pressed={selectedTable.shape === shape.value} onClick={() => changeTableShape(shape.value)}>{shape.label}</button>)}</div></div>
-              <label className="fpd-range"><span>Width <b>{Math.round(selectedTable.width)} px</b></span><input type="range" min={56} max={420} step={2} value={selectedTable.width} onChange={(event) => changeSelectedNumber("width", Number(event.target.value))} /></label>
-              <label className="fpd-range"><span>Height <b>{Math.round(selectedTable.height)} px</b></span><input type="range" min={56} max={360} step={2} value={selectedTable.height} onChange={(event) => changeSelectedNumber("height", Number(event.target.value))} /></label>
+              <label className="fpd-range"><span>Width <b>{Math.round(selectedTable.width)} px</b></span><input type="range" min={56} max={1000} step={2} value={selectedTable.width} onChange={(event) => changeSelectedNumber("width", Number(event.target.value))} /></label>
+              <label className="fpd-range"><span>Height <b>{Math.round(selectedTable.height)} px</b></span><input type="range" min={56} max={1000} step={2} value={selectedTable.height} onChange={(event) => changeSelectedNumber("height", Number(event.target.value))} /></label>
               <label className="fpd-range"><span>Rotation <b>{Math.round(selectedTable.rotation)}°</b></span><input type="range" min={0} max={359} step={1} value={Math.round(selectedTable.rotation)} onChange={(event) => changeSelectedNumber("rotation", Number(event.target.value))} /></label>
               <div className="fpd-color-row"><label><span>Fill</span><input type="color" value={selectedTable.fill} onChange={(event) => setObjectStyle("fill", event.target.value)} /></label><label><span>Outline</span><input type="color" value={selectedTable.stroke} onChange={(event) => setObjectStyle("stroke", event.target.value)} /></label></div>
               <label className="fpd-range"><span>Opacity <b>{Math.round(selectedTable.opacity * 100)}%</b></span><input type="range" min={5} max={100} value={Math.round(selectedTable.opacity * 100)} onChange={(event) => setObjectStyle("opacity", Number(event.target.value) / 100)} /></label>

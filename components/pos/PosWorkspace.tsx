@@ -10,6 +10,7 @@ import { calculateForwardTotal, type ForwardCalculationConfig, type ForwardCalcu
 import type { LiveOrder } from "@/lib/orderService";
 import OrderNotepad from "@/components/pos/notepad/OrderNotepad";
 import DiningSetupScreen from "@/components/pos/notepad/DiningSetupScreen";
+import PosReprintWorkflow from "@/components/pos/PosReprintWorkflow";
 import {
   createEmptyNotepadRow,
   isEmptyNotepadRow,
@@ -974,6 +975,8 @@ export default function PosWorkspace() {
   const [orderPanelOpen, setOrderPanelOpen] = useState(false);
   const [orderPanelTab, setOrderPanelTab] = useState<OrderPanelTab>("current");
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [reprintOpen, setReprintOpen] = useState(false);
+  const closeReprintWorkflow = useCallback(() => setReprintOpen(false), []);
   const [onScreenKeyboardEnabled, setOnScreenKeyboardEnabled] = useState(false);
   const [keyboardTarget, setKeyboardTarget] = useState<TouchKeyboardField | null>(null);
   const [keyboardShifted, setKeyboardShifted] = useState(true);
@@ -5512,6 +5515,8 @@ export default function PosWorkspace() {
       </section>
       )}
 
+      {reprintOpen && <PosReprintWorkflow onClose={closeReprintWorkflow} />}
+
       {tableTransferOpen && (
         <div className="pos-transfer-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelTableTransfer(); }}>
           <section className="pos-transfer-modal" role="dialog" aria-modal="true" aria-labelledby="pos-table-transfer-title" onKeyDown={(event) => { if (event.key === "Escape") cancelTableTransfer(); }}>
@@ -6524,6 +6529,11 @@ export default function PosWorkspace() {
                       key={action.label}
                       type="button"
                       onClick={() => {
+                        if (action.label === "Reprint") {
+                          setOptionsOpen(false);
+                          setReprintOpen(true);
+                          return;
+                        }
                         if (action.label === "Table Configuration") {
                           setOptionsOpen(false);
                           router.push("/pos/table-configuration");
@@ -6547,7 +6557,7 @@ export default function PosWorkspace() {
                         }
                         notify(`${action.label} is not connected yet.`);
                       }}
-                      title={action.label === "Table Configuration" ? "Open the full-screen floor layout editor" : `${action.label} is not connected yet`}
+                      title={action.label === "Table Configuration" ? "Open the full-screen floor layout editor" : action.label === "Reprint" ? "Find a bill and load its database details" : `${action.label} is not connected yet`}
                     >
                       <span className="pos-options-action-icon" aria-hidden="true">{action.icon}</span>
                       <span className="pos-options-action-label"><strong>{action.label}</strong><small>{action.description}</small></span>
@@ -6561,7 +6571,7 @@ export default function PosWorkspace() {
         </main>
       </section>
 
-      {onScreenKeyboardEnabled && keyboardTarget?.isConnected && !optionsOpen && (
+      {onScreenKeyboardEnabled && keyboardTarget?.isConnected && !optionsOpen && !reprintOpen && (
         <TouchKeyboard
           mode={getTouchKeyboardMode(keyboardTarget)}
           multiline={keyboardTarget instanceof HTMLTextAreaElement}
