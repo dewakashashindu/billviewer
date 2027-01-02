@@ -149,6 +149,7 @@ type PosOrder = {
   items: number;
   status: OrderStatus;
   tableContext: string;
+  tableGroupId?: string;
   localPax: number;
   foreignPax: number;
   paxNames: Record<string, string>;
@@ -402,6 +403,7 @@ type HoldUpsOrderDto = {
   stewardId: string;
   stewardName: string;
   tableContext: string;
+  tableGroupId: string;
   localPax: number;
   foreignPax: number;
   paxAssignments: Record<string, string>;
@@ -462,6 +464,7 @@ async function fetchHoldUpsOrders(): Promise<PosOrder[] | null> {
         items: distinctCartItemCount(mergeTicketLines([], rawLines)),
         status: "Preparing",
         tableContext: dto.tableContext,
+        tableGroupId: dto.tableGroupId,
         holdUpsSources: Array.isArray(dto.sourceGroups) ? dto.sourceGroups : [],
         traceNo: Number(dto.traceNo) || 0,
         slipRefNo: Number(dto.slipRefNo) || 0,
@@ -1532,6 +1535,7 @@ export default function PosWorkspace() {
   const selectedTableParts = selectedTable.split(" · ");
   const selectedTableNo = selectedTableParts[0] ?? "";
   const selectedTableArea = tableAreas.find((area) => area.name === selectedTableParts[1]);
+  const selectedTableGroupId = selectedTableArea?.groupId ?? "";
   const selectedTableFallbackCapacity = selectedTableArea?.layout.find((table) => table.tableNo === selectedTableNo)?.chairs ?? 0;
   const selectedDiningCapacity = serviceType === "Dining" && selectedTable
     ? tableSeatCapacity(selectedTable, tableRecords, selectedTableFallbackCapacity)
@@ -3277,6 +3281,7 @@ export default function PosWorkspace() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           serviceType,
+          tableGroupId: serviceType === "Dining" ? selectedTableGroupId : "",
           // Dining → table number; every other mode → the order's own
           // reference (TA00023 / PU00001 / DL00001), which is its TableNo.
           tableNo: serviceType === "Dining"
@@ -3330,6 +3335,7 @@ export default function PosWorkspace() {
       items: ticketItemCount,
       status: "Preparing",
       tableContext: serviceType === "Dining" ? selectedTable : "",
+      tableGroupId: serviceType === "Dining" ? selectedTableGroupId : "",
       localPax: serviceType === "Dining" ? localPaxCount : 0,
       foreignPax: serviceType === "Dining" ? foreignPaxCount : 0,
       paxNames: { ...paxNames },
@@ -3369,11 +3375,18 @@ export default function PosWorkspace() {
 
   const addMoreToOrder = (order: PosOrder) => {
     const orderTableContext = order.tableContext || (order.serviceType === "Dining" ? order.reference : "");
+    const [orderTableNo = "", savedAreaName = ""] = orderTableContext.split(" · ");
+    const savedArea = order.tableGroupId
+      ? tableAreas.find((area) => normalizedTableGroup(area.groupId) === normalizedTableGroup(order.tableGroupId))
+      : tableAreas.find((area) => area.name === savedAreaName);
+    const resolvedTableContext = order.serviceType === "Dining" && savedArea
+      ? `${orderTableNo} · ${savedArea.name}`
+      : orderTableContext;
     setEditingOrderId(order.id);
     setEditingReference(order.reference);
     setIsAddingMoreToExistingOrder(true);
     setServiceType(order.serviceType);
-    setSelectedTable(orderTableContext);
+    setSelectedTable(resolvedTableContext);
     setOpenCartActionsLineId(null);
     setEditingCartLineId(null);
     setDiningPersonDraft([]);
@@ -3386,10 +3399,7 @@ export default function PosWorkspace() {
     setPendingUndersizedTable(null);
     setPaxDraft({ local: String(order.localPax), foreign: String(order.foreignPax) });
     setDiningSetupInProgress(false);
-    if (order.tableContext) {
-      const area = order.tableContext.split(" · ")[1];
-      if (area && tableAreas.some((entry) => entry.name === area)) setAreaName(area);
-    }
+    if (savedArea) setAreaName(savedArea.name);
     setCustomer({ ...order.customer });
     setCustomerDraft({ ...order.customer });
     setSteward(order.steward.id);

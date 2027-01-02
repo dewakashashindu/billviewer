@@ -40,6 +40,7 @@ type HoldUpRowInput = {
 type HoldUpBody = {
   serviceType?: unknown;
   tableNo?: unknown;
+  tableGroupId?: unknown;
   stewardId?: unknown;
   localPax?: unknown;
   foreignPax?: unknown;
@@ -169,7 +170,7 @@ const INSERT_SQL = `
     '', @ServiceChg, '0', '0', 0, @ITEMNO, '',
     '', 0, '0', @OpenItemDes, @SetMenu, '', '0',
     '', '', '', '', '1900-01-01',
-    'N', '', 0, '', 0,
+    'N', '', 0, @TableGroupID, 0,
     '', '', 1, @ForiPax, '',
     '1900-01-01', '', 0, '', '',
     '', '', '', '', '',
@@ -327,9 +328,10 @@ export async function POST(req: NextRequest) {
     }
 
     let tableNo = str(body.tableNo, 10).trim();
+    const tableGroupId = orderMode === "DI" ? str(body.tableGroupId, 10).trim() : "";
     const stewardId = str(body.stewardId, 10).trim();
-    if (orderMode === "DI" && (!tableNo || !stewardId)) {
-      return NextResponse.json({ ok: false, error: "Dining orders require a selected table and steward." }, { status: 400 });
+    if (orderMode === "DI" && (!tableNo || !stewardId || !tableGroupId)) {
+      return NextResponse.json({ ok: false, error: "Dining orders require a selected table, table group, and steward." }, { status: 400 });
     }
     if (orderMode !== "DI" && orderMode !== "TA" && !tableNo) {
       return NextResponse.json({ ok: false, error: "An order reference is required." }, { status: 400 });
@@ -490,6 +492,7 @@ export async function POST(req: NextRequest) {
         const insertRequest = tx
           .request()
           .input("TableNo", sql.VarChar(10), tableNo)
+          .input("TableGroupID", sql.Char(10), tableGroupId || " ")
           .input("StewId", sql.VarChar(10), stewardId)
           .input("ItemCode", sql.VarChar(10), row.itemCode)
           .input("ItemDes", sql.VarChar(50), row.itemDes)
@@ -582,6 +585,7 @@ type HoldUpsOrderDto = {
   stewardId: string;
   stewardName: string;
   tableContext: string;
+  tableGroupId: string;
   localPax: number;
   foreignPax: number;
   sourceGroups: Array<{ tableNo: string; orderDay: string; cutoff: string }>;
@@ -636,6 +640,7 @@ export async function GET(req: NextRequest) {
       .query(
         `SELECT TOP 10000
            LTRIM(RTRIM(h.TableNo)) AS TableNo,
+           LTRIM(RTRIM(h.TableGroupID)) AS TableGroupID,
            LTRIM(RTRIM(h.StewId)) AS StewId,
            LTRIM(RTRIM(h.OrderMode)) AS OrderMode,
            LTRIM(RTRIM(h.ItemCode)) AS ItemCode,
@@ -698,6 +703,7 @@ export async function GET(req: NextRequest) {
           stewardId: str(row.StewId, 10).trim(),
           stewardName: str(row.StewardName, 50).trim(),
           tableContext: serviceType === "Dining" ? tableNo : "",
+          tableGroupId: str(row.TableGroupID, 10).trim(),
           localPax: serviceType === "Dining" ? Math.max(0, nopax - foriPax) : 0,
           foreignPax: serviceType === "Dining" ? foriPax : 0,
           sourceGroups: [{ tableNo, orderDay: dayKey, cutoff: txDateText }],
@@ -712,6 +718,7 @@ export async function GET(req: NextRequest) {
         };
         groups.set(key, group);
       } else {
+        if (!group.tableGroupId) group.tableGroupId = str(row.TableGroupID, 10).trim();
         const sourceGroup = group.sourceGroups[0];
         if (sourceGroup && txDateText > sourceGroup.cutoff) sourceGroup.cutoff = txDateText;
         const rowTraceNo = Math.max(0, num(row.TraceNo, 0));
