@@ -2675,3 +2675,34 @@
     font-size: clamp(8px,2.4vw,10px) !important;
   }
 }
+
+/* Payment Tender: keep the amount due prominent and every alternative method on one scrollable row. */
+@media screen {
+  .pos-payment-pane .pos-payment-entry-card > .pos-payment-section-heading {
+    min-height: 48px !important;
+    padding-top: 7px !important;
+    padding-bottom: 7px !important;
+  }
+  .pos-payment-pane .pos-payment-mode-strip {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center;
+    max-height: none !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pos-payment-pane .pos-payment-mode-strip > button {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    scroll-snap-align: start;
+  }
+  .pos-payment-pane .pos-payment-available-heading small {
+    display: inline !important;
+    font-size: 9px !important;
+  }
+}

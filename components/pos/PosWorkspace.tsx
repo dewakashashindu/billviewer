@@ -5402,7 +5402,7 @@ export default function PosWorkspace() {
 
                   <div className="pos-payment-main-grid">
                     <section className="pos-payment-entry-card" aria-label="Enter payment methods">
-                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong><small>Tap a method to pay the balance</small></div><span className="pos-payment-currency">LKR · Rs.</span></div>
+                      <div className="pos-payment-section-heading"><div><strong>Payment Tender</strong></div><span className="pos-payment-currency">LKR · Rs.</span></div>
                       <div className={`pos-payment-balance-hero ${selectedPaymentChange > 0 ? "is-change" : paymentCalculationReady && selectedPaymentBalance <= 0 ? "is-paid" : ""}`} aria-label="Payment balance" aria-live="polite">
                         <div className="pos-payment-balance-main">
                           <span>{!paymentCalculationReady ? "Calculating total" : selectedPaymentChange > 0 ? "Change due" : selectedPaymentBalance > 0 ? "Balance due" : "Fully paid"}</span>
@@ -5430,9 +5430,9 @@ export default function PosWorkspace() {
                         })}
                       </div>
                       <div className="pos-payment-available" aria-label="Available payment modes">
-                        <div className="pos-payment-available-heading"><strong>Other payment modes</strong><small>{availablePaymentModes.length} available</small></div>
+                        <div className="pos-payment-available-heading"><strong>Other payment modes</strong><small>{availablePaymentModes.length} available · scroll →</small></div>
                         {availablePaymentModes.length > 0 ? (
-                          <div className="pos-payment-mode-strip" role="group" aria-label="Choose a payment mode to add">
+                          <div className="pos-payment-mode-strip" role="group" aria-label="Available payment modes. Scroll horizontally to see all methods" tabIndex={0}>
                             {availablePaymentModes.map((mode) => <button type="button" key={mode.code} onClick={() => addPaymentModeRow(mode)} title={`Add ${mode.label} and enter its amount`}><span aria-hidden="true">＋</span>{mode.label}</button>)}
                           </div>
                         ) : (
