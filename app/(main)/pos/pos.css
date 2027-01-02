@@ -153,6 +153,12 @@
 .pos-button { display: inline-flex; align-items: center; justify-content: center; min-height: 35px; padding: 0 12px; border: 1px solid var(--pos-line); border-radius: 8px; background: #F8F4EE; color: var(--pos-brown); font-size: 10px; font-weight: 750; cursor: pointer; }
 .pos-button:hover { background: var(--pos-soft); }
 .pos-button-primary { border-color: var(--pos-brown); background: var(--pos-brown); color: #fff; }
+/* The scoped `.pos-page button { color: inherit; }` rule is more specific than
+   the base class above. Re-assert the high-contrast foreground for every
+   primary POS button (including Continue to Menu and modal save/confirm CTAs). */
+.pos-page button.pos-button-primary,
+.pos-page .pos-pax-manager-dialog button.pos-button-primary,
+.pos-page .pos-pax-camera-preview button.pos-button-primary { color: #fff !important; -webkit-text-fill-color: #fff !important; }
 .pos-button-primary:hover { background: #543720; }
 .pos-modal-backdrop { position: fixed; inset: 0; z-index: 150; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(49, 33, 20, .44); }
 .pos-modal { width: min(620px, 100%); max-height: 92dvh; padding: 17px; overflow: auto; border: 1px solid var(--pos-line); border-radius: 15px; background: #fff; box-shadow: 0 18px 55px rgba(49, 32, 18, .24); }
@@ -2327,6 +2333,45 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
   .pos-modal-fullscreen.pos-modal-floorplan .pos-floorplan-board { height: min(42dvh,420px); min-height: 260px; }
 }
 
+/* Add More target identity: table/reference stays visible across both order tabs. */
+.pos-order-identity-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px 8px;
+}
+.pos-order-identity-row.is-single { grid-template-columns: minmax(0, 1fr); }
+.pos-order-identity-field {
+  display: flex;
+  min-width: 0;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--pos-line);
+  border-radius: 8px;
+  background: #FCF9F5;
+  color: var(--pos-ink);
+  text-align: left;
+}
+button.pos-order-identity-field { width: 100%; cursor: pointer; }
+button.pos-order-identity-field:hover:not(:disabled) { border-color: #D4BE9F; background: #FAF3E9; }
+button.pos-order-identity-field:disabled { cursor: default; }
+.pos-order-identity-table { border-color: #DCC8AA; background: #FBF5EA; }
+.pos-order-identity-table.is-locked { background: #F8F3EA; }
+.pos-order-identity-copy { display: grid; min-width: 0; gap: 3px; }
+.pos-order-identity-label { color: var(--pos-mid); font-size: 8px; font-weight: 800; letter-spacing: .45px; text-transform: uppercase; }
+.pos-order-identity-table .pos-order-identity-copy > strong { overflow: hidden; color: #563E27; font-size: 20px; font-weight: 900; letter-spacing: -.45px; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
+.pos-order-identity-chevron { color: var(--pos-brown); font-size: 20px; line-height: 1; }
+.pos-order-identity-lock { display: grid; width: 25px; height: 25px; flex: 0 0 25px; place-items: center; border-radius: 7px; background: #EEE5D8; color: #785F42; font-size: 11px; }
+.pos-order-identity-pax { background: #FCF9F5; }
+.pos-order-identity-pax-count { overflow: hidden; color: #725237; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.pos-order-identity-pax-count strong { color: var(--pos-ink); font-variant-numeric: tabular-nums; }
+.pos-order-identity-pax-count i { margin: 0 2px; color: var(--pos-muted); font-style: normal; }
+.pos-order-identity-pax > button { min-height: 27px; flex: 0 0 auto; padding: 0 8px; border: 1px solid #DCC9AD; border-radius: 7px; background: #fff; color: var(--pos-brown); font-size: 8px; font-weight: 800; cursor: pointer; }
+.pos-order-identity-pax > button:hover { background: var(--pos-warm); }
+
 /* Current / previous order tabs and paired Steward / Customer controls. */
 .pos-order-header { align-items: flex-start; }
 .pos-order-heading-copy { min-width: 0; flex: 1 1 auto; }
@@ -2409,6 +2454,9 @@ body:has(.sh-shell.pos-shell) { height: 100%; overflow: hidden; }
 @media (max-width: 767px) {
   .pos-order-tabs { gap: 2px; }
   .pos-order-tab { min-height: 32px; padding: 4px 6px; font-size: 11px; }
+  .pos-order-identity-row { gap: 6px; padding: 8px 9px 7px; }
+  .pos-order-identity-field { min-height: 54px; padding: 6px 8px; }
+  .pos-order-identity-table .pos-order-identity-copy > strong { font-size: 18px; }
   .pos-meta-grid { gap: 6px; padding: 8px 9px 7px; }
   .pos-steward-trigger { min-height: 54px; gap: 5px; padding: 5px 6px; }
   .pos-steward-trigger .pos-person-avatar,

@@ -3010,6 +3010,10 @@ export default function PosWorkspace() {
 
   const openCurrentContext = () => {
     if (serviceType === "Dining") {
+      if (isAddingMoreToExistingOrder) {
+        notify("The table is fixed while adding items to an existing order.");
+        return;
+      }
       openTablePicker(areaName, false);
     } else if (serviceType === "Pick Up" || serviceType === "Delivery") {
       openCustomerDetails();
@@ -4401,6 +4405,10 @@ export default function PosWorkspace() {
     });
   };
 
+  const showDiningOrderIdentity = serviceType === "Dining" && Boolean(selectedTable);
+  const showTakeAwayAddMoreIdentity = serviceType === "Take Away"
+    && isAddingMoreToExistingOrder
+    && Boolean(editingReference.trim());
   const currentContext = serviceType === "Dining"
     ? selectedTable || "Select table"
     : serviceType === "Pick Up" || serviceType === "Delivery"
@@ -4958,6 +4966,47 @@ export default function PosWorkspace() {
             </div>
           </header>
 
+          {(showDiningOrderIdentity || showTakeAwayAddMoreIdentity) && (
+            <div className={`pos-order-identity-row ${showTakeAwayAddMoreIdentity ? "is-single" : ""}`}>
+              {showDiningOrderIdentity ? (
+                <>
+                  {isAddingMoreToExistingOrder ? (
+                    <div className="pos-order-identity-field pos-order-identity-table is-locked" aria-label={`Table ${selectedTableNo}, fixed for Add More`}>
+                      <span className="pos-order-identity-copy">
+                        <span className="pos-order-identity-label">{visibleOrderPanelTab === "current" ? "Adding to · Table No" : "This order · Table No"}</span>
+                        <strong>{selectedTableNo}</strong>
+                      </span>
+                      <span className="pos-order-identity-lock" aria-hidden="true">🔒</span>
+                    </div>
+                  ) : (
+                    <button className="pos-order-identity-field pos-order-identity-table" type="button" onClick={openCurrentContext} aria-label={`Selected table ${selectedTableNo}. Change table`}>
+                      <span className="pos-order-identity-copy">
+                        <span className="pos-order-identity-label">Table No</span>
+                        <strong>{selectedTableNo}</strong>
+                      </span>
+                      <span className="pos-order-identity-chevron" aria-hidden="true">›</span>
+                    </button>
+                  )}
+                  <div className="pos-order-identity-field pos-order-identity-pax">
+                    <span className="pos-order-identity-copy">
+                      <span className="pos-order-identity-label">Guests</span>
+                      <span className="pos-order-identity-pax-count"><strong>{localPaxCount}</strong> Local <i aria-hidden="true">·</i> <strong>{foreignPaxCount}</strong> Foreign</span>
+                    </span>
+                    <button type="button" onClick={() => openDiningPaxEntry(false)} aria-label="Edit local and foreign pax counts">Edit</button>
+                  </div>
+                </>
+              ) : (
+                <div className="pos-order-identity-field pos-order-identity-table is-locked is-wide" aria-label={`Take Away order ${editingReference}`}>
+                  <span className="pos-order-identity-copy">
+                    <span className="pos-order-identity-label">Adding to · Take Away No</span>
+                    <strong>{editingReference}</strong>
+                  </span>
+                  <span className="pos-order-identity-lock" aria-hidden="true">🔒</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {visibleOrderPanelTab === "current" ? (
           <div className="pos-order-scroll" id="pos-order-panel-content" role="tabpanel" aria-labelledby="pos-current-order-tab">
             <div className="pos-meta-grid">
@@ -4979,19 +5028,12 @@ export default function PosWorkspace() {
               </div>
             </div>
 
-            {serviceType !== "Take Away" && (
+            {serviceType !== "Take Away" && !(serviceType === "Dining" && selectedTable) && (
               <div className="pos-context-row">
                 <span>{contextCaption}</span>
                 <button type="button" onClick={openCurrentContext}>
                   {currentContext}<span aria-hidden="true">›</span>
                 </button>
-              </div>
-            )}
-            {serviceType === "Dining" && selectedTable && (
-              <div className="pos-pax-summary">
-                <span className="pos-pax-summary-label">Guests</span>
-                <span className="pos-pax-summary-count"><strong>{localPaxCount}</strong> Local <i aria-hidden="true">·</i> <strong>{foreignPaxCount}</strong> Foreign</span>
-                <button type="button" onClick={() => openDiningPaxEntry(false)} aria-label="Edit local and foreign pax counts">Edit</button>
               </div>
             )}
 
